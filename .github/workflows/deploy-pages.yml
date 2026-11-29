@@ -71,6 +71,13 @@ jobs:
         working-directory: web
         run: npm run build
 
+      # Reads the Pages configuration, and enables Pages (source: GitHub
+      # Actions) when it has never been turned on for the repository.
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
