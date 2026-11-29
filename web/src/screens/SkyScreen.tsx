@@ -1,0 +1,515 @@
+/**
+ * Sky screen (docs/user-guide.md): the sky and horizon switches, haze
+ * density, stars and moon, the sun and moon discs (direction, size, texture
+ * rotation), the cloud layer (pattern, size, coverage, sharpness, altitude,
+ * edge brightness, fractal detail, colour) and the two original dialogs —
+ * Sky attributes (the dome's colours and gradient presets) and Sky colour
+ * (the shared colour editor on the sky page).
+ *
+ * Every control writes the document through the store, so the preview
+ * re-renders and the edit is undoable. `stars_moon` is a pair
+ * (`stars_moon`, `stars_moon_render`) and the renderer reads index 1, so both
+ * are written together (docs/parameters.md §Sun and moon); turning the pair on
+ * also performs the renderer's sky-haze swap (see `setStarsMoon`).
+ */
+import { useState } from 'react';
+import styled from 'styled-components';
+
+import {
+  Button,
+  ColorSlot,
+  Field,
+  NumberField,
+  Panel,
+  PolarPicker,
+  SelectField,
+  Stack,
+  Vec3Field,
+} from '@/app/ui';
+import {
+  applyLandscapeCloud,
+  generateCloudPattern,
+  landscapeCloudRange,
+} from '@/scene/cloudPattern';
+import { selectColours, selectSettings, useSceneStore } from '@/scene/store';
+import { useTerrainRuntime } from '@/scene/terrainRuntime';
+import { useUiStore } from '@/scene/uiState';
+
+import { ColourEditorDialog } from './colours/ColourEditorDialog';
+import {
+  CUSTOM_PATTERN,
+  GENERATED_PATTERN,
+  importCloudImage,
+  loadUserCloudFile,
+  saveCloudFile,
+} from './sky/cloudFiles';
+import { SKY_COLOUR_SLOTS, hexToRgb, rgbToHex, setSlotColour, type Rgb } from './sky/colours';
+import { SkyAttributesDialog } from './sky/SkyAttributesDialog';
+import { moonAngles, moonDistance, moonPosition } from './sky/moon';
+import {
+  FlagToggle,
+  Group,
+  GroupTitle,
+  Note,
+  SliderNumber,
+  applySettings as apply,
+  errorMessage,
+} from './shared';
+
+const Row = styled.div`
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  min-width: 0;
+`;
+
+const Column = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 150px;
+`;
+
+/** The renderer's cloud size buttons S / M / L / X (0x7da … 0x7d7). */
+const CLOUD_SIZES = [
+  { label: 'S', value: 16, help: 'Small clouds' },
+  { label: 'M', value: 8, help: 'Medium clouds' },
+  { label: 'L', value: 4, help: 'Large clouds' },
+  { label: 'X', value: 2, help: 'Extra large clouds' },
+] as const;
+
+/** Haze density slider ceiling: the renderer's auto-haze clamp (10 000). */
+const HAZE_SLIDER_MAX = 10_000;
+
+/**
+ * The sky-haze colour the renderer's Stars and moon switch installs
+ * (`docs/parameters.md` §Sun and moon: the switch saves the current sky-haze
+ * colour and sets it to (16, 16, 24)).
+ */
+export const STARS_MOON_SKY_HAZE: Rgb = [16, 16, 24];
+
+/**
+ * Turn the stars and moon on or off, performing the renderer's sky-haze swap
+ * (`docs/user-guide.md` §Derived & linked fields).
+ *
+ * On: the sky-haze slot's RGB is remembered in `useUiStore.starsMoonSkyHaze`
+ * (transient: the renderer's saved colour is a process global, not a `.V4S`
+ * field) and the slot is set to (16, 16, 24). Off: the remembered colour is
+ * restored. Both the `stars_moon` pair and the slot are written in **one**
+ * `update`, so a single undo reverts the whole swap and the preview re-renders;
+ * the slot write is the same path `setSlotColour` (and the Sky attributes
+ * dialog) uses, just folded into the settings step.
+ *
+ * A redundant call (already on/off) does nothing, so a second On never
+ * overwrites the remembered colour with (16, 16, 24). With nothing remembered
+ * — a reload or a loaded document that already has stars on — Off leaves the
+ * stored colour untouched rather than writing a fabricated or NaN value.
+ */
+export function setStarsMoon(enabled: boolean): void {
+  const store = useSceneStore.getState();
+  const current = store.document.settings.stars_moon[0] !== 0;
+  if (enabled === current) return;
+
+  if (enabled) {
+    const slot = store.document.colours.slots[SKY_COLOUR_SLOTS.skyHaze]?.rgb;
+    useUiStore.getState().setStarsMoonSkyHaze(slot ? [slot[0], slot[1], slot[2]] : null);
+  }
+  const remembered = useUiStore.getState().starsMoonSkyHaze;
+
+  store.update((draft) => {
+    draft.settings.stars_moon = [enabled ? 1 : 0, enabled ? 1 : 0];
+    const entry = draft.colours.slots[SKY_COLOUR_SLOTS.skyHaze];
+    if (!entry) return;
+    if (enabled) {
+      entry.rgb = [...STARS_MOON_SKY_HAZE];
+    } else if (remembered) {
+      entry.rgb = [...remembered];
+    }
+  });
+}
+
+interface CloudStatus {
+  busy: boolean;
+  error: string | null;
+  note: string | null;
+}
+
+export function SkyScreen() {
+  const settings = useSceneStore(selectSettings);
+  const colours = useSceneStore(selectColours);
+  // The derived landscape: *Landscape → Cloud* resamples its grid (the
+  // expected  reads the working grid and the stored range pair).
+  const terrain = useTerrainRuntime();
+  // The pattern in use: an explicit blob, or the cloud section an imported
+  // scene carries (`scene/atmosphereAssets.ts` prefers the explicit one).
+  const patternBlobId = useSceneStore(
+    (state) => state.document.cloudPatternBlobId ?? state.document.importV4s?.cloudBlobId ?? null,
+  );
+  const [attributesOpen, setAttributesOpen] = useState(false);
+  const [colourEditorOpen, setColourEditorOpen] = useState(false);
+  const [cloudStatus, setCloudStatus] = useState<CloudStatus>({
+    busy: false,
+    error: null,
+    note: null,
+  });
+  /** The name of the last pattern the user loaded (the document keeps a blob id). */
+  const [loadedPattern, setLoadedPattern] = useState<string | null>(null);
+
+  const moon = moonAngles(settings.moon_pos);
+  const cloudColour = colours.slots[SKY_COLOUR_SLOTS.clouds]?.rgb ?? [0, 0, 0];
+
+  /** Run one cloud-pattern action, reporting failure instead of throwing. */
+  const runCloudAction = async (action: () => Promise<string | null>): Promise<void> => {
+    setCloudStatus({ busy: true, error: null, note: null });
+    try {
+      const label = await action();
+      setCloudStatus({ busy: false, error: null, note: label });
+      if (label) setLoadedPattern(label);
+    } catch (error) {
+      setCloudStatus({ busy: false, error: errorMessage(error), note: null });
+    }
+  };
+
+  const patternValue = patternBlobId ? CUSTOM_PATTERN : GENERATED_PATTERN;
+  const patternOptions = [
+    { value: GENERATED_PATTERN, label: 'Generated (startup pattern)' },
+    {
+      value: CUSTOM_PATTERN,
+      label: loadedPattern ? `Loaded: ${loadedPattern}` : 'Loaded pattern',
+    },
+  ];
+
+  const choosePattern = (value: string): void => {
+    if (value !== GENERATED_PATTERN) return;
+    useSceneStore.getState().update((draft) => {
+      draft.cloudPatternBlobId = null;
+      // An imported scene's own cloud section would otherwise still win.
+      if (draft.importV4s) draft.importV4s.cloudBlobId = null;
+    });
+    setLoadedPattern(null);
+    setCloudStatus({ busy: false, error: null, note: null });
+  };
+
+  return (
+    <Panel title="Sky">
+      <Stack gap={8}>
+        <Note>
+          Sky, haze, sun and moon, and the cloud layer. Colours live in the sky page of the colour
+          editor; the dials set the sun and moon directions.
+        </Note>
+
+        <Group>
+          <GroupTitle>Sky and haze</GroupTitle>
+          <Field label="Sky" inline help="Render the sky dome.">
+            <FlagToggle value={settings.sky} onChange={(sky) => apply({ sky })} />
+          </Field>
+          <Field
+            label="Horizon"
+            inline
+            help="Render the ground or ocean beyond the topographic area (horizon colour)."
+          >
+            <FlagToggle value={settings.horizon} onChange={(horizon) => apply({ horizon })} />
+          </Field>
+          <Field
+            label="Haze density"
+            help="Blends every surface toward the haze colours with distance. The GUI turns a negative value positive."
+          >
+            <SliderNumber
+              value={settings.haze}
+              min={0}
+              max={HAZE_SLIDER_MAX}
+              unbounded
+              width={64}
+              sliderAriaLabel="Haze density slider"
+              ariaLabel="Haze density"
+              onChange={(value) => apply({ haze: value }, 'haze')}
+              onNumberChange={(value) => apply({ haze: Math.abs(Math.round(value)) }, 'haze')}
+            />
+          </Field>
+          <Row>
+            <Button onClick={() => setAttributesOpen(true)}>Sky attributes…</Button>
+            <Button onClick={() => setColourEditorOpen(true)}>Sky colour…</Button>
+          </Row>
+        </Group>
+
+        <Group>
+          <GroupTitle>Sun and moon</GroupTitle>
+          <Field
+            label="Stars and moon"
+            inline
+            help="Night sky: draws the stars and the moon disc. Switching on saves the sky-haze colour and sets it to (16, 16, 24); switching off restores it."
+          >
+            <FlagToggle
+              value={settings.stars_moon[0]}
+              onChange={(value) => setStarsMoon(value === 1)}
+            />
+          </Field>
+
+          <GroupTitle>Sun</GroupTitle>
+          <Row>
+            <PolarPicker
+              declination={settings.sun_declination}
+              azimuth={settings.sun_azimuth}
+              ariaLabel="Sun direction"
+              caption={`${settings.sun_declination}° / ${settings.sun_azimuth}°`}
+              onChange={(declination, azimuth) =>
+                apply({ sun_declination: declination, sun_azimuth: azimuth }, 'sun')
+              }
+            />
+            <Column>
+              <Field label="Sun size" help="Apparent size, × true size (0–99; 0 hides the disc).">
+                <SliderNumber
+                  value={settings.sun_size}
+                  min={0}
+                  max={99}
+                  width={52}
+                  sliderAriaLabel="Sun size slider"
+                  ariaLabel="Sun size"
+                  onChange={(value) => apply({ sun_size: value }, 'sun-size')}
+                />
+              </Field>
+            </Column>
+          </Row>
+          <Field label="Sun rotation" help="Rotation of the sun's texture map, degrees.">
+            <Vec3Field
+              value={settings.sun_rotation}
+              step={1}
+              unit="°"
+              ariaLabel="Sun rotation"
+              onChange={(value) =>
+                apply({ sun_rotation: [value[0], value[1], value[2]] }, 'sun-rotation')
+              }
+            />
+          </Field>
+
+          <GroupTitle>Moon</GroupTitle>
+          <Row>
+            <PolarPicker
+              declination={moon.declination}
+              azimuth={moon.azimuth}
+              ariaLabel="Moon position"
+              caption={`${moon.declination}° / ${moon.azimuth}°`}
+              onChange={(declination, azimuth) =>
+                apply(
+                  {
+                    moon_pos: moonPosition(declination, azimuth, moonDistance(settings.moon_pos)),
+                  },
+                  'moon',
+                )
+              }
+            />
+            <Column>
+              <Field label="Moon size" help="Apparent size, × true size (0–99; 0 hides the disc).">
+                <SliderNumber
+                  value={settings.moon_size}
+                  min={0}
+                  max={99}
+                  width={52}
+                  sliderAriaLabel="Moon size slider"
+                  ariaLabel="Moon size"
+                  onChange={(value) => apply({ moon_size: value }, 'moon-size')}
+                />
+              </Field>
+              <Note data-testid="moon-position">
+                Moon position {settings.moon_pos.map((value) => value.toPrecision(4)).join(', ')} m
+              </Note>
+            </Column>
+          </Row>
+          <Field label="Moon rotation" help="Rotation of the moon's texture map, degrees.">
+            <Vec3Field
+              value={settings.moon_rotation}
+              step={1}
+              unit="°"
+              ariaLabel="Moon rotation"
+              onChange={(value) =>
+                apply({ moon_rotation: [value[0], value[1], value[2]] }, 'moon-rotation')
+              }
+            />
+          </Field>
+        </Group>
+
+        <Group>
+          <GroupTitle>Clouds</GroupTitle>
+          <Field label="Clouds" inline help="Render the cloud layer.">
+            <FlagToggle value={settings.clouds} onChange={(clouds) => apply({ clouds })} />
+          </Field>
+          <Field
+            label="Cloud pattern"
+            help="The 256 × 256 density bitmap (0 = clear, 255 = dense): the app's startup pattern (Generate clouds, size 8), a bundled .CLD — loaded raw, as the renderer does, so the PCX samples come out garbled — your own file, one generated for the current cloud size, or a picture imported with Import image… (luminance, centre square scaled to 256 × 256)."
+          >
+            <SelectField
+              value={patternValue}
+              options={patternOptions}
+              ariaLabel="Cloud pattern"
+              onChange={choosePattern}
+            />
+          </Field>
+          <Row>
+            <Button
+              size="sm"
+              disabled={cloudStatus.busy}
+              onClick={() => void runCloudAction(loadUserCloudFile)}
+            >
+              Load .CLD…
+            </Button>
+            <Button
+              size="sm"
+              disabled={cloudStatus.busy}
+              title="Port extra: read a picture (PNG, JPEG, WebP, BMP, TGA or PCX) as the cloud density pattern — luminance becomes density, the centre square is scaled to 256 × 256."
+              onClick={() => void runCloudAction(importCloudImage)}
+            >
+              Import image…
+            </Button>
+            <Button
+              size="sm"
+              disabled={cloudStatus.busy}
+              onClick={() => void runCloudAction(saveCloudFile)}
+            >
+              Save .CLD…
+            </Button>
+            <Button
+              size="sm"
+              disabled={cloudStatus.busy}
+              onClick={() =>
+                void runCloudAction(async () => {
+                  await generateCloudPattern(settings.cloud_size);
+                  return null;
+                })
+              }
+            >
+              Generate
+            </Button>
+            <Button
+              size="sm"
+              disabled={cloudStatus.busy || terrain.status !== 'idle' || !terrain.grid}
+              title={
+                terrain.grid
+                  ? "Convert the current landscape into a cloud pattern — the height grid resampled to 256 × 256, dark low and bright high (the renderer's Landscape -> Cloud)."
+                  : 'Generate or open a landscape first: there is no height grid to convert.'
+              }
+              onClick={() =>
+                void runCloudAction(async () => {
+                  const grid = terrain.grid;
+                  if (!grid) throw new Error('no landscape to convert — generate one first');
+                  const [min, max] = landscapeCloudRange(useSceneStore.getState().document, [
+                    terrain.minElevation,
+                    terrain.maxElevation,
+                  ]);
+                  await applyLandscapeCloud(grid, min, max);
+                  return null;
+                })
+              }
+            >
+              Landscape → Cloud
+            </Button>
+          </Row>
+          <Note>
+            Import image… is a port extra: it reads an ordinary picture and turns its luminance into
+            density. Load .CLD… keeps the renderer's raw 64 KiB read.
+          </Note>
+          {cloudStatus.error ? <Note role="alert">{cloudStatus.error}</Note> : null}
+          {cloudStatus.note ? <Note>Loaded {cloudStatus.note}</Note> : null}
+          <Field
+            label="Cloud size"
+            help="Feature divisor for a generated pattern; smaller means larger clouds."
+          >
+            <Row role="group" aria-label="Cloud size">
+              {CLOUD_SIZES.map((size) => (
+                <Button
+                  key={size.label}
+                  size="sm"
+                  title={size.help}
+                  active={settings.cloud_size === size.value}
+                  onClick={() => apply({ cloud_size: size.value })}
+                >
+                  {size.label}
+                </Button>
+              ))}
+            </Row>
+          </Field>
+          <Field label="Coverage" help="Fraction of the sky covered, 0–100 %.">
+            <SliderNumber
+              value={settings.cloud_coverage}
+              min={0}
+              max={100}
+              width={52}
+              unit="%"
+              sliderAriaLabel="Coverage slider"
+              ariaLabel="Coverage"
+              onChange={(value) => apply({ cloud_coverage: value }, 'coverage')}
+            />
+          </Field>
+          <Field label="Edge sharpness" help="Hardness of the cloud edges, 0–100.">
+            <SliderNumber
+              value={settings.cloud_sharpness}
+              min={0}
+              max={100}
+              width={52}
+              sliderAriaLabel="Edge sharpness slider"
+              ariaLabel="Edge sharpness"
+              onChange={(value) => apply({ cloud_sharpness: value }, 'sharpness')}
+            />
+          </Field>
+          <Field
+            label="Altitude"
+            inline
+            help="Height of the cloud layer. Clouds draw behind the terrain below it and over it above."
+          >
+            <NumberField
+              value={settings.cloud_altitude}
+              step={100}
+              unit="m"
+              ariaLabel="Cloud altitude"
+              onChange={(value) => apply({ cloud_altitude: Math.round(value) }, 'altitude')}
+            />
+          </Field>
+          <Field label="Edge brightness" help="Brightness of the cloud lining, 0–100.">
+            <SliderNumber
+              value={settings.cloud_edge_brightness}
+              min={0}
+              max={100}
+              width={52}
+              sliderAriaLabel="Edge brightness slider"
+              ariaLabel="Edge brightness"
+              onChange={(value) => apply({ cloud_edge_brightness: value }, 'edge-brightness')}
+            />
+          </Field>
+          <Field
+            label="Cloud texture"
+            inline
+            help="Fractal detail on the clouds (CloudTextureOn/Off: depth 6, 11 px screen threshold)."
+          >
+            <FlagToggle
+              value={settings.cloud_detail[0]}
+              onChange={(value) => apply({ cloud_detail: [value ? 6 : 0, 11] })}
+            />
+          </Field>
+          <Field label="Cloud colour" help="Colour of the cloud layer (slot 0x4c).">
+            <ColorSlot
+              color={rgbToHex(cloudColour)}
+              slot={SKY_COLOUR_SLOTS.clouds}
+              ariaLabel="Cloud colour"
+              onChange={(value) => setSlotColour(SKY_COLOUR_SLOTS.clouds, hexToRgb(value))}
+            />
+          </Field>
+        </Group>
+      </Stack>
+
+      <SkyAttributesDialog
+        open={attributesOpen}
+        onClose={() => setAttributesOpen(false)}
+        onOpenColourEditor={() => {
+          setAttributesOpen(false);
+          setColourEditorOpen(true);
+        }}
+      />
+      <ColourEditorDialog
+        open={colourEditorOpen}
+        initialPage="sky"
+        onClose={() => setColourEditorOpen(false)}
+      />
+    </Panel>
+  );
+}

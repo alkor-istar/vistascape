@@ -1,0 +1,35 @@
+{
+  "source": "IQ/*.scr",
+  "presets": [
+    {
+      "id": "low",
+      "label": "Low",
+      "script": "IQ/Iq_low.scr",
+      "commands": ["TextureOff", "CloudTextureOff", "Tree2d"]
+    },
+    {
+      "id": "medium",
+      "label": "Medium",
+      "script": "IQ/Iq_med.scr",
+      "commands": ["AltitudeTextureLow", "CloudTextureOff", "Tree3d", "TreeDetailMedium"]
+    },
+    {
+      "id": "high",
+      "label": "High",
+      "script": "IQ/Iq_hi.scr",
+      "commands": ["AltitudeTextureMedium", "CloudTextureOn", "Tree3d", "TreeDetailHigh"]
+    },
+    {
+      "id": "ultra",
+      "label": "Ultra",
+      "script": "IQ/Iq_ultra.scr",
+      "commands": ["AltitudeTextureHigh", "CloudTextureOn", "Tree3d", "TreeDetailHigh"]
+    },
+    {
+      "id": "user",
+      "label": "User",
+      "script": "IQ/Iq_user.scr",
+      "commands": []
+    }
+  ]
+}

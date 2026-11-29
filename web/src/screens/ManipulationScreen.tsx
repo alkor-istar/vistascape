@@ -1,0 +1,376 @@
+import { useEffect, useState } from 'react';
+import styled from 'styled-components';
+
+import { Button, Field, NumberField, Panel, SelectField, Stack, Toggle } from '@/app/ui';
+import { editLabel, type Cell, type TerrainEdit } from '@/scene/terrain';
+import { addBrushCell, endBrushStroke } from '@/scene/terrainBrush';
+import { useSceneStore } from '@/scene/store';
+import { useUiStore, type TerrainBrush } from '@/scene/uiState';
+import { setTotalVerticalScale, totalVerticalScale } from '@/scene/verticalScale';
+
+import {
+  applyStretchPreview,
+  applyTerrainEdit,
+  cancelStretchPreview,
+  previewStretch,
+  redoTerrainEdit,
+  setBaseSpacing,
+  undoTerrainEdit,
+  updateSource,
+  updateValley,
+  useTerrainRuntime,
+} from '@/scene/terrainRuntime';
+
+import { Note } from './shared';
+import { FeatureSizeButtons, GridHash, RoughnessField } from './terrain/fields';
+import { HeightmapPreview } from './terrain/HeightmapPreview';
+
+const Row = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+`;
+
+const PreviewSlot = styled.div`
+  height: 160px;
+  border: 1px solid ${({ theme }) => theme.borderDarkest};
+  overflow: hidden;
+`;
+
+const EditList = styled.ol`
+  margin: 0;
+  padding-left: 18px;
+  font-size: 11px;
+  color: ${({ theme }) => theme.canvasText};
+  max-height: 96px;
+  overflow: auto;
+`;
+
+const BRUSH_OPTIONS: { value: TerrainBrush; label: string }[] = [
+  { value: 'none', label: 'No brush' },
+  { value: 'raise', label: 'Raise' },
+  { value: 'lower', label: 'Lower' },
+  { value: 'smudge', label: 'Smudge' },
+];
+
+/**
+ * Manipulation screen: the terrain tools as deterministic edits.
+ *
+ * Every button appends one entry to the edit log, so Undo/Redo move the grid
+ * back and forth through cached states. The Vertical scale field is the
+ * exception: it edits the render-time `vertical_scale` setting as a total
+ * (scene/verticalScale.ts), so it rides the document's undo, not the edit log.
+ * Raise/Lower/Smudge are *map modes* like the renderer's (T10): arming one in
+ * `uiState` makes the topographic map take the click and drag (scene/terrainBrush.ts applies the stroke), and the
+ * grayscale height map below is an optional inset that shares the same path.
+ */
+export function ManipulationScreen() {
+  const session = useTerrainRuntime();
+  const busy = session.status !== 'idle';
+  const noGrid = busy || !session.grid;
+  const brush = useUiStore((state) => state.brush);
+  const setBrush = useUiStore((state) => state.setBrush);
+  const [showHeightmap, setShowHeightmap] = useState(false);
+  const [erodeIterations, setErodeIterations] = useState(1);
+  const [sectionX, setSectionX] = useState(0);
+  const [sectionY, setSectionY] = useState(0);
+  const [interpolate, setInterpolate] = useState(true);
+  const [autoSize, setAutoSize] = useState(true);
+  // The field shows and sets the *total* scale, like the renderer's `0x4c1`
+  // (same action as script `VerticalScale`, ): a loaded Half Moon Bay
+  // shows 2, and typing k makes the total k. It is the non-destructive
+  // render-time setting (scene/verticalScale.ts), not an edit-log entry.
+  const verticalScale = useSceneStore((state) => totalVerticalScale(state.document));
+  const applyVerticalScale = (total: number): void => {
+    useSceneStore.getState().update((draft) => setTotalVerticalScale(draft, total));
+  };
+
+  const apply = (edit: TerrainEdit): void => {
+    void applyTerrainEdit(edit);
+  };
+
+  // Leaving the screen disarms its brush: the mode must not stay on the map
+  // behind another screen's back (a later camera click would sculpt).
+  useEffect(() => () => useUiStore.getState().setBrush('none'), []);
+
+  const handleBrushCell = (cell: Cell): void => {
+    // The stroke helper is the shared application path (and its own busy guard):
+    // the topo map feeds the same function from `scene/terrainBrush.ts`.
+    if (brush === 'none') return;
+    addBrushCell(brush, cell);
+  };
+
+  return (
+    <Panel
+      title="Manipulation"
+      actions={session.status === 'idle' ? undefined : <span>{session.status}</span>}
+    >
+      <Stack gap={8}>
+        <Note>
+          Landscape manipulations — each action is one entry in the edit log (the vertical scale is
+          a scene setting, and Stretch previews before it commits).
+        </Note>
+
+        <Field
+          label="Vertical scale"
+          inline
+          help="The landscape's total vertical scale; takes effect on entry. Typing the current value changes nothing."
+        >
+          <NumberField
+            value={verticalScale}
+            onChange={applyVerticalScale}
+            min={-16}
+            max={16}
+            step={0.25}
+            precision={2}
+            disabled={noGrid}
+            ariaLabel="Vertical scale"
+            width={72}
+          />
+        </Field>
+
+        <Field
+          label="Sample spacing"
+          inline
+          help="Metres per sample; Enlarge halves it, Shrink doubles it."
+        >
+          <Row>
+            <NumberField
+              value={session.baseSpacing}
+              onChange={setBaseSpacing}
+              min={1}
+              max={1000}
+              step={1}
+              precision={0}
+              unit="m"
+              disabled={busy}
+              ariaLabel="Sample spacing"
+              width={72}
+            />
+            <Note data-testid="current-spacing">current {session.spacing} m</Note>
+          </Row>
+        </Field>
+
+        <RoughnessField
+          value={session.draft.roughness}
+          onChange={(roughness) => updateSource({ roughness: Math.trunc(roughness) | 0 })}
+          disabled={busy}
+        />
+
+        <Field label="Feature size" help="Used by Roughen and Stretch.">
+          <FeatureSizeButtons
+            value={session.draft.featureSize}
+            onChange={(featureSize) => updateSource({ featureSize })}
+            disabled={busy}
+          />
+        </Field>
+
+        <Row>
+          <Button disabled={noGrid} onClick={() => apply({ kind: 'smooth' })}>
+            Smooth
+          </Button>
+          <Button
+            disabled={noGrid}
+            onClick={() =>
+              apply({ kind: 'erode', iterations: Math.max(1, Math.trunc(erodeIterations)) })
+            }
+          >
+            Erode
+          </Button>
+          <NumberField
+            value={erodeIterations}
+            onChange={setErodeIterations}
+            min={1}
+            max={100}
+            step={1}
+            precision={0}
+            disabled={busy}
+            ariaLabel="Erode iterations"
+            width={48}
+          />
+        </Row>
+
+        <Row>
+          <Button
+            disabled={noGrid}
+            onClick={() =>
+              apply({
+                kind: 'fractalize',
+                roughness: session.draft.roughness,
+                divisor: session.draft.featureSize,
+              })
+            }
+          >
+            Roughen
+          </Button>
+          {session.stretchPreview === null ? (
+            <Button
+              disabled={noGrid}
+              onClick={() => previewStretch(session.draft.featureSize)}
+              data-testid="stretch"
+              title="Preview the stretch; the landscape is only changed when you apply it"
+            >
+              Stretch preview
+            </Button>
+          ) : (
+            <>
+              <Button
+                primary
+                disabled={busy}
+                onClick={() => applyStretchPreview()}
+                data-testid="stretch-apply"
+              >
+                Apply stretch
+              </Button>
+              <Button
+                disabled={busy}
+                onClick={() => cancelStretchPreview()}
+                data-testid="stretch-cancel"
+              >
+                Cancel
+              </Button>
+            </>
+          )}
+          <Toggle
+            checked={session.valley.effect}
+            onChange={(effect) => updateValley({ effect })}
+            label="Valley effect"
+            disabled={busy}
+          />
+        </Row>
+
+        {session.stretchPreview !== null ? (
+          <Note data-testid="stretch-preview-note">
+            Stretch preview (feature size {session.stretchPreview}) — the shown landscape and its
+            colour/shade maps are the prospective result; the edit log and Undo are unchanged until
+            Apply.
+          </Note>
+        ) : null}
+
+        <Field
+          label="Enlarge section"
+          help="Magnifies a quarter-size window 2× into the whole grid."
+        >
+          <Row>
+            <NumberField
+              value={sectionX}
+              onChange={(value) => setSectionX(Math.max(0, Math.trunc(value)))}
+              min={0}
+              max={2047}
+              step={1}
+              precision={0}
+              disabled={noGrid}
+              ariaLabel="Section X"
+              width={56}
+            />
+            <NumberField
+              value={sectionY}
+              onChange={(value) => setSectionY(Math.max(0, Math.trunc(value)))}
+              min={0}
+              max={2047}
+              step={1}
+              precision={0}
+              disabled={noGrid}
+              ariaLabel="Section Y"
+              width={56}
+            />
+            <Button
+              size="sm"
+              disabled={noGrid}
+              onClick={() =>
+                apply({ kind: 'enlargeSection', x: sectionX, y: sectionY, interpolate })
+              }
+            >
+              Enlarge section
+            </Button>
+          </Row>
+        </Field>
+
+        <Row>
+          <Button disabled={noGrid} onClick={() => apply({ kind: 'enlargeAll', interpolate })}>
+            Enlarge all
+          </Button>
+          <Button disabled={noGrid} onClick={() => apply({ kind: 'shrink', autoSize })}>
+            Shrink
+          </Button>
+          <Toggle
+            checked={interpolate}
+            onChange={setInterpolate}
+            label="Interpolate"
+            disabled={busy}
+          />
+          <Toggle checked={autoSize} onChange={setAutoSize} label="Auto size" disabled={busy} />
+        </Row>
+
+        <Field
+          label="Brush"
+          inline
+          help="Raise/Lower/Smudge are map modes: arm one, then click or drag the topographic map."
+        >
+          <SelectField<TerrainBrush>
+            value={brush}
+            options={BRUSH_OPTIONS}
+            onChange={setBrush}
+            disabled={noGrid}
+            ariaLabel="Brush"
+          />
+        </Field>
+        <Note data-testid="brush-hint">
+          {brush === 'none'
+            ? 'No brush armed — the map pans and its usual click modes work.'
+            : 'Brush armed: click or drag the topographic map. Esc disarms.'}
+        </Note>
+        <Toggle
+          checked={showHeightmap}
+          onChange={setShowHeightmap}
+          label="Show height map"
+          disabled={!session.grid}
+        />
+
+        {showHeightmap ? (
+          <PreviewSlot>
+            <HeightmapPreview
+              onBrush={handleBrushCell}
+              onStrokeEnd={endBrushStroke}
+              brushArmed={brush !== 'none'}
+            />
+          </PreviewSlot>
+        ) : null}
+
+        <Row>
+          <Button
+            onClick={() => void undoTerrainEdit()}
+            disabled={busy || !session.canUndo}
+            data-testid="undo"
+          >
+            Undo
+          </Button>
+          <Button
+            onClick={() => void redoTerrainEdit()}
+            disabled={busy || !session.canRedo}
+            data-testid="redo"
+          >
+            Redo
+          </Button>
+          <Note data-testid="edit-count">
+            {session.edits.length} edit{session.edits.length === 1 ? '' : 's'}
+          </Note>
+        </Row>
+
+        <GridHash hash={session.hash} />
+        <Note data-testid="manipulation-message">{session.message}</Note>
+        {session.error ? <Note role="alert">{session.error}</Note> : null}
+
+        {session.edits.length > 0 ? (
+          <EditList data-testid="edit-list">
+            {session.edits.map((edit, index) => (
+              <li key={`${index}-${edit.kind}`}>{editLabel(edit)}</li>
+            ))}
+          </EditList>
+        ) : null}
+      </Stack>
+    </Panel>
+  );
+}

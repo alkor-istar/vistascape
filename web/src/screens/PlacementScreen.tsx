@@ -1,0 +1,376 @@
+/**
+ * Placement screen (docs/user-guide.md): the topo-map click tools
+ * (camera, target, the four tree types, the four houses, the Road tool and the
+ * Water/Beach paint tools), the Select tool with Delete, Erase all / Clear
+ * roads, the House and Cliff colour pages and the shared "Stack direction"
+ * dial.
+ *
+ * A tool arms `uiState.placement`, which the topo map turns into document
+ * writes (`screens/topo/placement.ts`): one object per click, roads also
+ * painted while the pointer drags. A click always places rotation 0 (the
+ * expected fixed orientation); the selected-object field below edits it
+ * afterwards (O8, the Enhanced-only rotation — trees are billboards and have
+ * no drawn orientation).
+ *
+ * The renderer also hosts a Tree / House / Water "Textures" button per group;
+ * those dialogs live on the Texture screen in VistaScape (`TextureScreen`), so
+ * this screen only points at them instead of growing a second copy.
+ */
+import { useEffect, useState } from 'react';
+import styled from 'styled-components';
+
+import { Button, NumberField, Panel, PolarPicker, Stack } from '@/app/ui';
+import { sameCell, type SceneObject } from '@/scene/document';
+import { houseCode, normalizeRotation } from '@/scene/houseLayer';
+import { selectSettings, useSceneStore } from '@/scene/store';
+import { useUiStore, type ObjectTool, type TopoSelection } from '@/scene/uiState';
+
+import { ColourEditorDialog } from './colours/ColourEditorDialog';
+import { Group, GroupTitle, Note, isTypingTarget } from './shared';
+import { strataAngles, strataVector } from './terrain/strataDirection';
+import { clearAllRoads, deleteSelection, eraseAllObjects } from './topo/placement';
+
+const Row = styled.div`
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+`;
+
+/** A small inline label in front of a field (the modal Field wrapper is too wide here). */
+const FieldLabel = styled.span`
+  font-size: 11px;
+  color: ${({ theme }) => theme.canvasText};
+`;
+
+/** The four tree tools, in the renderer's Placement order. */
+const TREE_TOOLS: readonly { tool: ObjectTool; label: string }[] = [
+  { tool: 'palm', label: 'Palm' },
+  { tool: 'oak', label: 'Oak' },
+  { tool: 'cactus', label: 'Cactus' },
+  { tool: 'pine', label: 'Pine' },
+];
+
+/** The four houses and the road tool. */
+const HOUSE_TOOLS: readonly { tool: ObjectTool; label: string }[] = [
+  { tool: 'house4', label: 'House4' },
+  { tool: 'house3', label: 'House3' },
+  { tool: 'house2', label: 'House2' },
+  { tool: 'house1', label: 'House1' },
+  { tool: 'road', label: 'Road' },
+];
+
+/** The water/beach paint tools (the renderer's water block, O5). */
+const WATER_TOOLS: readonly { tool: ObjectTool; label: string }[] = [
+  { tool: 'water', label: 'Water' },
+  { tool: 'beach', label: 'Beach' },
+];
+
+/** The ±15° snap of the selected object's rotation buttons (O8). */
+const ROTATION_STEP = 15;
+
+const OBJECT_LABELS: Record<SceneObject['type'], string> = {
+  house1: 'House1',
+  house2: 'House2',
+  house3: 'House3',
+  house4: 'House4',
+  palm: 'Palm',
+  oak: 'Oak',
+  cactus: 'Cactus',
+  pine: 'Pine',
+};
+
+/** The label of the one-cell thing the Select tool found. */
+function selectionLabel(selection: TopoSelection | null, objects: readonly SceneObject[]): string {
+  if (!selection) return 'Nothing selected — pick Select and click a house, tree or road.';
+  const [col, row] = selection.cell;
+  if (selection.kind === 'road') return `Road at cell ${col}, ${row}`;
+  const object = objects.find((entry) => sameCell(entry.cell, selection.cell));
+  const name = object ? OBJECT_LABELS[object.type] : 'Object';
+  return `${name} at cell ${col}, ${row}`;
+}
+
+/** One mutually exclusive tool button: pressing the armed tool disarms it. */
+function ToolButton({
+  tool,
+  label,
+  testId,
+}: {
+  tool: ObjectTool | 'camera' | 'target' | 'select';
+  label: string;
+  testId: string;
+}) {
+  const placement = useUiStore((state) => state.placement);
+  const togglePlacement = useUiStore((state) => state.togglePlacement);
+  const armed = placement === tool;
+  return (
+    <Button
+      size="sm"
+      active={armed}
+      aria-pressed={armed}
+      data-testid={testId}
+      onClick={() => togglePlacement(tool)}
+    >
+      {label}
+    </Button>
+  );
+}
+
+function objectToolButton(entry: { tool: ObjectTool; label: string }) {
+  return (
+    <ToolButton
+      key={entry.tool}
+      tool={entry.tool}
+      label={entry.label}
+      testId={`tool-${entry.tool}`}
+    />
+  );
+}
+
+export function PlacementScreen() {
+  const settings = useSceneStore(selectSettings);
+  const objects = useSceneStore((state) => state.document.objects);
+  const roads = useSceneStore((state) => state.document.roads);
+  const selection = useUiStore((state) => state.selection);
+  const [coloursOpen, setColoursOpen] = useState(false);
+  const [colourPage, setColourPage] = useState<'house' | 'cliff'>('house');
+  const angles = strataAngles(settings.strata_dir);
+  const selectedObject =
+    selection?.kind === 'object'
+      ? objects.find((entry) => sameCell(entry.cell, selection.cell))
+      : undefined;
+  const selectedIsHouse = selectedObject !== undefined && houseCode(selectedObject.type) !== null;
+
+  const openColours = (page: 'house' | 'cliff'): void => {
+    setColourPage(page);
+    setColoursOpen(true);
+  };
+
+  /**
+   * Write the selected object's rotation (O8). One store update, so it is one
+   * undoable step; a run of arrow-key nudges coalesces like a slider drag.
+   */
+  const setRotation = (degrees: number): void => {
+    if (!selection) return;
+    const rotation = normalizeRotation(degrees);
+    useSceneStore.getState().update(
+      (draft) => {
+        const object = draft.objects.find((entry) => sameCell(entry.cell, selection.cell));
+        if (object) object.rotation = rotation;
+      },
+      { coalesce: `object-rotation:${selection.cell[0]},${selection.cell[1]}` },
+    );
+  };
+
+  // Delete/Backspace remove the selected cell and Esc disarms the tool — the
+  // map itself has no keyboard, and both are screen-level actions (the renderer
+  // has neither). A text field or an open dialog keeps its keys.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isTypingTarget(event.target)) return;
+      if (globalThis.document.querySelector('[role="dialog"]')) return;
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        if (deleteSelection()) event.preventDefault();
+        return;
+      }
+      if (event.key === 'Escape') {
+        useUiStore.getState().setPlacement('none');
+        useUiStore.getState().clearSelection();
+      }
+    };
+    globalThis.document.addEventListener('keydown', onKeyDown);
+    return () => globalThis.document.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  return (
+    <Panel title="Placement">
+      <Stack gap={8}>
+        <Note>
+          Arm a tool, then click the topographic map. A house or tree places one object per click on
+          the cell under the cursor; the Road tool also paints one cell per pointer move while you
+          drag, with no line fill. A Road click writes the whole colour-map word, so it erases the
+          object or water/beach paint on its cell, while a house or tree placed on a road keeps the
+          road under it. Water and Beach paint the terrain slot itself (water1 / beach, as the
+          expected tools do), so they clear any object on the cell and survive Erase all. The tool
+          stays armed until you press it again (or Esc). Select marks a cell and Delete removes it.
+          Erase all clears every placed house, tree and road (the renderer's one button); Clear
+          roads is a port convenience that clears only the roads.
+        </Note>
+
+        <Group>
+          <GroupTitle>Camera</GroupTitle>
+          <Row role="group" aria-label="Camera tools">
+            <ToolButton tool="camera" label="Place camera" testId="tool-camera" />
+            <ToolButton tool="target" label="Place target" testId="tool-target" />
+          </Row>
+        </Group>
+
+        <Group>
+          <GroupTitle>Trees</GroupTitle>
+          <Row role="group" aria-label="Tree tools">
+            {TREE_TOOLS.map(objectToolButton)}
+          </Row>
+        </Group>
+
+        <Group>
+          <GroupTitle>Houses and roads</GroupTitle>
+          <Row role="group" aria-label="House and road tools">
+            {HOUSE_TOOLS.map(objectToolButton)}
+          </Row>
+          <Row role="group" aria-label="Selection">
+            <ToolButton tool="select" label="Select" testId="tool-select" />
+            <Button
+              size="sm"
+              data-testid="tool-delete"
+              disabled={!selection}
+              onClick={() => deleteSelection()}
+            >
+              Delete
+            </Button>
+          </Row>
+          <Note data-testid="placement-selection">{selectionLabel(selection, objects)}</Note>
+        </Group>
+
+        <Group>
+          <GroupTitle>Water and beach</GroupTitle>
+          <Note>
+            Paint the terrain's water and beach slots (water1 and beach, as the renderer&apos;s
+            tools write `0x0033`/`0x0032`). Use the Water screen&apos;s sea level, lake and river
+            tools to fill a body of water.
+          </Note>
+          <Row role="group" aria-label="Water and beach tools">
+            {WATER_TOOLS.map(objectToolButton)}
+          </Row>
+        </Group>
+
+        <Group>
+          <GroupTitle>Selected object</GroupTitle>
+          {selectedObject && selectedIsHouse ? (
+            <>
+              <Row>
+                <FieldLabel>Rotation</FieldLabel>
+                <NumberField
+                  value={selectedObject.rotation}
+                  min={0}
+                  max={359}
+                  step={1}
+                  precision={0}
+                  unit="°"
+                  ariaLabel="Object rotation"
+                  onChange={(value) => setRotation(value)}
+                />
+                <Button
+                  size="sm"
+                  data-testid="rotation-minus"
+                  title="Turn the house 15° clockwise."
+                  onClick={() => setRotation(selectedObject.rotation - ROTATION_STEP)}
+                >
+                  −15°
+                </Button>
+                <Button
+                  size="sm"
+                  data-testid="rotation-plus"
+                  title="Turn the house 15° anticlockwise."
+                  onClick={() => setRotation(selectedObject.rotation + ROTATION_STEP)}
+                >
+                  +15°
+                </Button>
+              </Row>
+              <Note data-testid="placement-rotation-note">
+                Degrees anticlockwise seen from above, 0 = the renderer&apos;s fixed orientation
+                (0–359; arrow keys step 1°, Shift 10°, the buttons 15°). Enhanced only: the drawn
+                box turns about its centre, while the footprint and the object shadow stamp stay on
+                the unrotated cell — the renderer stamps one cell and VistaScape keeps that stamp.
+              </Note>
+            </>
+          ) : selectedObject ? (
+            <Note data-testid="placement-rotation-note">
+              Trees are billboards with no drawn orientation, so a tree has no rotation (the stored
+              field stays 0 and the sprite always faces the camera).
+            </Note>
+          ) : selection?.kind === 'road' ? (
+            <Note data-testid="placement-rotation-note">
+              A road is a terrain colour slot with no orientation, so it has no rotation.
+            </Note>
+          ) : (
+            <Note data-testid="placement-rotation-note">
+              Pick Select and click a house to set its rotation. The Road tool and the object tools
+              always place rotation 0.
+            </Note>
+          )}
+        </Group>
+
+        <Group>
+          <GroupTitle>Erase</GroupTitle>
+          <Row>
+            <Button
+              size="sm"
+              data-testid="tool-erase-all"
+              disabled={objects.length === 0 && roads.length === 0}
+              onClick={() => eraseAllObjects()}
+            >
+              Erase all
+            </Button>
+            <Button
+              size="sm"
+              data-testid="tool-clear-roads"
+              disabled={roads.length === 0}
+              onClick={() => clearAllRoads()}
+            >
+              Clear roads
+            </Button>
+          </Row>
+        </Group>
+
+        <Group>
+          <GroupTitle>Colours</GroupTitle>
+          <Row role="group" aria-label="Colour pages">
+            <Button data-testid="house-colours" onClick={() => openColours('house')}>
+              House colours…
+            </Button>
+            <Button data-testid="cliff-colours" onClick={() => openColours('cliff')}>
+              Cliff colours…
+            </Button>
+          </Row>
+        </Group>
+
+        <Group>
+          <GroupTitle>Stack direction</GroupTitle>
+          <Note>
+            The normal of the strata planes, shared with the Terrain screen; the dial&apos;s centre
+            is horizontal layers (0, 0, 1).
+          </Note>
+          <Row>
+            <PolarPicker
+              declination={angles.declination}
+              azimuth={angles.azimuth}
+              ariaLabel="Placement stack direction"
+              caption={`decl ${angles.declination}° / az ${angles.azimuth}°`}
+              onChange={(declination, azimuth) =>
+                useSceneStore.getState().update((draft) => {
+                  draft.settings.strata_dir = strataVector(declination, azimuth);
+                })
+              }
+            />
+            <Note>{settings.strata_dir.map((value) => value.toFixed(3)).join(', ')}</Note>
+          </Row>
+        </Group>
+
+        <Group>
+          <GroupTitle>Textures</GroupTitle>
+          <Note data-testid="placement-textures-note">
+            House, tree and water textures are edited on the Texture screen (and the tree textures
+            on the Tree screen), where VistaScape keeps the renderer&apos;s texture dialogs.
+          </Note>
+        </Group>
+      </Stack>
+
+      <ColourEditorDialog
+        open={coloursOpen}
+        initialPage={colourPage}
+        onClose={() => setColoursOpen(false)}
+      />
+    </Panel>
+  );
+}

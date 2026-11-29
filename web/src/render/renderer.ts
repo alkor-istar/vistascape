@@ -1,0 +1,3298 @@
+/**
+ * The WebGL2 renderer.
+ *
+ * Message-style API: the owner pushes a scene (`setScene`) and asks for frames
+ * (`render` for the live preview, `renderImage` for a final render). The
+ * renderer never reads the store — that keeps it testable and keeps the
+ * render-on-demand logic in one place (`preview.ts`).
+ *
+ * What it draws: the full Classic path — the sky dome with horizon, stars,
+ * sun/moon discs and the cloud layer, the terrain and water passes driven by
+ * the kernel's colour/shade/wave maps, the ground texture arrays, 2D/3D tree
+ * instances and objects, then the atmosphere overlay. Every pass carries the
+ * Classic/Enhanced mode flag.
+ */
+import type { AtmosphereAssets } from '@/scene/atmosphereAssets';
+import type { DerivedMaps } from '@/scene/colorMaps';
+import type { SceneDocument } from '@/scene/document';
+import type { ImageAsset, ImageAssets } from '@/scene/imageAssets';
+import { effectiveGridSpacing, type TerrainGrid } from '@/scene/terrain';
+import { HOUSE_INSTANCE_STRIDE, type HouseLayer } from '@/scene/houseLayer';
+import { TREE_INSTANCE_STRIDE, type TreeLayer } from '@/scene/treeLayer';
+import type { TextureAsset, TextureAssets } from '@/scene/textureAssets';
+import { rawSeaLevel, settingVerticalScale } from '@/scene/verticalScale';
+import type { WaveField } from '@/scene/waterField';
+import { waveParams } from '@/scene/waterField';
+
+import {
+  aabbInFrustum,
+  cameraFrame,
+  frustumPlanes,
+  integerFrame,
+  viewProjection,
+  withIntegerFrame,
+  type CameraFrame,
+  type Mat4,
+  type Vec3,
+} from './camera';
+import { GpuDevice } from './gpu/device';
+import { ProgramCache, type Program } from './gpu/program';
+import { createRenderTarget, Texture2D, type RenderTarget } from './gpu/resources';
+import { TEXTURE_CLASS_LIMIT, TextureArraySet } from './gpu/textures';
+import { PER_FRAME_BINDING, UniformBlock, PER_FRAME_FIELDS } from './gpu/uniforms';
+import type { BoundTextureArrays } from './gpu/textures';
+import {
+  disc,
+  solidDiscTexture,
+  hazeH,
+  hazeWeight,
+  horizonPlane,
+  skyDome,
+  starField,
+  MOON_RADIUS_SCALE,
+  SUN_RADIUS_SCALE,
+  type AtmosphereInputs,
+  type ColourMesh,
+  type DiscMesh,
+  type SlotColour,
+  type StarField,
+} from './atmosphere';
+import { DynamicColourMesh, type AlphaMesh } from './atmosphereMesh';
+import { CloudLayerCache } from './clouds';
+import { HeightTexture, diffGridRect } from './heightTexture';
+import { FOREGROUND_BLACK_KEY, ImageQuad, compositeForeground, imagePassFrame } from './imageQuad';
+import {
+  exposureGain,
+  hazeLit,
+  lightCoefficients,
+  referenceShade,
+  sunVector,
+  type Rgb,
+} from './lighting';
+import { DataTexture, FloatTexture, MapTexture } from './mapTexture';
+import {
+  cellVisibilityMask,
+  chunkInRenderBox,
+  chunkInRenderRange,
+  type CellVisibilityMask,
+} from './renderRange';
+import {
+  ATMOSPHERE_FRAGMENT,
+  ATMOSPHERE_VERTEX,
+  CLOUD_FRAGMENT,
+  CLOUD_VERTEX,
+  DISC_FRAGMENT,
+  DISC_VERTEX,
+  STAR_FRAGMENT,
+  STAR_VERTEX,
+} from './shaders/atmosphere';
+import { TERRAIN_COLOR_FRAGMENT, TERRAIN_FRAGMENT, TERRAIN_VERTEX } from './shaders/terrain';
+import { HOUSE_FRAGMENT, HOUSE_VERTEX } from './shaders/houses';
+import { IMAGE_FRAGMENT, IMAGE_VERTEX } from './shaders/image';
+import { TREE_FRAGMENT, TREE_VERTEX } from './shaders/trees';
+import {
+  CHUNK_EDGES,
+  CHUNK_QUADS,
+  DetailMeshBuffer,
+  TerrainMesh,
+  chunkDistance,
+  type FineStep,
+  type LodStep,
+} from './terrainMesh';
+import { detailSubdivision, roughnessTable } from './detail';
+import { waveAt, waveConstantsForGrid } from './wave';
+import {
+  buildDetailMeshes,
+  detailMeshKey,
+  type DetailChunkRect,
+  type DetailMeshKeyInputs,
+} from './detailMesh';
+import {
+  DEFAULT_PREVIEW_DETAIL_TRIANGLE_BUDGET,
+  PREVIEW_DETAIL_BATCH_CELLS,
+  PREVIEW_DETAIL_BATCH_TRIANGLES,
+  PreviewDetailBuilder,
+  previewDetailKnobs,
+} from './previewDetail';
+import {
+  antialiasFilterFor,
+  downsampleFrame,
+  tileFrustumPlanes,
+  tileGrid,
+  tileViewProjection,
+  type AntialiasFilter,
+  type RenderTile,
+} from './tiles';
+import { applyDither, type DitherOptions } from './dither';
+import { FrameReducer } from './frameReduce';
+import { applyFlare, flareTableFromSlots, type FlareTable } from './flare';
+import { DEFAULT_FAR, sceneNearPlane } from './depthRange';
+import { HouseRenderer } from './houses';
+import { TreeRenderer, type TreeBillboard } from './trees';
+
+/**
+ * How long the tiled render yields between tiles (ms). A frame is 16 ms and
+ * the browser needs one or two more to route a queued key/pointer event, so
+ * this is a comfortable window for the progress bar to paint and for Esc /
+ * right click / Cancel to land before the next tile starts. (A tile's readback
+ * no longer blocks the main thread — it is polled from the event loop — so a
+ * cancel also lands *during* a tile; see `renderImageAsync`.)
+ */
+const TILE_YIELD_MS = 100;
+
+/**
+ * Yield one macrotask. The async readback polls on this: while a tile's copy is
+ * queued on the GPU the main thread is otherwise idle, so each turn lets the
+ * browser paint the progress bar and dispatch Esc / right click / Cancel. A
+ * task boundary (not `requestAnimationFrame`) also works in a background tab,
+ * where rAF is throttled.
+ */
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * The default largest tile edge of a final render (frame pixels, after
+ * supersampling).
+ *
+ * This is deliberately far below the device limit. The detail quadtree's leaf
+ * test scales with the frame's long side, so a 2× antialiased frame is far
+ * denser than its 1× twin (the 800×600 frame already builds 4,869,630
+ * triangles, just under the 5 M budget). Building the whole 1600×1200 frame in
+ * one pass therefore hit the cap and left large flat patches on
+ * `3d_trees.v4s`; 800 px cuts it into four 800×600 tiles, measured
+ * at 0.83–2.11 M triangles each, so every tile keeps the renderer's density.
+ * Smaller tiles also keep each `readPixels` short, so Esc/Cancel can land
+ * between them. The device limit still caps the edge when it is smaller (or
+ * when `tileSize` / `tileLimit` ask for more).
+ */
+export const DEFAULT_FINAL_TILE_LIMIT = 800;
+
+/**
+ * Stable ids for the objects a cache key names (a grid, a map set, a wave
+ * field), so the key compares identity without holding the objects alive.
+ */
+const objectIds = new WeakMap<object, number>();
+let nextObjectId = 1;
+
+function objectId(value: object | null | undefined): number {
+  if (!value) return 0;
+  const existing = objectIds.get(value);
+  if (existing !== undefined) return existing;
+  const id = nextObjectId;
+  nextObjectId += 1;
+  objectIds.set(value, id);
+  return id;
+}
+
+/** Classic reproduces the renderer; Enhanced is VistaScape's own look. */
+export type RenderMode = 'classic' | 'enhanced';
+
+/** What a single frame should be. */
+export interface RenderRequest {
+  width: number;
+  height: number;
+  /** The live preview (canvas) or a final render (offscreen). */
+  target: 'preview' | 'final';
+  /** Preview only: resolution scale for the dynamic-resolution fallback. */
+  scale?: number;
+  /** Preview only: allow the coarse LOD pass (final renders never do). */
+  lod?: boolean;
+  /** Preview only: what to clear to when the scene has no grid yet. */
+  background?: readonly [number, number, number];
+  mode?: RenderMode;
+  /**
+   * Final render only: draw just this tile of the full frame into the bound
+   * target, with the tile's own viewport and projection.
+   */
+  tile?: RenderTile;
+  /**
+   * Final render only: the factor the frame is being drawn at (2 with
+   * antialiasing on, unless supersampling raises it; 1 when neither does). The
+   * background overlay uses it to replicate its output-resolution pixels into
+   * the drawn frame.
+   */
+  supersample?: number;
+}
+
+/** Options for a final render. */
+export interface RenderImageOptions {
+  /**
+   * Supersampling factor (1 off, 2 or 4): the frame is rendered at
+   * `size × supersample` and box-downsampled back (image_supersample). The
+   * antialiasing setting raises the effective factor to at least 2 (see
+   * `effectiveSupersample`); the two are never multiplied.
+   */
+  supersample?: number;
+  /** Largest tile edge; defaults to `DEFAULT_FINAL_TILE_LIMIT` (device-capped). */
+  tileSize?: number;
+  /**
+   * Called after each tile with `done / total`, then once with 1.
+   * `isCancelled` is checked before each tile and on every turn while its
+   * readback is pending.
+   */
+  onProgress?: (fraction: number) => void;
+  /**
+   * Checked before each tile and while a tile's readback is pending; true
+   * stops the render and returns `cancelled`.
+   */
+  isCancelled?: () => boolean;
+  /** Render into an RGBA16F target when the device can (default true). */
+  halfFloat?: boolean;
+  /**
+   * Per-frame dither seed. Stills leave it at 0; the animation loop passes the
+   * frame's point index so each frame gets its own (but reproducible) noise.
+   */
+  ditherSeed?: number;
+}
+
+/** A finished final render, as top-down RGBA rows. */
+export interface RenderedImage {
+  width: number;
+  height: number;
+  /** Empty when `cancelled`. */
+  rgba: Uint8Array;
+  /** True when `isCancelled` stopped the render before the last tile. */
+  cancelled: boolean;
+}
+
+/** What `renderImage` decided to draw (see `Renderer.renderPlan`). */
+interface RenderPlan {
+  /** Output size (after downsampling). */
+  width: number;
+  height: number;
+  /** Size actually drawn (the output size times the supersampling factor). */
+  frameWidth: number;
+  frameHeight: number;
+  supersample: number;
+  /** The reduce filter the scene's `antialiasing` and factor select. */
+  filter: AntialiasFilter;
+  /** Pixel dither for the supersampled frame, or null when it is off. */
+  dither: DitherOptions | null;
+  /** The foreground overlay, composited after the reduce (null when off). */
+  foreground: ImageAsset | null;
+  /** The per-slot flare table, or null when the pass is off. */
+  flare: FlareTable | null;
+  tiles: RenderTile[];
+}
+
+/** Per-frame counters, for the status bar and the parity harness. */
+export interface RenderStats {
+  width: number;
+  height: number;
+  chunks: number;
+  triangles: number;
+  /** Trees drawn (instances) and the template triangles they cost. */
+  trees: number;
+  /** True when the frame was skipped (lost context or no grid). */
+  empty: boolean;
+}
+
+/** Where the preview's adaptive detail mesh stands. */
+export type PreviewDetailState = 'idle' | 'building' | 'ready' | 'failed';
+
+/** The result of one `stepPreviewDetail` slice. */
+export interface PreviewDetailReport {
+  state: PreviewDetailState;
+  /** Triangles in the uploaded mesh (0 while building or on failure). */
+  triangles: number;
+  /** True when this call ended the build (uploaded, rejected or superseded). */
+  finished: boolean;
+}
+
+/** The colour slots the placeholder shading reads (schema.gen.ts). */
+const SLOT_HORIZON = 32;
+const SLOT_SKY = 33;
+// The low band must *not* be `under_tree1` (slot 56): that is the same RGB as
+// the sky's horizon slot (48,112,16), so a lit slope at the horizon vanishes
+// into the sky and the skyline metric has no edge to find. `under_tree2` keeps
+// the green and stays distinguishable.
+const SLOT_GROUND_LOW = 57;
+const SLOT_GROUND_MID = 39;
+const SLOT_GROUND_HIGH = 42;
+/** The light colour slots (parameters.md §Colours). */
+const SLOT_SKY_HAZE = 0x19;
+const SLOT_HAZE = 0x1a;
+const SLOT_CLOUDS = 0x4c;
+const SLOT_SUN = 0x4d;
+const SLOT_AMBIENT = 0x4e;
+const SLOT_MOON = 0x4f;
+
+/** The scene snapshot the renderer draws. */
+interface SceneSnapshot {
+  document: SceneDocument;
+  frame: CameraFrame;
+  factor: number;
+  viewProj: Mat4;
+  planes: Float32Array;
+  dx: number;
+  dy: number;
+  treeLine: number;
+  snowLine: number;
+  seaLevel: number;
+  verticalScale: number;
+  renderRange: number;
+  bbox: readonly [number, number, number, number, number];
+  /** The kernel maps for this grid, or null while they are being computed. */
+  maps: DerivedMaps | null;
+  /** Working-area elevation minimum (the haze altitude reference). */
+  minElevation: number;
+  /** Working-area elevation maximum (the leaf zone picker's top band). */
+  maxElevation: number;
+  /**
+   * The elevation range the leaf zone picker, its band table and the valley
+   * term read (/): the grid's own, except for an unedited
+   * imported landscape the renderer's loader did not rescan
+   * (`V4sImport.loaderRange`).
+   */
+  zoneRange: readonly [number, number];
+  colours: {
+    horizon: Vec3;
+    sky: Vec3;
+    groundLow: Vec3;
+    groundMid: Vec3;
+    groundHigh: Vec3;
+  };
+  /** The atmosphere inputs and per-pass switches (frame order rule 1). */
+  atmosphere: AtmosphereInputs;
+  slots: {
+    sky: SlotColour;
+    horizon: SlotColour;
+    sun: SlotColour;
+    moon: SlotColour;
+    clouds: SlotColour;
+  };
+  skyOn: boolean;
+  horizonOn: boolean;
+  starsMoon: boolean;
+  cloudsOn: boolean;
+  /** True when the camera is below the layer: clouds draw before terrain. */
+  cloudsBeforeTerrain: boolean;
+  sunSize: number;
+  moonSize: number;
+  sunRotation: Vec3;
+  moonRotation: Vec3;
+  moonPosition: Vec3;
+  /** True when the waves displace the water corners. */
+  wavesOn: boolean;
+  /** The Image screen's overlays and their enable flags. */
+  background: ImageAsset | null;
+  foreground: ImageAsset | null;
+  backgroundOn: boolean;
+  foregroundOn: boolean;
+  /** True when at least one colour slot resolved to a texture. */
+  texturesOn: boolean;
+  /**
+   * The Image size's larger dimension: the ground-texture mip ratio's maxdim
+   * (docs/architecture.md rule 4). The output size, not the supersampled frame, so
+   * antialiasing does not move the mip level.
+   */
+  imageMaxdim: number;
+  /** The tree layer and the template set. */
+  trees: TreeLayer | null;
+  treeTemplates: Float32Array | null;
+  treeTemplateKey: string;
+  treeDraw: {
+    threeD: boolean;
+    detail: number;
+    sizes: [number, number, number, number];
+    /**
+     * The LOD's pair (/, rule 5): the **lens factor**
+     * (`focal_mm/16`, not mm) and the Image size's **larger dimension** —
+     * the same values as `houseDraw`. 1600 at the refs' 800×600, 32 mm.
+     */
+    focal: number;
+    maxdim: number;
+    /** Per species: the 2D billboard's texture, or null for the blade fan. */
+    billboards: readonly (TreeBillboard | null)[];
+  };
+  /** The house layer and the template set. */
+  houses: HouseLayer | null;
+  houseTemplates: Float32Array | null;
+  houseTemplateKey: string;
+  /**
+   * The house pass's LOD inputs (rule 6, /): the **lens
+   * factor** (`focal_mm/16`, not mm) and the frame's **larger dimension**
+   * (the Image size's maximum) — the values the measured roof LOD requires.
+   */
+  houseDraw: {
+    focal: number;
+    maxdim: number;
+  };
+}
+
+/** The size-class sampler names, `uTex0..uTex{TEXTURE_CLASS_LIMIT - 1}`. */
+const TEXTURE_CLASS_UNIFORMS = Array.from(
+  { length: TEXTURE_CLASS_LIMIT },
+  (_, index) => `uTex${index}`,
+);
+
+/** The tree texture slots, one per species (docs/architecture.md rule 2: `0x22 + sp`). */
+const TREE_TEXTURE_SLOT = 0x22;
+/**
+ * Texture unit the tree pass binds the billboard's arrays at (the terrain's
+ * own bind is at 7; the two passes do not share a draw).
+ */
+const TREE_TEXTURE_UNIT = 4;
+/**
+ * Texture units the house pass binds at: the four size-class arrays at 4..7
+ * plus the slot index at 8 (the tree pass's units — the two passes share no
+ * draw), and the colour-slot attributes at 9. The shade map is at 2 and the
+ * colour table at 3, like the trees.
+ */
+const HOUSE_TEXTURE_UNIT = 4;
+const HOUSE_ATTRIBUTES_UNIT = 9;
+
+/**
+ * Rule 6: the billboard replaces a species' blades only when `tree_texture` is
+ * on *and* that species' 2D texture resolved — the renderer checks the
+ * species' sprite-data flag ( + `code·0x194`), which is the texture
+ * table's own "present" byte.
+ */
+function treeBillboards(
+  treeTexture: number,
+  textures: TextureAssets | null,
+): readonly (TreeBillboard | null)[] {
+  const out: (TreeBillboard | null)[] = [null, null, null, null];
+  if (treeTexture === 0) return out;
+  for (let species = 0; species < 4; species += 1) {
+    const asset = textures?.textures.get(TREE_TEXTURE_SLOT + species);
+    if (asset) out[species] = { width: asset.width, height: asset.height };
+  }
+  return out;
+}
+
+/**
+ * The elevation range the leaf zone picker reads (`SceneSnapshot.zoneRange`):
+ * the renderer's loader leaves the previous landscape's range in place for a
+ * file with a settings block, and only a generate, a terrain edit or a sea
+ * level rescans (`scene/colorInputs.ts`).
+ */
+function zoneRangeOf(
+  document: SceneDocument,
+  gridMin: number,
+  gridMax: number,
+): readonly [number, number] {
+  const loader = document.importV4s?.loaderRange;
+  // The loader's stale range describes the imported grid only while nothing
+  // has touched it. The sea is world metres converted to a raw sink (W10): a
+  // sub-raw level (`round(sea / vertical_scale) === 0`) skips the kernel pass,
+  // so the grid is still the imported one.
+  const untouchedBySea =
+    rawSeaLevel(document.settings.sea_level, settingVerticalScale(document)) === 0;
+  if (
+    loader &&
+    document.terrain.source.kind === 'imported' &&
+    document.terrain.edits.length === 0 &&
+    untouchedBySea
+  ) {
+    return loader;
+  }
+  return [gridMin, gridMax];
+}
+
+function slotColour(document: SceneDocument, slot: number): Vec3 {
+  const rgb = document.colours.slots[slot]?.rgb ?? [0, 0, 0];
+  return [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255];
+}
+
+/** A colour slot as the atmosphere passes need it (RGB 0..255 + attributes). */
+function slotMaterial(document: SceneDocument, slot: number): SlotColour {
+  const entry = document.colours.slots[slot];
+  const rgb = entry?.rgb ?? [0, 0, 0];
+  return {
+    rgb: [rgb[0], rgb[1], rgb[2]],
+    phongIntensity: entry?.attributes.phong_intensity ?? 0,
+    phongSharpness: entry?.attributes.phong_sharpness ?? 0,
+  };
+}
+
+/** The atmosphere geometry for one set of inputs (rebuilt when they change). */
+interface AtmosphereGeometry {
+  /** Every input but the view orientation. */
+  key: string;
+  /** The camera frame the cloud cull used (clouds only depend on it). */
+  viewKey: string;
+  dome: ColourMesh;
+  horizon: ColourMesh;
+  stars: StarField;
+  sun: DiscMesh;
+  moon: DiscMesh;
+  clouds: AlphaMesh;
+}
+
+/** The atmosphere parameters that are not part of `AtmosphereInputs`. */
+interface AtmosphereParams {
+  skyOn: boolean;
+  horizonOn: boolean;
+  starsMoon: boolean;
+  cloudsOn: boolean;
+  cloudsBeforeTerrain: boolean;
+  sunSize: number;
+  moonSize: number;
+  sunRotation: Vec3;
+  moonRotation: Vec3;
+  moonPosition: Vec3;
+  cloudAltitude: number;
+  cloudDetail: number;
+  cloudDetailScale: number;
+  polygonSize: number;
+  spacing: [number, number];
+  assets: AtmosphereAssets | null;
+  /** The resolved texture table: the Sun/Moon slot maps. */
+  textures: TextureAssets | null;
+}
+
+/**
+ * The cloud mesh and camera for the atmosphere test bridge, published only in
+ * test mode: copying the mesh into plain arrays costs more than building it.
+ */
+function publishAtmosphereDebug(
+  atmosphere: AtmosphereInputs,
+  params: AtmosphereParams,
+  clouds: AlphaMesh,
+): void {
+  if (typeof window === 'undefined' || !('__VISTASCAPE_TEST__' in window)) return;
+  (window as unknown as Record<string, unknown>).__ATMO_DEBUG__ = {
+    camera: atmosphere.camera,
+    frame: atmosphere.frame,
+    factor: atmosphere.factor,
+    imageSize: atmosphere.imageSize,
+    spacing: params.spacing,
+    altitude: params.cloudAltitude,
+    minElevation: atmosphere.minElevation,
+    maxElevation: atmosphere.maxElevation,
+    detail: params.cloudDetail,
+    detailScale: params.cloudDetailScale,
+    viewProj: Array.from(
+      viewProjection(
+        atmosphere.camera,
+        atmosphere.frame,
+        atmosphere.factor,
+        atmosphere.imageSize[0],
+        atmosphere.imageSize[1],
+      ),
+    ),
+    cloudVertices: clouds.triangles,
+    positions: Array.from(clouds.positions),
+    alphas: Array.from(clouds.alphas),
+    colours: Array.from(clouds.colours),
+  };
+}
+
+/** Every GL object the renderer owns; rebuilt wholesale after a context restore. */
+interface GpuResources {
+  programs: ProgramCache;
+  uniforms: UniformBlock;
+  heights: HeightTexture;
+  colorMap: MapTexture;
+  shadeMap: MapTexture;
+  colorTable: DataTexture;
+  attributes: DataTexture;
+  strata: DataTexture;
+  /** The wave height field, one float per buffer sample. */
+  wave: FloatTexture;
+  /** The ground/water texture arrays and the slot index. */
+  textures: TextureArraySet;
+  mesh: TerrainMesh;
+  /** The adaptive final-render mesh (`detailMesh.ts`). */
+  detailMesh: DetailMeshBuffer;
+  /** The preview's bounded adaptive mesh (`previewDetail.ts`), a separate buffer. */
+  previewDetailMesh: DetailMeshBuffer;
+  dome: DynamicColourMesh;
+  horizon: DynamicColourMesh;
+  stars: DynamicColourMesh;
+  sun: DynamicColourMesh;
+  moon: DynamicColourMesh;
+  /** The Sun/Moon slot maps (a 1×1 texel when the slot has none). */
+  sunTexture: Texture2D;
+  moonTexture: Texture2D;
+  clouds: DynamicColourMesh;
+  trees: TreeRenderer;
+  houses: HouseRenderer;
+  /** The Image screen's background/foreground overlays. */
+  background: Texture2D;
+  foreground: Texture2D;
+  imageQuad: ImageQuad;
+}
+
+function createResources(gl: WebGL2RenderingContext): GpuResources {
+  return {
+    programs: new ProgramCache(gl, { PerFrame: PER_FRAME_BINDING }),
+    uniforms: new UniformBlock(gl, PER_FRAME_FIELDS, PER_FRAME_BINDING),
+    heights: new HeightTexture(gl),
+    colorMap: new MapTexture(gl, 'r8'),
+    shadeMap: new MapTexture(gl, 'r16'),
+    colorTable: new DataTexture(gl, 'rgba8'),
+    attributes: new DataTexture(gl, 'rgba8'),
+    strata: new DataTexture(gl, 'r8ui'),
+    wave: new FloatTexture(gl),
+    textures: new TextureArraySet(gl),
+    mesh: new TerrainMesh(gl),
+    detailMesh: new DetailMeshBuffer(gl),
+    previewDetailMesh: new DetailMeshBuffer(gl),
+    dome: new DynamicColourMesh(gl),
+    horizon: new DynamicColourMesh(gl),
+    stars: new DynamicColourMesh(gl),
+    sun: new DynamicColourMesh(gl),
+    moon: new DynamicColourMesh(gl),
+    sunTexture: new Texture2D(gl),
+    moonTexture: new Texture2D(gl),
+    clouds: new DynamicColourMesh(gl, true),
+    trees: new TreeRenderer(gl),
+    houses: new HouseRenderer(gl),
+    background: new Texture2D(gl),
+    foreground: new Texture2D(gl),
+    imageQuad: new ImageQuad(gl),
+  };
+}
+
+/**
+ * The final render's supersampling factor (decision 9).
+ *
+ * The renderer's *Antialiasing* switch is a full 2×2 supersample of the frame
+ * (Image screen 0x50c, /): on means 2× in both axes, off
+ * means 1×. `image_supersample` is VistaScape's extra control and may raise the
+ * factor further, but the two are **never multiplied** — the higher wins.
+ * Values above 4 are clamped (the UI offers 1/2/4 and every extra step costs
+ * another 4× the fragments per doubling).
+ *
+ * `antialiasing` is not a boolean in the `.V4S` (0x2d4 / global ):
+ * 1 is the visible Linear toggle, 2 the hidden Gaussian type. Both are "on"
+ * here; which reduce runs is `antialiasFilterFor`.
+ */
+export function effectiveSupersample(antialiasing: boolean, requestedSupersample: number): number {
+  const requested = Number.isFinite(requestedSupersample) ? Math.round(requestedSupersample) : 1;
+  const base = antialiasing ? 2 : 1;
+  return Math.max(1, Math.min(4, Math.max(base, requested)));
+}
+
+export class Renderer {
+  readonly device: GpuDevice;
+  private readonly gl: WebGL2RenderingContext;
+  /**
+   * Null while the context is lost (or was lost at creation). A lost context
+   * invalidates every GL object at once, so a restore builds a fresh set
+   * rather than patching the old one.
+   */
+  private gpu: GpuResources | null = null;
+  /**
+   * Bumped on every context restore. The owner compares it to decide that the
+   * scene must be pushed again (the restored renderer has no grid).
+   */
+  generation = 0;
+
+  /**
+   * Caps the tile edge of a final render, so the tiled path can be exercised
+   * at small sizes (the renderer tests).
+   * Null uses `DEFAULT_FINAL_TILE_LIMIT`, capped by the device's
+   * `min(MAX_RENDERBUFFER_SIZE, MAX_TEXTURE_SIZE)`.
+   */
+  tileLimit: number | null = null;
+  private scene: SceneSnapshot | null = null;
+  private grid: TerrainGrid | null = null;
+  private target: RenderTarget | null = null;
+  private targetSize = { width: 0, height: 0 };
+  /** The colour-format option the cached target was created with. */
+  private targetHalfFloat = false;
+  /** Cache keys for the chunk bounds (see `setScene`). */
+  private boundsGrid: TerrainGrid | null = null;
+  private boundsKey = '';
+  /** Cache keys for the map/texture uploads. */
+  private lastMaps: DerivedMaps | null = null;
+  private lastColours: SceneDocument['colours'] | null = null;
+  private lastStrata: Uint8Array | null = null;
+  /** The wave field last uploaded. */
+  private lastWave: WaveField | null = null;
+  /** The texture assets last uploaded. */
+  private lastTextures: TextureAssets | null = null;
+  /** The sun/moon slot map last uploaded per disc: asset id or solid colour. */
+  private lastDiscTextureKeys: [string, string] = ['', ''];
+  /** The overlay images last uploaded. */
+  private lastImages: ImageAssets | null = null;
+  private lastBackground: ImageAsset | null = null;
+  private lastForeground: ImageAsset | null = null;
+  private gridMinElevation = 0;
+  private gridMaxElevation = 0;
+  private minElevationGrid: TerrainGrid | null = null;
+  /** The atmosphere geometry built for the last `setScene`. */
+  private atmosphereGeometry: AtmosphereGeometry | null = null;
+  /** The cloud cells built for the current camera position (CPU-only). */
+  private readonly cloudCache = new CloudLayerCache();
+  /** The tree and house template sets the GPU holds. */
+  private lastTemplateKey = '';
+  private lastHouseTemplateKey = '';
+  /**
+   * The per-cell RenderRange/bounding-box mask the tree pass gates with (R6),
+   * and the key (camera, window, box, spacing, grid) it was built for. `null`
+   * while neither is set, so the gate is inactive and existing frames stay
+   * pixel-identical.
+   */
+  private cellMask: (CellVisibilityMask & { key: string }) | null = null;
+  /** Scratch for the house pass's `uTexClassSize` upload. */
+  private readonly houseClassSizes = new Float32Array(TEXTURE_CLASS_LIMIT * 2);
+  /** Set after a context loss; every draw is a no-op until restored. */
+  private suspended = false;
+  private disposed = false;
+  /**
+   * How many async final renders are in flight. While one is, `setScene` is
+   * deferred (`pendingScene`), so the tiles of one frame all see the scene,
+   * grid, GPU maps and atmosphere meshes the render started with.
+   */
+  private finalRenderDepth = 0;
+  /** Tiles currently awaiting their GPU readback (see `readbackPending`). */
+  private readbacksPending = 0;
+  /** The latest `setScene` call made while a final render ran. */
+  private pendingScene: Parameters<Renderer['setScene']> | null = null;
+
+  // --- the preview's adaptive detail mesh ------------------------------------
+  /**
+   * The detail-mesh key of the last preview frame (`drawTerrain`) and the frame
+   * size it was built for. `startPreviewDetail` builds for exactly this key, so
+   * a build can never outlive the camera it was started for.
+   */
+  private previewDetailKey = '';
+  /** The builder inputs `previewDetailKey` was derived from (null with no key). */
+  private previewDetailInputs: DetailMeshKeyInputs | null = null;
+  /** The in-progress build, or null when none runs. */
+  private previewDetailBuilder: PreviewDetailBuilder | null = null;
+  /** The key the running builder was started for. */
+  private previewDetailBuildingKey = '';
+  /** The key whose mesh the preview buffer holds. */
+  private previewDetailReadyKey = '';
+  /** A build the driver rejected; never retried for the same key. */
+  private previewDetailFailedKey = '';
+
+  private constructor(device: GpuDevice) {
+    this.device = device;
+    this.gl = device.gl;
+    // A previous renderer on this canvas may have left the context lost (a
+    // remount, or a driver reset): creating objects then fails, so wait for
+    // the restore instead of throwing.
+    if (this.gl.isContextLost()) this.suspended = true;
+    else this.gpu = createResources(this.gl);
+  }
+
+  /** Context lost: every GL object is dead, drop them and stop drawing. */
+  private handleLost(): void {
+    this.suspended = true;
+    this.gpu = null;
+    this.resetSceneState();
+  }
+
+  /** Context restored: rebuild every GL object; the owner re-pushes the scene. */
+  private handleRestored(): void {
+    if (this.disposed) return;
+    this.resetSceneState();
+    try {
+      this.gpu = createResources(this.gl);
+      this.suspended = false;
+    } catch {
+      // Lost again mid-rebuild: stay suspended until the next restore.
+      this.gpu = null;
+      this.suspended = true;
+    }
+    this.generation += 1;
+  }
+
+  /** Forget everything that refers to GL state, so the next `setScene` re-uploads. */
+  private resetSceneState(): void {
+    this.scene = null;
+    this.grid = null;
+    this.target = null;
+    this.targetSize = { width: 0, height: 0 };
+    this.targetHalfFloat = false;
+    this.boundsGrid = null;
+    this.boundsKey = '';
+    this.lastMaps = null;
+    this.lastColours = null;
+    this.lastStrata = null;
+    this.lastWave = null;
+    this.lastTextures = null;
+    this.lastDiscTextureKeys = ['', ''];
+    this.lastImages = null;
+    this.lastBackground = null;
+    this.lastForeground = null;
+    this.minElevationGrid = null;
+    this.atmosphereGeometry = null;
+    this.lastTemplateKey = '';
+    this.lastHouseTemplateKey = '';
+    // The preview's detail mesh lives in the lost GPU context too.
+    this.cancelPreviewDetail();
+    this.previewDetailKey = '';
+    this.previewDetailInputs = null;
+    this.previewDetailReadyKey = '';
+    this.previewDetailFailedKey = '';
+  }
+
+  /** Create the renderer on a canvas, or null when WebGL2 is unavailable. */
+  static create(canvas: HTMLCanvasElement): Renderer | null {
+    let renderer: Renderer | null = null;
+    const device = GpuDevice.create(canvas, {
+      onLost: () => renderer?.handleLost(),
+      onRestored: () => renderer?.handleRestored(),
+    });
+    if (!device) return null;
+    renderer = new Renderer(device);
+    return renderer;
+  }
+
+  /** True when the renderer can draw (context alive). */
+  get available(): boolean {
+    return !this.disposed && !this.suspended && this.gpu !== null;
+  }
+
+  /**
+   * True while an async (tiled) final render is in flight. The preview must
+   * not draw then, and `setScene` calls are held until it finishes.
+   */
+  get finalRenderActive(): boolean {
+    return this.finalRenderDepth > 0;
+  }
+
+  /**
+   * True while a tile's GPU readback is being polled (`awaitPixels`). The
+   * read is non-blocking, so this is the window in which a cancel lands within
+   * a task; the parity cancel-latency spec waits for it before pressing Esc.
+   */
+  get readbackPending(): boolean {
+    return this.readbacksPending > 0;
+  }
+
+  /**
+   * Push the scene. Cheap when nothing changed: the grid is only re-uploaded
+   * when its reference differs, and then only the changed rectangle.
+   *
+   * While an async final render runs the call is deferred: the latest one is
+   * applied when the render finishes, so a frame never mixes two scenes.
+   */
+  setScene(
+    document: SceneDocument,
+    grid: TerrainGrid | null,
+    maps: DerivedMaps | null = null,
+    assets: AtmosphereAssets | null = null,
+    waveField: WaveField | null = null,
+    textures: TextureAssets | null = null,
+    images: ImageAssets | null = null,
+  ): void {
+    if (this.finalRenderDepth > 0) {
+      this.pendingScene = [document, grid, maps, assets, waveField, textures, images];
+      return;
+    }
+    this.applyScene(document, grid, maps, assets, waveField, textures, images);
+  }
+
+  private applyScene(
+    document: SceneDocument,
+    grid: TerrainGrid | null,
+    maps: DerivedMaps | null = null,
+    assets: AtmosphereAssets | null = null,
+    waveField: WaveField | null = null,
+    textures: TextureAssets | null = null,
+    images: ImageAssets | null = null,
+  ): void {
+    const gpu = this.gpu;
+    if (this.disposed || this.suspended || !gpu) return;
+    const settings = document.settings;
+    // Enlarge/Shrink change the *effective* spacing (terrain.md rule 8); the
+    // document keeps the base, so every world-space consumer derives it here.
+    const [dx, dy] = effectiveGridSpacing(document);
+    const camera = settings.camera_position as Vec3;
+    const target = settings.target_position as Vec3;
+    const frame = cameraFrame(camera, target, settings.bank);
+    const factor = Math.max(1e-6, settings.focal_length);
+    const [width, height] = settings.image_size;
+
+    if (grid !== this.grid) {
+      if (grid) {
+        const previous = this.grid;
+        if (previous && previous.width === grid.width && previous.height === grid.height) {
+          // Same shape: re-upload only the samples the edit changed.
+          const rect = diffGridRect(previous, grid);
+          if (rect) gpu.heights.uploadRegion(grid, rect);
+        } else if (!gpu.heights.upload(grid, this.device.capabilities.maxArrayTextureLayers)) {
+          // Too many tiles for this device: drop the grid rather than draw
+          // garbage. The status bar reports it through the render stats.
+          this.grid = null;
+          this.scene = null;
+          return;
+        }
+      }
+      this.grid = grid;
+      // The cell mask's corner heights come from this grid; a new grid object
+      // (a randomize, an edit, an import) invalidates it even at equal shape.
+      this.cellMask = null;
+    }
+    // The chunk bounds depend on the grid *and* on the non-destructive scale
+    // parameters, so they are recomputed only when one of those changed — not
+    // on every camera edit (which also bumps the store revision).
+    if (grid) {
+      // The derived grid already has the sea level applied, so only the
+      // vertical scale is left to key on.
+      const boundsKey = `${dx}|${dy}|${settings.vertical_scale}`;
+      if (grid !== this.boundsGrid || boundsKey !== this.boundsKey) {
+        gpu.mesh.setGrid(grid, dx, dy, settings.vertical_scale, 0);
+        this.boundsGrid = grid;
+        this.boundsKey = boundsKey;
+      }
+    } else {
+      this.boundsGrid = null;
+      this.boundsKey = '';
+    }
+
+    // The colour and shade maps belong to one grid; a map set for an older
+    // grid is stale until the runtime catches up, so fall back to the
+    // placeholder shading instead of drawing it on the new heights.
+    const activeMaps = grid && maps && maps.grid === grid ? maps : null;
+    if (activeMaps) {
+      if (activeMaps !== this.lastMaps) {
+        const maxLayers = this.device.capabilities.maxArrayTextureLayers;
+        const { width: gw, height: gh } = grid!;
+        gpu.colorMap.upload(gw, gh, activeMaps.color, gw + 2, maxLayers);
+        gpu.shadeMap.upload(gw, gh, activeMaps.shade, gw + 2, maxLayers);
+        if (activeMaps.strata !== this.lastStrata) {
+          gpu.strata.upload(256, activeMaps.strata);
+          this.lastStrata = activeMaps.strata;
+        }
+        this.lastMaps = activeMaps;
+      }
+    } else {
+      this.lastMaps = null;
+    }
+    // The wave field belongs to the grid too: a field for an older grid would
+    // displace the new heights with the wrong samples.
+    const activeWave = grid && waveField && waveField.grid === grid ? waveField : null;
+    if (activeWave && activeWave !== this.lastWave) {
+      gpu.wave.upload(grid!.width, grid!.height, activeWave.heights);
+      this.lastWave = activeWave;
+    } else if (!activeWave) {
+      this.lastWave = null;
+    }
+    // The texture arrays follow the document's texture table: upload when
+    // the resolved set changes, not per frame.
+    if (textures !== this.lastTextures) {
+      gpu.textures.upload(textures, document.textures);
+      this.lastTextures = textures;
+    }
+    // The overlay images: re-upload when the resolved pixels
+    // change, not per frame. A side that resolves to nothing keeps its old
+    // texture; `backgroundOn`/`foregroundOn` and the asset gate the draw.
+    if (images !== this.lastImages) {
+      const background = images?.background ?? null;
+      if (background && background !== this.lastBackground) {
+        gpu.background.upload(
+          background.width,
+          background.height,
+          background.pixels,
+          this.gl.NEAREST,
+        );
+        this.lastBackground = background;
+      }
+      const foreground = images?.foreground ?? null;
+      if (foreground && foreground !== this.lastForeground) {
+        gpu.foreground.upload(
+          foreground.width,
+          foreground.height,
+          foreground.pixels,
+          this.gl.NEAREST,
+        );
+        this.lastForeground = foreground;
+      }
+      this.lastImages = images;
+    }
+    // The tree templates are GPU geometry: upload them when the kernel's set
+    // changes (the tree parameters), not per frame.
+    if (activeMaps?.treeTemplates && activeMaps.treeTemplateKey !== this.lastTemplateKey) {
+      gpu.trees.setTemplates(activeMaps.treeTemplates, activeMaps.treeTemplateKey);
+      this.lastTemplateKey = activeMaps.treeTemplateKey;
+    }
+    // The house templates are as constant as the tree ones (one unit house per
+    // code, no parameters): upload on the key change only.
+    if (activeMaps?.houseTemplates && activeMaps.houseTemplateKey !== this.lastHouseTemplateKey) {
+      gpu.houses.setTemplates(activeMaps.houseTemplates, activeMaps.houseTemplateKey);
+      this.lastHouseTemplateKey = activeMaps.houseTemplateKey;
+    }
+    if (document.colours !== this.lastColours) {
+      this.uploadColourTable(document);
+      this.lastColours = document.colours;
+    }
+    if (grid && grid !== this.minElevationGrid) {
+      const range = workingElevationRange(grid);
+      this.gridMinElevation = range[0];
+      this.gridMaxElevation = range[1];
+      this.minElevationGrid = grid;
+    }
+
+    const sunColour = slotRgb(document, SLOT_SUN);
+    const ambientColour = slotRgb(document, SLOT_AMBIENT);
+    const hazeColour = slotRgb(document, SLOT_HAZE);
+    const skyHazeColour = slotRgb(document, SLOT_SKY_HAZE);
+    const coefficients = lightCoefficients(sunColour, ambientColour, settings.contrast);
+    const reference = referenceShade(
+      settings.sun_declination,
+      settings.contrast,
+      settings.exaggeration !== 0,
+    );
+    const gain = exposureGain(settings.exposure, settings.auto_exposure !== 0, reference);
+    const sunDir = sunVector(settings.sun_azimuth, settings.sun_declination);
+    const atmosphere: AtmosphereInputs = {
+      camera,
+      minElevation: this.gridMinElevation,
+      maxElevation: this.gridMaxElevation,
+      hazeDensity: settings.haze,
+      sunDir,
+      sun: coefficients.sun,
+      ambient: coefficients.ambient,
+      hazeLit: hazeLit(hazeColour, coefficients.sun, coefficients.ambient),
+      skyHazeLit: hazeLit(skyHazeColour, coefficients.sun, coefficients.ambient),
+      gain,
+      reference,
+      phong: settings.phong !== 0,
+      antialiasing: settings.antialiasing !== 0,
+      imageSize: [width, height],
+      frame,
+      factor,
+    };
+    const slots = {
+      sky: slotMaterial(document, SLOT_SKY),
+      horizon: slotMaterial(document, SLOT_HORIZON),
+      sun: slotMaterial(document, SLOT_SUN),
+      moon: slotMaterial(document, SLOT_MOON),
+      clouds: slotMaterial(document, SLOT_CLOUDS),
+    };
+    const switches = {
+      skyOn: settings.sky !== 0,
+      horizonOn: settings.horizon !== 0,
+      starsMoon: settings.stars_moon[1] !== 0,
+      cloudsOn: settings.clouds !== 0,
+      cloudsBeforeTerrain: settings.cloud_altitude > camera[2],
+      sunSize: settings.sun_size,
+      moonSize: settings.moon_size,
+      sunRotation: settings.sun_rotation as Vec3,
+      moonRotation: settings.moon_rotation as Vec3,
+      moonPosition: settings.moon_pos as Vec3,
+    };
+    const treeSizes = settings.tree_size.map((size) => Math.max(1, size)) as [
+      number,
+      number,
+      number,
+      number,
+    ];
+    this.buildAtmosphere(atmosphere, slots, {
+      ...switches,
+      cloudAltitude: settings.cloud_altitude,
+      cloudDetail: settings.cloud_detail[0],
+      cloudDetailScale: settings.cloud_detail[1],
+      polygonSize: settings.polygon_size,
+      spacing: [dx, dy],
+      assets,
+      textures,
+    });
+
+    const near = sceneNearPlane({
+      camera,
+      factor,
+      grid,
+      dx,
+      dy,
+      verticalScale: settings.vertical_scale,
+      waveHeight:
+        settings.waves !== 0 && activeWave !== null
+          ? (4 * Math.abs(settings.wave_amplitude) * Math.abs(settings.wave_length)) / 800
+          : 0,
+      trees: activeMaps?.trees
+        ? {
+            instances: activeMaps.trees.instances,
+            count: activeMaps.trees.count,
+            stride: TREE_INSTANCE_STRIDE,
+            sizes: treeSizes,
+          }
+        : null,
+      houses: activeMaps?.houses
+        ? {
+            instances: activeMaps.houses.instances,
+            count: activeMaps.houses.count,
+            stride: HOUSE_INSTANCE_STRIDE,
+          }
+        : null,
+      horizonZ: settings.horizon !== 0 ? this.gridMinElevation : null,
+      clouds:
+        settings.clouds !== 0
+          ? {
+              altitude: settings.cloud_altitude,
+              minElevation: this.gridMinElevation,
+              spacingX: dx,
+            }
+          : null,
+      starsOn: switches.starsMoon,
+      skyOn: switches.skyOn,
+    });
+    const viewProj = viewProjection(camera, frame, factor, width, height, near, DEFAULT_FAR);
+    this.scene = {
+      document,
+      frame,
+      factor,
+      // The M×M viewport supplies the aspect; the matrix only carries the
+      // integer half-size / row-shift correction (`withIntegerFrame`, the
+      // identity for even sizes). The near plane is derived from the scene
+      // (`depthRange.ts`): as far out as nothing drawn can be closer, for the
+      // depth buffer's precision.
+      viewProj,
+      planes: frustumPlanes(viewProj),
+      dx,
+      dy,
+      treeLine: settings.tree_line,
+      snowLine: settings.snow_line,
+      seaLevel: settings.sea_level,
+      verticalScale: settings.vertical_scale,
+      renderRange: settings.render_range,
+      bbox: settings.bbox as readonly [number, number, number, number, number],
+      maps: activeMaps,
+      minElevation: this.gridMinElevation,
+      maxElevation: this.gridMaxElevation,
+      zoneRange: zoneRangeOf(document, this.gridMinElevation, this.gridMaxElevation),
+      colours: {
+        horizon: slotColour(document, SLOT_HORIZON),
+        sky: slotColour(document, SLOT_SKY),
+        groundLow: slotColour(document, SLOT_GROUND_LOW),
+        groundMid: slotColour(document, SLOT_GROUND_MID),
+        groundHigh: slotColour(document, SLOT_GROUND_HIGH),
+      },
+      atmosphere,
+      slots,
+      ...switches,
+      wavesOn: settings.waves !== 0 && activeWave !== null,
+      background: images?.background ?? null,
+      foreground: images?.foreground ?? null,
+      backgroundOn: settings.background !== 0,
+      foregroundOn: settings.foreground !== 0,
+      texturesOn: (textures?.textures.size ?? 0) > 0,
+      imageMaxdim: Math.max(1, width, height),
+      trees: activeMaps?.trees ?? null,
+      treeTemplates: activeMaps?.treeTemplates ?? null,
+      treeTemplateKey: activeMaps?.treeTemplateKey ?? '',
+      treeDraw: {
+        threeD: settings.tree_3d !== 0,
+        detail: settings.tree_detail,
+        sizes: treeSizes,
+        // Rule 5's /, exactly the pair `houseDraw` uses
+        // (TR11): the lens **factor** and the Image size's larger dimension.
+        // The pre-TR11 pair was the focal in mm and the grid's buffer
+        // dimension + 2 (32 × 258 = 8256, 5.16× larger than 2 × 800).
+        focal: Math.max(1, settings.focal_length || 2),
+        maxdim: Math.max(1, width, height),
+        billboards: treeBillboards(settings.tree_texture, textures),
+      },
+      houses: activeMaps?.houses ?? null,
+      houseTemplates: activeMaps?.houseTemplates ?? null,
+      houseTemplateKey: activeMaps?.houseTemplateKey ?? '',
+      // Rule 6's LOD pair: the **lens factor** and the frame's
+      // **larger dimension** (the allocation's max, i.e. the Image size's max —
+      // `maxdim = max(w, h)`). The measured roof
+      // LOD turns over between 260 and 320 m with 2 × 800. This is the same
+      // pair `treeDraw` uses (TR11); before it, the tree LOD read the focal in
+      // mm × the grid's buffer size (docs/architecture.md).
+      houseDraw: {
+        focal: Math.max(1, settings.focal_length || 2),
+        maxdim: Math.max(1, settings.image_size[0], settings.image_size[1]),
+      },
+    };
+  }
+
+  /** Draw one frame into the canvas. */
+  render(request: RenderRequest): RenderStats {
+    const width = Math.max(1, Math.round(request.width));
+    const height = Math.max(1, Math.round(request.height));
+    const stats = emptyStats(width, height);
+    if (this.disposed || this.suspended || !this.gpu) return stats;
+    if (request.target === 'preview') this.device.resize(width, height);
+    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
+    this.drawFrame(request, width, height, stats, this.scene);
+    return stats;
+  }
+
+  // --- the preview's adaptive detail mesh ------------------------------------
+
+  /**
+   * Start building the viewport's adaptive detail mesh for the camera the last
+   * preview frame drew. Returns false when there is nothing to do: no colour
+   * map yet (the leaf re-pick and the flat shading need it), no grid, the mesh
+   * for this key is already uploaded, or one failed to allocate.
+   *
+   * The caller drives the build with `stepPreviewDetail` while the preview is
+   * idle, and calls `cancelPreviewDetail` as soon as the camera moves. The
+   * coarse mesh keeps drawing in the meantime — nothing here touches that path.
+   */
+  startPreviewDetail(): boolean {
+    const gpu = this.gpu;
+    const scene = this.scene;
+    const grid = this.grid;
+    if (this.disposed || this.suspended || !gpu || !scene || !grid || !scene.maps) return false;
+    const key = this.previewDetailKey;
+    if (!key) return false;
+    // A running build always belongs to the current key: the preview cancels it
+    // on every redraw, so a leftover one is stale (a caller drew without
+    // cancelling) and must not be mistaken for this key's build.
+    if (this.previewDetailBuilder && this.previewDetailBuildingKey !== key) {
+      this.cancelPreviewDetail();
+    }
+    if (this.previewDetailBuilder) return true;
+    if (key === this.previewDetailFailedKey) return false;
+    if (key === this.previewDetailReadyKey && gpu.previewDetailMesh.count > 0) return false;
+    // Build from exactly the inputs the key was derived from.
+    const inputs = this.previewDetailInputs;
+    if (!inputs) return false;
+    const visible = this.visibleChunks(gpu.mesh, scene, inputs.camera, inputs.planes);
+    this.previewDetailBuilder = new PreviewDetailBuilder({
+      ...inputs,
+      chunks: this.detailChunks(gpu, visible),
+    });
+    this.previewDetailBuildingKey = key;
+    return true;
+  }
+
+  /**
+   * Advance the running preview build by one small batch and, when it finishes,
+   * upload the mesh into its own buffer. The mesh never reaches the final
+   * render's buffer, so a rejected preview allocation cannot poison the next
+   * final render.
+   */
+  stepPreviewDetail(
+    maxTriangles = PREVIEW_DETAIL_BATCH_TRIANGLES,
+    maxCells = PREVIEW_DETAIL_BATCH_CELLS,
+  ): PreviewDetailReport {
+    const gpu = this.gpu;
+    const builder = this.previewDetailBuilder;
+    if (!gpu || !builder) {
+      const triangles = gpu?.previewDetailMesh.triangles ?? 0;
+      return { state: this.previewDetailState(), triangles, finished: false };
+    }
+    const progress = builder.advance(maxTriangles, maxCells);
+    if (!progress.done)
+      return { state: 'building', triangles: progress.triangles, finished: false };
+    this.previewDetailBuilder = null;
+    const key = this.previewDetailBuildingKey;
+    this.previewDetailBuildingKey = '';
+    const mesh = builder.mesh!;
+    // The camera (or the scene) can have moved while the build ran: never
+    // upload a mesh for a key the preview no longer draws.
+    if (key !== this.previewDetailKey) return { state: 'idle', triangles: 0, finished: true };
+    if (
+      mesh.count === 0 ||
+      !gpu.previewDetailMesh.upload(mesh.vertices, mesh.count, key, mesh.maxBytes)
+    ) {
+      this.previewDetailFailedKey = key;
+      return { state: 'failed', triangles: 0, finished: true };
+    }
+    this.previewDetailReadyKey = key;
+    return { state: 'ready', triangles: gpu.previewDetailMesh.triangles, finished: true };
+  }
+
+  /** Drop a running build (the camera moved). The uploaded mesh is kept. */
+  cancelPreviewDetail(): void {
+    this.previewDetailBuilder = null;
+    this.previewDetailBuildingKey = '';
+  }
+
+  /** Where the preview's detail mesh stands for the last drawn frame. */
+  previewDetailState(): PreviewDetailState {
+    const gpu = this.gpu;
+    if (!gpu || !this.previewDetailKey) return 'idle';
+    if (this.previewDetailBuilder) return 'building';
+    if (this.previewDetailReadyKey === this.previewDetailKey && gpu.previewDetailMesh.count > 0) {
+      return 'ready';
+    }
+    return this.previewDetailFailedKey === this.previewDetailKey ? 'failed' : 'idle';
+  }
+
+  /** Triangles in the uploaded preview detail mesh (0 when there is none). */
+  get previewDetailTriangles(): number {
+    return this.previewDetailState() === 'ready' ? (this.gpu?.previewDetailMesh.triangles ?? 0) : 0;
+  }
+
+  /**
+   * Render a final image offscreen and return it as RGBA rows top-down.
+   *
+   * Up to `DEFAULT_FINAL_TILE_LIMIT` pixels a side the frame is drawn in one
+   * pass into a frame-sized target. Above that it is drawn tile by tile into one full-size buffer (`tiles.ts`),
+   * and a supersampling factor above 1 renders at `size·factor` and reduces
+   * with the scene's filter (the 2×2 box, or the hidden Gaussian at 2× when
+   * `antialiasing == 2` — `antialiasFilterFor`). The antialiasing setting makes
+   * the factor 2 for a final render (the renderer's 2×2 SSAA); the preview
+   * never supersamples. The pixel dither runs on the drawn frame before the
+   * reduce.
+   * The colour target is `RGBA16F` when the device can render to one, `RGBA8`
+   * otherwise (the format only changes the quantisation of the same picture).
+   *
+   * This form blocks while it draws; `renderImageAsync` is the UI path, which
+   * queues each tile's readback on the GPU and polls it from the event loop, so
+   * progress can paint and a cancel can land mid-tile.
+   */
+  renderImage(
+    width: number,
+    height: number,
+    mode: RenderMode = 'classic',
+    options: RenderImageOptions = {},
+  ): RenderedImage | null {
+    const plan = this.renderPlan(width, height, options);
+    if (!plan) return null;
+    if (plan.tiles.length === 1) return this.renderSinglePass(plan, mode, options);
+    const scene = this.scene;
+    const halfFloat = options.halfFloat !== false;
+    const reducer = frameReducerFor(plan);
+    // The flare stream needs full rows top-down, so its bands are fed top row
+    // of tiles first (tile.y is bottom-up) with the columns still left to
+    // right: a band is complete when its last column arrives.
+    const tiles = plan.flare ? [...plan.tiles].sort((a, b) => b.y - a.y || a.x - b.x) : plan.tiles;
+    let done = 0;
+    for (const tile of tiles) {
+      if (options.isCancelled?.()) return cancelledImage(plan);
+      const { pixels, sources } = this.drawTile(
+        tile,
+        mode,
+        scene,
+        halfFloat,
+        plan.supersample,
+        plan.flare !== null,
+      );
+      // A context lost mid-draw reads back garbage: fail, not a sky-only frame.
+      if (this.gl.isContextLost()) return null;
+      reducer.addTile(tile, pixels, sources);
+      done += 1;
+      options.onProgress?.(done / plan.tiles.length);
+    }
+    options.onProgress?.(1);
+    reducer.finish();
+    return reducedImage(plan, reducer);
+  }
+
+  /**
+   * `renderImage`, but drawing asynchronously: the tile's readback is queued on
+   * the GPU and polled from the event loop (`RenderTarget.beginReadPixels`), so
+   * Esc / right click / Cancel land within a few hundred milliseconds even
+   * while a large tile rasterizes, instead of waiting for a 1–2 s blocking
+   * `readPixels` (R7). It also yields between tiles so the progress bar paints.
+   */
+  async renderImageAsync(
+    width: number,
+    height: number,
+    mode: RenderMode = 'classic',
+    options: RenderImageOptions = {},
+  ): Promise<RenderedImage | null> {
+    const plan = this.renderPlan(width, height, options);
+    if (!plan) return null;
+    // A one-tile frame still has to hold the preview and `setScene` off while
+    // its readback is pending: a preview draw would queue behind the tile on the
+    // same GL context (and, on a software device, block the event loop the
+    // polled readback is trying to keep free — measured at ~2 s at 2048 px).
+    this.finalRenderDepth += 1;
+    try {
+      if (plan.tiles.length === 1) return await this.renderSinglePassAsync(plan, mode, options);
+      return await this.renderTilesAsync(plan, mode, options);
+    } finally {
+      this.endFinalRender();
+    }
+  }
+
+  /** Drop the final-render hold and apply the latest deferred `setScene`. */
+  private endFinalRender(): void {
+    this.finalRenderDepth -= 1;
+    if (this.finalRenderDepth === 0 && this.pendingScene) {
+      const pending = this.pendingScene;
+      this.pendingScene = null;
+      this.applyScene(...pending);
+    }
+  }
+
+  /** The tiled branch of `renderImageAsync` (more than one tile). */
+  private async renderTilesAsync(
+    plan: RenderPlan,
+    mode: RenderMode,
+    options: RenderImageOptions,
+  ): Promise<RenderedImage | null> {
+    // Everything the tiles depend on, captured once. `setScene` is deferred
+    // while the render runs, so these only change on a context loss/restore or
+    // a dispose — and then the render fails rather than reporting a frame
+    // whose later tiles are sky-only, black or from another scene.
+    const scene = this.scene;
+    const grid = this.grid;
+    const gpu = this.gpu;
+    const generation = this.generation;
+    const intact = () =>
+      !this.disposed &&
+      !this.suspended &&
+      this.gpu === gpu &&
+      this.generation === generation &&
+      this.scene === scene &&
+      this.grid === grid &&
+      !this.gl.isContextLost();
+    const halfFloat = options.halfFloat !== false;
+    const reducer = frameReducerFor(plan);
+    const tiles = plan.flare ? [...plan.tiles].sort((a, b) => b.y - a.y || a.x - b.x) : plan.tiles;
+    let done = 0;
+    for (const tile of tiles) {
+      if (options.isCancelled?.()) return cancelledImage(plan);
+      if (!intact()) return null;
+      const drawn = await this.drawTileAsync(
+        tile,
+        mode,
+        scene,
+        halfFloat,
+        plan.supersample,
+        plan.flare !== null,
+        options.isCancelled,
+      );
+      if (!drawn) {
+        if (options.isCancelled?.()) return cancelledImage(plan);
+        return null;
+      }
+      const { pixels, sources } = drawn;
+      if (!intact()) return null;
+      reducer.addTile(tile, pixels, sources);
+      done += 1;
+      options.onProgress?.(done / plan.tiles.length);
+      // Yield long enough for a frame *and* the input pipeline: the browser
+      // paints the progress bar and dispatches the Esc key / right click /
+      // Cancel click that stops the render, both of which arrive a couple of
+      // hundred milliseconds after the long task ends. A bare `setTimeout(0)`
+      // is not enough — the input then lands after the next tile started.
+      await new Promise<void>((resolve) => setTimeout(resolve, TILE_YIELD_MS));
+    }
+    if (!intact()) return null;
+    options.onProgress?.(1);
+    reducer.finish();
+    return reducedImage(plan, reducer);
+  }
+
+  /** Output size, supersampled frame size and tile grid for one render. */
+  private renderPlan(
+    width: number,
+    height: number,
+    options: RenderImageOptions,
+  ): RenderPlan | null {
+    if (this.disposed || this.suspended || !this.gpu || !this.scene) return null;
+    const outWidth = Math.max(1, Math.round(width));
+    const outHeight = Math.max(1, Math.round(height));
+    const settings = this.scene.document.settings;
+    const requested = Math.round(options.supersample ?? 1);
+    const supersample = effectiveSupersample(settings.antialiasing !== 0, requested);
+    const filter = antialiasFilterFor(settings.antialiasing, supersample);
+    const frameWidth = outWidth * supersample;
+    const frameHeight = outHeight * supersample;
+    // `pixel_dither` is the [amount, mode] pair (parameters.json): the renderer
+    // applies the dither before the AA reduce, in 24-bit output too.
+    const [ditherAmount, ditherMode] = settings.pixel_dither;
+    const dither: DitherOptions | null =
+      ditherAmount !== 0
+        ? { amount: ditherAmount, mode: ditherMode, seed: options.ditherSeed ?? 0 }
+        : null;
+    // The foreground is painted after the frame is rendered, so it belongs on
+    // the reduced output, not on the supersampled frame.
+    const foreground = settings.foreground !== 0 ? (this.scene.foreground ?? null) : null;
+    // The per-slot flare post-pass: gated by `flare` (V4S 0x2dc, default 1) and
+    // driven by the colour table's per-slot
+    // flare attributes. Null when the switch is off or no slot glows.
+    const flare =
+      settings.flare !== 0 ? flareTableFromSlots(this.scene.document.colours.slots) : null;
+    const capabilities = this.device.capabilities;
+    const deviceLimit = Math.min(capabilities.maxRenderbufferSize, capabilities.maxTextureSize);
+    // Cap every final render at `DEFAULT_FINAL_TILE_LIMIT` frame pixels a side:
+    // the adaptive detail mesh's budget is per build, so a single full-frame
+    // build of an AA frame closes to the cap and degrades to coarse leaves.
+    // Per-tile meshes use the tile's
+    // sub-frustum (`drawDetailMesh`), so each tile builds a quarter of the
+    // frame at the renderer's density. Smaller tiles also keep `readPixels`
+    // short enough to poll for cancel between them. `options.tileSize` and
+    // `this.tileLimit` still override the default exactly.
+    const requestedLimit =
+      options.tileSize ?? this.tileLimit ?? Math.min(deviceLimit, DEFAULT_FINAL_TILE_LIMIT);
+    const limit = Math.max(1, Math.min(deviceLimit, requestedLimit));
+    return {
+      width: outWidth,
+      height: outHeight,
+      frameWidth,
+      frameHeight,
+      supersample,
+      filter,
+      dither,
+      foreground,
+      flare,
+      tiles: tileGrid(frameWidth, frameHeight, limit),
+    };
+  }
+
+  /** One pass into a frame-sized target. */
+  private renderSinglePass(
+    plan: RenderPlan,
+    mode: RenderMode,
+    options: RenderImageOptions,
+  ): RenderedImage | null {
+    const target = this.ensureTarget(
+      plan.frameWidth,
+      plan.frameHeight,
+      options.halfFloat !== false,
+    );
+    target.bind();
+    this.drawFrame(
+      {
+        width: plan.frameWidth,
+        height: plan.frameHeight,
+        target: 'final',
+        mode,
+        supersample: plan.supersample,
+      },
+      plan.frameWidth,
+      plan.frameHeight,
+      emptyStats(plan.frameWidth, plan.frameHeight),
+      this.scene,
+    );
+    const bottomUp = target.readPixels();
+    // The material-slot attachment, only when the flare pass will read it.
+    const slotBytes = plan.flare ? target.readSlotPixels() : null;
+    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
+    // A context lost mid-draw reads back garbage: fail rather than succeed.
+    if (this.gl.isContextLost()) return null;
+    options.onProgress?.(1);
+    return finishedImage(
+      plan,
+      flipRows(bottomUp, plan.frameWidth, plan.frameHeight),
+      slotBytes ? flipBytes(slotBytes, plan.frameWidth, plan.frameHeight) : null,
+    );
+  }
+
+  /**
+   * Draw one tile of the full frame and return its bottom-up RGBA rows, plus
+   * the material-slot rows when the flare pass needs them.
+   */
+  private drawTile(
+    tile: RenderTile,
+    mode: RenderMode,
+    scene: SceneSnapshot | null,
+    halfFloat: boolean,
+    supersample: number,
+    readSlots: boolean,
+  ): { pixels: Uint8Array; sources: Uint8Array | null } {
+    const target = this.ensureTarget(tile.width, tile.height, halfFloat);
+    target.bind();
+    this.drawFrame(
+      {
+        width: tile.frameWidth,
+        height: tile.frameHeight,
+        target: 'final',
+        mode,
+        tile,
+        supersample,
+      },
+      tile.width,
+      tile.height,
+      emptyStats(tile.frameWidth, tile.frameHeight),
+      scene,
+    );
+    const pixels = target.readPixels();
+    const sources = readSlots ? target.readSlotPixels() : null;
+    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
+    return { pixels, sources };
+  }
+
+  /**
+   * `renderSinglePass`, but with the tile's readback queued on the GPU and
+   * polled from the event loop, so a heavy one-tile frame is cancellable
+   * (R7). The sync `renderImage` path keeps the blocking read.
+   */
+  private async renderSinglePassAsync(
+    plan: RenderPlan,
+    mode: RenderMode,
+    options: RenderImageOptions,
+  ): Promise<RenderedImage | null> {
+    const target = this.ensureTarget(
+      plan.frameWidth,
+      plan.frameHeight,
+      options.halfFloat !== false,
+    );
+    target.bind();
+    this.drawFrame(
+      {
+        width: plan.frameWidth,
+        height: plan.frameHeight,
+        target: 'final',
+        mode,
+        supersample: plan.supersample,
+      },
+      plan.frameWidth,
+      plan.frameHeight,
+      emptyStats(plan.frameWidth, plan.frameHeight),
+      this.scene,
+    );
+    const generation = this.generation;
+    const bottomUp = await this.awaitPixels(target, options.isCancelled);
+    if (!bottomUp) return options.isCancelled?.() ? cancelledImage(plan) : null;
+    // The read above waited for the tile, so the slot attachment is ready too.
+    const slotBytes = plan.flare ? target.readSlotPixels() : null;
+    // A context lost (or lost and restored, or a dispose) while the read was
+    // pending reads back garbage: fail rather than succeed.
+    if (this.gl.isContextLost() || this.disposed || this.generation !== generation) return null;
+    options.onProgress?.(1);
+    return finishedImage(
+      plan,
+      flipRows(bottomUp, plan.frameWidth, plan.frameHeight),
+      slotBytes ? flipBytes(slotBytes, plan.frameWidth, plan.frameHeight) : null,
+    );
+  }
+
+  /**
+   * Draw one tile and read it back without blocking on the rasterization: the
+   * copy is queued into a pixel-pack buffer and polled from the event loop
+   * until the fence signals (`PixelRead`). `isCancelled` is checked on every
+   * turn, so a cancel abandons the read (and its PBO/fence) instead of waiting
+   * for the tile to finish. Returns null when the read failed or was
+   * cancelled; the caller tells the two apart with its own flag.
+   */
+  private async drawTileAsync(
+    tile: RenderTile,
+    mode: RenderMode,
+    scene: SceneSnapshot | null,
+    halfFloat: boolean,
+    supersample: number,
+    readSlots: boolean,
+    isCancelled?: () => boolean,
+  ): Promise<{ pixels: Uint8Array; sources: Uint8Array | null } | null> {
+    const target = this.ensureTarget(tile.width, tile.height, halfFloat);
+    target.bind();
+    this.drawFrame(
+      {
+        width: tile.frameWidth,
+        height: tile.frameHeight,
+        target: 'final',
+        mode,
+        tile,
+        supersample,
+      },
+      tile.width,
+      tile.height,
+      emptyStats(tile.frameWidth, tile.frameHeight),
+      scene,
+    );
+    const pixels = await this.awaitPixels(target, isCancelled);
+    if (!pixels) return null;
+    const sources = readSlots ? target.readSlotPixels() : null;
+    return { pixels, sources };
+  }
+
+  /**
+   * Poll the target's queued readback once per task until it completes,
+   * `isCancelled` turns true, or the read can never complete: the context was
+   * lost (a lost context answers `getSyncParameter` with null, never
+   * SIGNALED), restored (the fence belongs to the dead context), or the
+   * renderer was disposed. Those abort with null, which the callers report as
+   * a failed render, so `finalRenderDepth` drops and a deferred `setScene`
+   * applies instead of the wait spinning forever. The read is always
+   * released, including on a cancel, so no PBO or fence outlives the tile.
+   */
+  private async awaitPixels(
+    target: RenderTarget,
+    isCancelled?: () => boolean,
+  ): Promise<Uint8Array | null> {
+    const generation = this.generation;
+    const gpu = this.gpu;
+    const live = () =>
+      !this.disposed &&
+      !this.suspended &&
+      this.gpu === gpu &&
+      this.generation === generation &&
+      !this.gl.isContextLost();
+    const read = target.beginReadPixels();
+    this.readbacksPending += 1;
+    try {
+      for (;;) {
+        if (!live()) return null;
+        const pixels = read.poll();
+        if (pixels) return live() ? pixels : null;
+        if (isCancelled?.()) return null;
+        await nextTask();
+      }
+    } finally {
+      read.dispose();
+      this.readbacksPending -= 1;
+      this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
+    }
+  }
+
+  /** The offscreen target, reallocated when its size or format changes. */
+  private ensureTarget(width: number, height: number, halfFloat: boolean): RenderTarget {
+    if (
+      this.target &&
+      this.targetSize.width === width &&
+      this.targetSize.height === height &&
+      this.targetHalfFloat === halfFloat
+    ) {
+      return this.target;
+    }
+    this.target?.dispose();
+    this.target = createRenderTarget(this.gl, width, height, { halfFloat });
+    this.targetSize = { width, height };
+    this.targetHalfFloat = halfFloat;
+    return this.target;
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.gpu) {
+      const { programs, ...rest } = this.gpu;
+      programs.clear();
+      for (const resource of Object.values(rest)) resource.dispose();
+    }
+    this.gpu = null;
+    this.target?.dispose();
+    this.device.dispose();
+  }
+
+  // --- internals -----------------------------------------------------------
+
+  private drawFrame(
+    request: RenderRequest,
+    width: number,
+    height: number,
+    stats: RenderStats,
+    scene: SceneSnapshot | null,
+  ): void {
+    const gl = this.gl;
+    const gpu = this.gpu;
+    if (!gpu) return;
+    const tile = request.tile;
+    // The renderer's square frame, cropped top-left with the integer
+    // `⌊(M−H)/2⌋` row shift (projection.md rule 4, docs/architecture.md rule 11). A
+    // negative viewport origin is legal in GL and lets one pass draw the M×M
+    // square straight into a W×H target; the odd half-size and the crop's
+    // dropped half pixel are folded into the uploaded matrix by
+    // `withIntegerFrame` (the identity for even sizes).
+    // A tile instead gets its own `tw×th` viewport and a matrix that maps the
+    // full frame's NDC onto it (`tileViewProjection`), so the two paths agree
+    // pixel for pixel.
+    const m = tile ? Math.max(tile.frameWidth, tile.frameHeight) : Math.max(width, height);
+    if (tile) gl.viewport(0, 0, tile.width, tile.height);
+    else {
+      const viewport = integerFrame(width, height).viewport;
+      gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.depthMask(true);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    if (!scene) {
+      const background = request.background ?? [0.1, 0.12, 0.11];
+      gl.clearColor(background[0], background[1], background[2], 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      return;
+    }
+
+    // The square frame's side: the projection scale and the tree pixel scale
+    // use it, not the tile's own size (the texture mip ratio reads the Image
+    // size instead, scene.imageMaxdim).
+    const maxdim = tile ? m : Math.max(width, height);
+    this.uploadFrameUniforms(
+      gpu,
+      scene,
+      tile
+        ? tileViewProjection(
+            withIntegerFrame(scene.viewProj, tile.frameWidth, tile.frameHeight),
+            tile,
+          )
+        : withIntegerFrame(scene.viewProj, width, height),
+    );
+    // Frame order (rule 1): [background], sky dome, stars, sun, moon,
+    // [clouds when the camera is below the layer], horizon, terrain,
+    // [clouds otherwise], [foreground].
+    // The background comes first so the sky and terrain cover it
+    // (docs/architecture.md rule 10: `bg-sunset` is bit-identical to the base frame).
+    this.drawBackground(gpu, scene, request, width, height);
+    // The dome, stars, sun and moon all belong to the sky pass: with the sky
+    // switched off the renderer draws none of them (`sky-off-b2` is black).
+    if (scene.skyOn) {
+      this.drawAtmosphereMesh(gpu, gpu.dome);
+      if (scene.starsMoon) {
+        const supersample =
+          request.target === 'final' ? Math.max(1, Math.round(request.supersample ?? 1)) : 1;
+        this.drawStars(gpu, scene, request, supersample);
+      }
+      if (scene.sunSize !== 0) this.drawDisc(gpu, scene, 'sun');
+      if (scene.starsMoon && scene.moonSize !== 0) this.drawDisc(gpu, scene, 'moon');
+    }
+    const mode = request.mode ?? 'classic';
+    if (scene.cloudsOn && scene.cloudsBeforeTerrain) this.drawClouds(gpu, true, mode);
+    if (scene.horizonOn) this.drawAtmosphereMesh(gpu, gpu.horizon);
+
+    stats.empty = false;
+    if (this.grid) {
+      this.drawTerrain(gpu, scene, request, stats, maxdim);
+      // Trees after the terrain (pass 4): they are depth-tested against it, and
+      // the renderer's per-cell painter order is replaced by the z-buffer.
+      this.drawTrees(gpu, scene, request, stats, maxdim);
+      // Houses last, also depth-tested. The renderer paints a house inside its
+      // cell's terrain sweep (objects.md rule 8), so the z-buffer changes what
+      // can be seen: a house is hidden by terrain in front of it instead of
+      // being painted over it, and its own faces never bleed through each other.
+      this.drawHouses(gpu, scene, stats);
+    }
+    if (scene.cloudsOn && !scene.cloudsBeforeTerrain) this.drawClouds(gpu, false, mode);
+    // The foreground is overlaid after the whole sweep (docs/architecture.md rule 10).
+    this.drawForeground(gpu, scene, request, width, height);
+  }
+
+  /**
+   * The background overlay: native size from the frame's top-left, un-keyed
+   * (every texel writes colour).
+   *
+   * In a final render it writes alpha 0, the dither's "background only" mask
+   * (`drawImagePass`): the renderer composites it before the sweep, so the
+   * pixels it owns are never dithered.
+   */
+  private drawBackground(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    width: number,
+    height: number,
+  ): void {
+    if (!scene.backgroundOn || !scene.background) return;
+    this.drawImagePass(gpu, gpu.background, scene.background, request, width, height, false);
+  }
+
+  /** The foreground overlay: native size from the frame's top-left, black keyed. */
+  private drawForeground(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    width: number,
+    height: number,
+  ): void {
+    if (!scene.foregroundOn || !scene.foreground) return;
+    // The foreground is painted after the frame is rendered, i.e. on the
+    // reduced W×H image. Final renders composite it in
+    // `finishedImage` (after the dither and the AA reduce); only the preview,
+    // which is always 1×, draws it here.
+    if (request.target === 'final') return;
+    this.drawImagePass(gpu, gpu.foreground, scene.foreground, request, width, height, true);
+  }
+
+  /**
+   * One overlay pass: a full-viewport quad whose UV comes from the full-frame
+   * pixel coordinate (`imageUv`), so the single-pass M×M viewport and a tile
+   * sample the same image pixels. `uImageScale` makes the background's
+   * output-resolution pixels replicate into a supersampled frame. No depth
+   * test, no cull; the quad writes colour only, so the terrain's z-buffer is
+   * untouched for the next pass.
+   */
+  private drawImagePass(
+    gpu: GpuResources,
+    texture: Texture2D,
+    asset: ImageAsset,
+    request: RenderRequest,
+    width: number,
+    height: number,
+    keyed: boolean,
+  ): void {
+    const gl = this.gl;
+    const program = gpu.programs.get('image', IMAGE_VERTEX, IMAGE_FRAGMENT);
+    program.use();
+    const scale = request.supersample ?? 1;
+    const { frame, origin } = imagePassFrame(request.tile ?? null, width, height, scale);
+    gl.uniform2f(program.uniform('uImageOrigin'), origin.x, origin.y);
+    gl.uniform2f(program.uniform('uImageFrame'), frame.width, frame.height);
+    gl.uniform2f(program.uniform('uImageSize'), asset.width, asset.height);
+    gl.uniform1f(program.uniform('uImageScale'), scale);
+    gl.uniform1f(program.uniform('uImageKey'), keyed ? FOREGROUND_BLACK_KEY : -1);
+    // A final render's background writes alpha 0: the coverage mask the dither
+    // skips (`ditherRow`). The renderer composites the background before the
+    // sweep, so its pixels never reach the span writer (docs/architecture.md rule 6b;
+    // AA/dither note §6). The preview and the foreground keep alpha 1 — the
+    // preview's canvas is composited over the page and the foreground is
+    // applied to the reduced output, after the dither.
+    const backgroundMask = !keyed && request.target === 'final';
+    gl.uniform1f(program.uniform('uImageAlpha'), backgroundMask ? 0 : 1);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture.texture);
+    gl.uniform1i(program.uniform('uImage'), 0);
+    gl.disable(gl.SCISSOR_TEST);
+    this.beginFlatPass(keyed ? 'alpha' : 'off');
+    gpu.imageQuad.draw(program);
+    this.endFlatPass();
+  }
+
+  /**
+   * The state of a pass drawn over the frame without the depth buffer (the
+   * sky meshes, stars, discs and overlays): no depth test or write, no cull,
+   * and the given blend. `'colour'` blends the colour and raises the target's
+   * alpha by the source coverage instead of multiplying it down, so an opaque
+   * target stays opaque and a background-only pixel becomes covered (see
+   * `drawClouds`).
+   */
+  private beginFlatPass(blend: 'off' | 'alpha' | 'colour'): void {
+    const gl = this.gl;
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    if (blend === 'off') {
+      gl.disable(gl.BLEND);
+      return;
+    }
+    gl.enable(gl.BLEND);
+    if (blend === 'alpha') gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+  }
+
+  /** Restore the default after `beginFlatPass`: blend off, depth test and write on. */
+  private endFlatPass(): void {
+    const gl = this.gl;
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    gl.enable(gl.DEPTH_TEST);
+  }
+
+  private uploadFrameUniforms(gpu: GpuResources, scene: SceneSnapshot, viewProj: Mat4): void {
+    const settings = scene.document.settings;
+    // The lighting terms are constant for the frame (docs/architecture.md rules 3, 5, 6)
+    // and were derived from the same document in `applyScene`.
+    const atmosphere = scene.atmosphere;
+    const uniforms = gpu.uniforms;
+    uniforms.setMat4('uViewProj', viewProj);
+    uniforms.setVec3(
+      'uCameraPos',
+      settings.camera_position[0],
+      settings.camera_position[1],
+      settings.camera_position[2],
+    );
+    uniforms.setVec3('uSunDir', ...atmosphere.sunDir);
+    uniforms.setVec3('uSkyHorizon', ...scene.colours.horizon);
+    uniforms.setVec3('uSkyZenith', ...scene.colours.sky);
+    uniforms.setVec4(
+      'uTerrainLines',
+      scene.treeLine,
+      scene.snowLine,
+      scene.seaLevel,
+      scene.verticalScale,
+    );
+    uniforms.setVec4(
+      'uGridParams',
+      scene.dx,
+      scene.dy,
+      this.grid?.width ?? 0,
+      this.grid?.height ?? 0,
+    );
+    uniforms.setVec4('uLight', ...atmosphere.sun, atmosphere.gain);
+    uniforms.setVec4('uAmbient', ...atmosphere.ambient, settings.haze);
+    uniforms.setVec4('uHazeColour', ...atmosphere.hazeLit, scene.minElevation);
+    uniforms.setVec4(
+      'uCliff',
+      settings.cliff_threshold,
+      settings.cliffs,
+      settings.cliff_strata,
+      settings.cliff_strata_thickness,
+    );
+    uniforms.setVec4(
+      'uStrataDir',
+      settings.strata_dir[0],
+      settings.strata_dir[1],
+      settings.strata_dir[2],
+      settings.cliff_strata_warp,
+    );
+    uniforms.setVec4(
+      'uShadeParams',
+      settings.lighting_roughness,
+      settings.exaggeration,
+      settings.phong,
+      0,
+    );
+    // Texture sampling (docs/architecture.md rule 4): the renderer's per-cell mip
+    // ratio is maxdim·ps·((dx+dy)/2)·lens/Σdist (the local spacing is the
+    // mean of dx and dy, not the diagonal). The ×5.0 fourth-root scale lives in
+    // the shader, so this is maxdim alone — the fitted 667 is gone. `ps` is
+    // omitted because every port render path forces polygon_size 1 (the
+    // mesh draws every cell); the renderer's ps only widens the cell spacing.
+    uniforms.setVec4(
+      'uTextureParams',
+      scene.imageMaxdim,
+      scene.factor,
+      (scene.dx + scene.dy) / 2,
+      scene.texturesOn ? 1 : 0,
+    );
+    // The two colour switches and the surface-detail gains
+    // (docs/architecture.md rules 5, 9, 10). The midpoint noise belongs to the
+    // subdivision, so it is gated on a non-zero depth cap.
+    uniforms.setVec4(
+      'uQuality',
+      settings.gouraud !== 0 ? 1 : 0,
+      settings.blend !== 0 ? 1 : 0,
+      settings.horizontal_deformation !== 0 ? 1 : 0,
+      settings.fractal_texture_depth > 0 ? 1 : 0,
+    );
+    const gains = roughnessTable(
+      settings.texture_large_roughness,
+      settings.texture_small_roughness,
+    );
+    uniforms.setVec4('uDetail', gains[0]!, gains[1]!, gains[2]!, 0);
+    // The leaf zone picker's elevation range (docs/architecture.md rule 4): the same
+    // working-area min/max the kernel's colour-map precompute bands by.
+    uniforms.setVec4('uZoneParams', scene.zoneRange[0], scene.zoneRange[1], 0, 0);
+    uniforms.bind();
+  }
+
+  /** Upload the 256-slot colour table and its Phong/flare attributes. */
+  private uploadColourTable(document: SceneDocument): void {
+    const gpu = this.gpu;
+    if (!gpu) return;
+    const colours = new Uint8Array(256 * 4);
+    const attributes = new Uint8Array(256 * 4);
+    document.colours.slots.forEach((slot, index) => {
+      if (index >= 256) return;
+      const base = index * 4;
+      colours[base] = slot.rgb[0];
+      colours[base + 1] = slot.rgb[1];
+      colours[base + 2] = slot.rgb[2];
+      colours[base + 3] = 255;
+      attributes[base] = slot.attributes.phong_intensity;
+      attributes[base + 1] = slot.attributes.phong_sharpness;
+      attributes[base + 2] = slot.attributes.flare_intensity;
+      attributes[base + 3] = slot.attributes.flare_radius;
+    });
+    gpu.colorTable.upload(256, colours);
+    gpu.attributes.upload(256, attributes);
+  }
+
+  /** Build (or reuse) the sky dome, horizon, stars, sun/moon discs and clouds. */
+  private buildAtmosphere(
+    atmosphere: AtmosphereInputs,
+    slots: SceneSnapshot['slots'],
+    params: AtmosphereParams,
+  ): void {
+    const gpu = this.gpu;
+    if (!gpu) return;
+    // The Sun/Moon slot maps: the renderer's  /
+    // records. A slot with no map keeps the 1×1 colour texel.
+    const sunAsset = params.textures?.textures.get(SLOT_SUN) ?? null;
+    const moonAsset = params.textures?.textures.get(SLOT_MOON) ?? null;
+    const key = JSON.stringify([
+      atmosphere.camera,
+      atmosphere.sunDir,
+      atmosphere.sun,
+      atmosphere.ambient,
+      atmosphere.hazeLit,
+      atmosphere.skyHazeLit,
+      atmosphere.gain,
+      atmosphere.reference,
+      atmosphere.phong,
+      atmosphere.antialiasing,
+      atmosphere.minElevation,
+      atmosphere.maxElevation,
+      atmosphere.hazeDensity,
+      atmosphere.imageSize,
+      // The lens factor sets the disc tessellation and the cloud cull.
+      atmosphere.factor,
+      slots,
+      params.skyOn,
+      params.horizonOn,
+      params.starsMoon,
+      params.cloudsOn,
+      params.cloudsBeforeTerrain,
+      params.sunSize,
+      params.moonSize,
+      params.sunRotation,
+      params.moonRotation,
+      params.moonPosition,
+      params.cloudAltitude,
+      params.cloudDetail,
+      params.cloudDetailScale,
+      params.polygonSize,
+      params.spacing,
+      objectId(params.assets),
+      // A map's size sets the disc UVs, so its identity is part of the key.
+      objectId(sunAsset),
+      objectId(moonAsset),
+    ]);
+    // The camera orientation only moves the cloud cull (the dome, horizon,
+    // stars and discs are world-space): a heading/pitch/bank change rebuilds
+    // just the clouds, from the cached cells.
+    const viewKey = JSON.stringify(atmosphere.frame);
+    const previous = this.atmosphereGeometry;
+    if (previous?.key === key) {
+      if (previous.viewKey === viewKey) return;
+      const clouds = this.buildClouds(atmosphere, params);
+      gpu.clouds.upload(clouds);
+      previous.viewKey = viewKey;
+      previous.clouds = clouds;
+      publishAtmosphereDebug(atmosphere, params, clouds);
+      return;
+    }
+
+    const empty: ColourMesh = {
+      positions: new Float32Array(0),
+      colours: new Float32Array(0),
+      triangles: 0,
+    };
+    const dome = params.skyOn ? skyDome(atmosphere, slots.sky, params.horizonOn) : empty;
+    const horizon = params.horizonOn ? horizonPlane(atmosphere, slots.horizon) : empty;
+    const stars =
+      params.starsMoon && params.assets
+        ? starField(atmosphere, params.assets.stars)
+        : { positions: new Float32Array(0), colours: new Float32Array(0), count: 0 };
+    // The discs sit at 1.5e11 m (sun) and 3.8e8 m (moon), far beyond the
+    // projection's far plane. Only their *angular* size matters — the phase
+    // shading uses the local vertex direction and the haze the world origin —
+    // so they are pulled in to a safe distance with a proportional radius.
+    const discAt = (position: Vec3, radius: number): [Vec3, number] => {
+      const dx = position[0] - atmosphere.camera[0];
+      const dy = position[1] - atmosphere.camera[1];
+      const dz = position[2] - atmosphere.camera[2];
+      const distance = Math.hypot(dx, dy, dz) || 1;
+      const k = DISC_DISTANCE / distance;
+      return [
+        [
+          atmosphere.camera[0] + dx * k,
+          atmosphere.camera[1] + dy * k,
+          atmosphere.camera[2] + dz * k,
+        ],
+        radius * k,
+      ];
+    };
+    const sunPositionWorld: Vec3 = [
+      atmosphere.sunDir[0] * 1.5e11,
+      atmosphere.sunDir[1] * 1.5e11,
+      atmosphere.sunDir[2] * 1.5e11,
+    ];
+    const [sunPos, sunRadius] = discAt(sunPositionWorld, params.sunSize * SUN_RADIUS_SCALE);
+    const [moonPos, moonRadius] = discAt(params.moonPosition, params.moonSize * MOON_RADIUS_SCALE);
+    // The UVs are the slot map's texel grid, so a mapped disc is
+    // built with its map's size; the 1×1 colour texel keeps the default.
+    const sun =
+      params.sunSize !== 0
+        ? disc(
+            atmosphere,
+            slots.sun,
+            sunPos,
+            sunRadius,
+            params.sunRotation,
+            'sun',
+            sunAsset ? [sunAsset.width, sunAsset.height] : [1, 1],
+            sunAsset !== null,
+          )
+        : emptyDisc();
+    const moon =
+      params.starsMoon && params.moonSize !== 0
+        ? disc(
+            atmosphere,
+            slots.moon,
+            moonPos,
+            moonRadius,
+            params.moonRotation,
+            'moon',
+            moonAsset ? [moonAsset.width, moonAsset.height] : [1, 1],
+            moonAsset !== null,
+          )
+        : emptyDisc();
+    const clouds = this.buildClouds(atmosphere, params);
+    publishAtmosphereDebug(atmosphere, params, clouds);
+    // Upload the slot maps (or their 1×1 colour texel) when they change. Level
+    // 0 only — the renderer's disc record points at /, the
+    // full-size level — with the texel fetch's nearest filter and repeat wrap.
+    this.uploadDiscTexture(gpu.sunTexture, sunAsset, slots.sun.rgb, 0);
+    this.uploadDiscTexture(gpu.moonTexture, moonAsset, slots.moon.rgb, 1);
+    gpu.dome.upload(dome);
+    gpu.horizon.upload(horizon);
+    gpu.stars.upload(stars);
+    gpu.sun.upload(sun.visible ? sun : empty);
+    gpu.moon.upload(moon.visible ? moon : empty);
+    gpu.clouds.upload(clouds);
+    this.atmosphereGeometry = { key, viewKey, dome, horizon, stars, sun, moon, clouds };
+  }
+
+  /**
+   * Upload one disc's slot map, or the 1×1 opaque slot-colour texel the
+   * original passes when the slot's flag is clear (/).
+   * Keyed so a colour or asset change is the only re-upload.
+   */
+  private uploadDiscTexture(
+    texture: Texture2D,
+    asset: TextureAsset | null,
+    rgb: Rgb,
+    slot: 0 | 1,
+  ): void {
+    const key = asset ? `t:${objectId(asset)}` : `c:${rgb.join(',')}`;
+    if (key === this.lastDiscTextureKeys[slot]) return;
+    const gl = this.gl;
+    if (asset) {
+      texture.upload(asset.width, asset.height, asset.pixels, gl.NEAREST, gl.REPEAT);
+    } else {
+      const solid = solidDiscTexture(rgb);
+      texture.upload(solid.width, solid.height, solid.pixels, gl.NEAREST, gl.REPEAT);
+    }
+    this.lastDiscTextureKeys[slot] = key;
+  }
+
+  /** The cloud layer for this frame (rule 7), reusing the cached cells. */
+  private buildClouds(atmosphere: AtmosphereInputs, params: AtmosphereParams): AlphaMesh {
+    if (!params.cloudsOn || !params.assets?.cloudPattern) {
+      return {
+        positions: new Float32Array(0),
+        colours: new Float32Array(0),
+        alphas: new Float32Array(0),
+        triangles: 0,
+      };
+    }
+    return this.cloudCache.build({
+      camera: atmosphere.camera,
+      frame: atmosphere.frame,
+      factor: atmosphere.factor,
+      minElevation: atmosphere.minElevation,
+      maxElevation: atmosphere.maxElevation,
+      altitude: params.cloudAltitude,
+      detail: params.cloudDetail,
+      detailScale: params.cloudDetailScale,
+      polygonSize: params.polygonSize,
+      spacingX: params.spacing[0],
+      spacingY: params.spacing[1],
+      pattern: params.assets.cloudPattern,
+      table: params.assets.cloudTable,
+      hazeDensity: atmosphere.hazeDensity,
+      // The cloud pass uses whichever haze slot is current at its place
+      // in the frame order: sky_haze before the horizon, haze after the
+      // terrain (rule 1).
+      hazeColour: params.cloudsBeforeTerrain ? atmosphere.skyHazeLit : atmosphere.hazeLit,
+      imageSize: atmosphere.imageSize,
+      light: atmosphere,
+      reference: atmosphere.reference,
+    });
+  }
+
+  /**
+   * Draw one disc through the `DISC_*` program: the slot's map (when one is
+   * loaded) sampled at the sphere UV, fed to the evaluator with the disc's
+   * shade (rule 6). The sun is emissive (shade 255); the moon evaluates the
+   * decoded phase terminator per fragment. Everything else — the
+   * near-hemisphere geometry, the pass order, the AA reduce and the dither — is
+   * shared.
+   */
+  private drawDisc(gpu: GpuResources, scene: SceneSnapshot, slot: 'sun' | 'moon'): void {
+    const mesh = gpu[slot];
+    if (mesh.empty) return;
+    const texture = slot === 'sun' ? gpu.sunTexture : gpu.moonTexture;
+    const gl = this.gl;
+    const program = gpu.programs.get('disc', DISC_VERTEX, DISC_FRAGMENT);
+    program.use();
+    const atmosphere = scene.atmosphere;
+    const centre = this.atmosphereGeometry?.[slot].centre ?? ([0, 0, 0] as Vec3);
+    // The disc's haze is the **world origin's** (position `(0,0,0)`, slot 0x19).
+    const haze = hazeWeight(
+      atmosphere.hazeDensity,
+      hazeH(atmosphere.camera, [0, 0, 0], atmosphere.minElevation, atmosphere.hazeDensity),
+    );
+    const material = scene.slots[slot].rgb;
+    const hazeColour = atmosphere.skyHazeLit;
+    gl.uniform3f(program.uniform('uDiscCentre'), centre[0], centre[1], centre[2]);
+    gl.uniform3f(program.uniform('uDiscMaterial'), material[0], material[1], material[2]);
+    gl.uniform4f(program.uniform('uDiscHaze'), hazeColour[0], hazeColour[1], hazeColour[2], haze);
+    gl.uniform1f(program.uniform('uDiscEmissive'), slot === 'sun' ? 1 : 0);
+    // The flare index byte the disc stamps (sun 0x4d, moon 0x4f).
+    gl.uniform1f(program.uniform('uDiscSlot'), slot === 'sun' ? 0x4d : 0x4f);
+    gl.uniform2f(program.uniform('uDiscTextureSize'), texture.width, texture.height);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture.texture);
+    gl.uniform1i(program.uniform('uDiscTexture'), 0);
+    this.beginFlatPass('off');
+    mesh.draw(program);
+    this.endFlatPass();
+  }
+
+  /** Draw a vertex-coloured atmosphere mesh (dome, horizon). */
+  private drawAtmosphereMesh(gpu: GpuResources, mesh: DynamicColourMesh): void {
+    if (mesh.empty) return;
+    const program = gpu.programs.get('atmosphere', ATMOSPHERE_VERTEX, ATMOSPHERE_FRAGMENT);
+    program.use();
+    this.beginFlatPass('off');
+    mesh.draw(program);
+    this.endFlatPass();
+  }
+
+  /**
+   * Draw the star field as points (rule 5).
+   *
+   * The decoded dot is a 2×2 *output* block when antialiasing is on. At 1×
+   * (the preview, or an AA-off render) a 2-drawing-pixel point is that block.
+   * A supersampled final render draws a `2·scale` point whose quadrants are
+   * anchored to the output-grid 2×2 block (the vertex shader), so each
+   * quadrant is exactly one output pixel and the box reduce reproduces the
+   * decoded block instead of smearing the point across fractional cells. The
+   * plus's cell follows the star's sub-pixel phase (`step(0.5, fract(p))`),
+   * so the darkest corner lands at `round(p)` as the renderer's 3×3
+   * supersample does.
+   */
+  private drawStars(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    supersample: number,
+  ): void {
+    if (gpu.stars.empty) return;
+    const gl = this.gl;
+    const program = gpu.programs.get('stars', STAR_VERTEX, STAR_FRAGMENT);
+    program.use();
+    const antialias = scene.atmosphere.antialiasing;
+    // A supersampled final render anchors the dot's 2×2 output block to the
+    // output grid (the vertex shader); at 1× the old centre-anchored point
+    // already is the decoded block.
+    const anchoredDot = antialias && supersample > 1;
+    gl.uniform1f(program.uniform('uPointSize'), (antialias ? 2 : 1) * supersample);
+    gl.uniform1f(program.uniform('uAntialias'), antialias ? 1 : 0);
+    // The star anchor works in the *drawing* viewport, not in output pixels:
+    // the M×M square may extend below the frame (negative viewport y), and a
+    // tile is a window into it. `uStarFrame` is the viewport size and
+    // `uStarOrigin` its bottom-left in global drawing pixels; `uStarOutput` is
+    // the reduced frame the 2×2 block has to line up with.
+    const tile = request.tile;
+    const mDraw = tile
+      ? Math.max(tile.frameWidth, tile.frameHeight)
+      : Math.max(request.width, request.height);
+    gl.uniform2f(
+      program.uniform('uStarFrame'),
+      tile ? tile.width : mDraw,
+      tile ? tile.height : mDraw,
+    );
+    gl.uniform2f(
+      program.uniform('uStarOrigin'),
+      tile ? tile.x : 0,
+      tile ? tile.y : -Math.floor((mDraw - request.height) / 2),
+    );
+    gl.uniform2f(
+      program.uniform('uStarOutput'),
+      request.width / supersample,
+      request.height / supersample,
+    );
+    gl.uniform1f(program.uniform('uStarScale'), supersample);
+    gl.uniform1f(program.uniform('uStarAnchor'), anchoredDot ? 1 : 0);
+    // The antialiased dot blends its three coverage levels over the sky
+    // (colour only — see `drawClouds` for why the target's alpha must stay 1).
+    this.beginFlatPass(antialias ? 'colour' : 'off');
+    gpu.stars.draw(program, true);
+    this.endFlatPass();
+  }
+
+  /**
+   * Draw the cloud layer (rule 7): alpha-blended, in painter order relative to
+   * the terrain, but depth-tested **against itself**.
+   *
+   * The renderer has no z-buffer and instead tags cloud pixels with slot 0x4c
+   * so a second cloud cell cannot blend over the first ("no cloud-over-cloud
+   * blend"). The layer is a sagging height field, so a ray crosses it once —
+   * but the mesh draws every cell, including the ones behind the first hit,
+   * and without a test those blend on top and double the opacity. Clearing the
+   * depth buffer here reproduces the tag rule's effect: the nearest cell wins,
+   * and the terrain (drawn before or after, per rule 1) is unaffected because
+   * the buffer is cleared again when the clouds come first.
+   */
+  private drawClouds(gpu: GpuResources, clearAfter: boolean, mode: RenderMode): void {
+    if (gpu.clouds.empty) return;
+    const gl = this.gl;
+    const program: Program = gpu.programs.get('clouds', CLOUD_VERTEX, CLOUD_FRAGMENT, {
+      CLASSIC: mode === 'classic',
+    });
+    program.use();
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    // Blend the colour, and raise the target's alpha by the cloud's coverage
+    // instead of letting the plain `SRC_ALPHA, ONE_MINUS_SRC_ALPHA` pair
+    // multiply it down (`a·a + (1-a)` would leave the final PNG semi-
+    // transparent over the layer, and the Image window shows the clouds washed
+    // out against its background). `ONE, ONE_MINUS_SRC_ALPHA` keeps an opaque
+    // destination exactly 1 (the sky dome writes 1), and over a background-only
+    // pixel — alpha 0, no sky — it marks the cloud's coverage so the pixel
+    // dither still applies there.
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gpu.clouds.draw(program);
+    gl.disable(gl.BLEND);
+    if (clearAfter) gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.depthMask(true);
+    gl.enable(gl.DEPTH_TEST);
+  }
+
+  private drawTerrain(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    stats: RenderStats,
+    maxdim: number,
+  ): void {
+    const gl = this.gl;
+    const { heights, mesh } = gpu;
+    const coloured = scene.maps !== null;
+    // Final renders draw the renderer's adaptive quadtree (`detailMesh.ts`);
+    // the preview draws its own bounded copy of it (`previewDetail.ts`)
+    // once one is uploaded for exactly this camera and frame, and the shared
+    // coarse mesh with its distance LOD until then. The adaptive mesh is only
+    // usable with the real colour map (its per-leaf slot re-pick and flat
+    // shading are what the detail exists for).
+    // A tile culls and builds against its own world-space sub-frustum, so each
+    // tile's detail mesh holds only the cells that can land in its viewport:
+    // the per-tile 5 M budget then covers a normal frame's density instead of a
+    // whole supersampled frame's (`tileFrustumPlanes`). Single-pass final
+    // renders and the preview keep the full-frame planes.
+    const planes = request.tile
+      ? tileFrustumPlanes(
+          withIntegerFrame(scene.viewProj, request.tile.frameWidth, request.tile.frameHeight),
+          request.tile,
+        )
+      : scene.planes;
+    const finalDetail = request.target === 'final' && coloured && this.grid !== null;
+    // `lod: false` is the preview's "no distance LOD" mode (the tiling tests):
+    // it always draws the coarse mesh.
+    const previewDetail = request.target === 'preview' && request.lod !== false;
+    let detail = finalDetail;
+    if (request.target === 'preview') {
+      // The key identifies the camera and every input of the mesh; the build
+      // (`startPreviewDetail`) aims at it and a redraw invalidates it.
+      if (previewDetail && coloured && this.grid !== null) {
+        const knobs = previewDetailKnobs(scene.document.settings);
+        const inputs = this.detailInputs(this.grid, scene, maxdim, planes, {
+          size: knobs.size,
+          depthCap: knobs.depthCap,
+          maxTriangles: DEFAULT_PREVIEW_DETAIL_TRIANGLE_BUDGET,
+        });
+        this.previewDetailInputs = inputs;
+        this.previewDetailKey = detailMeshKey(inputs, 'preview');
+      } else {
+        this.previewDetailInputs = null;
+        this.previewDetailKey = '';
+      }
+      detail =
+        previewDetail &&
+        coloured &&
+        this.grid !== null &&
+        this.previewDetailReadyKey === this.previewDetailKey &&
+        gpu.previewDetailMesh.count > 0;
+    }
+    // Bind the terrain program (with or without the adaptive mesh's `MESH`
+    // define) and set every uniform and sampler both paths read. A final
+    // render whose detail mesh cannot be drawn (an upload the driver refused)
+    // calls this again without `MESH` and draws those chunks coarse.
+    const setupProgram = (meshDefine: boolean): Program => {
+      const program = gpu.programs.get(
+        coloured ? 'terrain-color' : 'terrain',
+        TERRAIN_VERTEX,
+        coloured ? TERRAIN_COLOR_FRAGMENT : TERRAIN_FRAGMENT,
+        { CLASSIC: (request.mode ?? 'classic') === 'classic', MESH: meshDefine },
+      );
+      program.use();
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.BACK);
+      gl.frontFace(gl.CCW);
+
+      this.bindTiled(program, heights, 0, 'uHeights');
+      // The vertex stage declares uColorMap and uWave in *both* programs (it
+      // reads the water slots and the wave field for the displacement), so the
+      // two samplers need units of their own even in the placeholder pass. Left
+      // at the default 0 they share uHeights' unit, and a draw with two sampler
+      // types on one unit is rejected (GL_INVALID_OPERATION). An empty map
+      // texture is legal to bind — it samples as 0 — so no stand-in is needed.
+      gpu.colorMap.bind(1);
+      gl.uniform1i(program.uniform('uColorMap'), 1);
+      gpu.wave.bind(6);
+      gl.uniform1i(program.uniform('uWave'), 6);
+      if (coloured) {
+        gpu.shadeMap.bind(2);
+        gl.uniform1i(program.uniform('uShadeMap'), 2);
+        gpu.colorTable.bind(3);
+        gl.uniform1i(program.uniform('uColorTable'), 3);
+        gpu.attributes.bind(4);
+        gl.uniform1i(program.uniform('uAttributes'), 4);
+        gpu.strata.bind(5);
+        gl.uniform1i(program.uniform('uStrata'), 5);
+      }
+      // The texture arrays: units 7..10 are the size classes, 11 the slot
+      // index. Both terrain programs declare the index (the vertex stage builds
+      // the uv), so they are bound whether or not the colour map is ready.
+      this.bindTextureArrays(gpu, program, 7);
+      gl.uniform1f(program.uniform('uWavesOn'), scene.wavesOn ? 1 : 0);
+      gl.uniform3f(program.uniform('uColorLow'), ...scene.colours.groundLow);
+      gl.uniform3f(program.uniform('uColorMid'), ...scene.colours.groundMid);
+      gl.uniform3f(program.uniform('uColorHigh'), ...scene.colours.groundHigh);
+      gl.uniform1f(program.uniform('uSkirtDepth'), 0);
+      gl.uniform1f(program.uniform('uSubdiv'), 1);
+
+      // RenderRange and the bounding box (terrain.md rule 4). The coarse
+      // chunk mesh gates every fragment's *cell* with these (a shared chunk
+      // vertex cannot be collapsed per cell); `visibleChunks` above is only the
+      // pre-pass. The MESH program culled per cell while it built
+      // (`detailMesh.ts`), so its gate compiles out and these locations are null.
+      const [bboxOn, bx0, by0, bx1, by1] = scene.bbox;
+      gl.uniform1f(program.uniform('uRenderRange'), scene.renderRange);
+      gl.uniform4i(
+        program.uniform('uBBox'),
+        Math.min(bx0, bx1),
+        Math.min(by0, by1),
+        Math.max(bx0, bx1),
+        Math.max(by0, by1),
+      );
+      gl.uniform1f(program.uniform('uBBoxOn'), bboxOn ? 1 : 0);
+      return program;
+    };
+
+    const camera = scene.document.settings.camera_position as Vec3;
+    const visible = this.visibleChunks(mesh, scene, camera, planes);
+    /** The chunks the coarse path below draws (all of them, unless detail). */
+    let coarseChunks: readonly number[] = visible;
+
+    // Detail (final renders only): the Detail knobs pick a subdivision factor
+    // per chunk and the fine mesh draws it. `S = 1` keeps the coarse mesh.
+    const finalStep = request.target === 'final';
+
+    // LOD (preview only): each chunk is drawn at exactly one step — fine in
+    // the near field, coarse beyond — with skirts on the coarse side of every
+    // coarse→fine edge to hide the T-junction cracks (terrainMesh.ts).
+    const useLod = request.target === 'preview' && request.lod !== false;
+    const coarse: LodStep = 4;
+    const fine = new Set<number>();
+    if (useLod) {
+      const radius = Math.max(scene.dx, scene.dy) * CHUNK_QUADS * 6;
+      for (const index of visible) {
+        const chunk = mesh.chunks[index]!;
+        if (chunkDistance(camera, chunk.min, chunk.max) <= radius) fine.add(index);
+      }
+    }
+    const settings = scene.document.settings;
+
+    /**
+     * Draw the chunk mesh for `chunks` (the coarse path below, and the detail
+     * mesh's backdrop).
+     *
+     * The backdrop exists because the renderer's painter order leaves the
+     * already-painted far cell in a T-junction gap. The adaptive mesh's
+     * midpoints jitter and kick, so neighbouring leaves at different depths
+     * part along their shared edge; with a z-buffer and no backdrop the sky
+     * shows through those hairlines (the horizon colour is the seam colour).
+     * The caller draws this mesh first, clears the depth buffer, and then draws
+     * the adaptive mesh with a clean depth buffer: wherever the detail mesh has
+     * coverage it paints over the backdrop, and a gap falls back to that cell's
+     * coarse surface — exactly the far cell the renderer's sweep would leave.
+     * The coarse pass itself keeps normal depth writes, so its own overdrawn
+     * skirts and chunk overlaps resolve as they do on the coarse path.
+     */
+    let coarseProgram: Program | null = null;
+    const drawCoarseChunks = (chunks: readonly number[]): void => {
+      coarseProgram ??= setupProgram(false);
+      const program = coarseProgram;
+      // `setupProgram` binds its program only when the cache is first filled.
+      // The second call is the refused-detail fallback, after `drawDetailMesh`
+      // bound the `MESH` program, so the cached coarse program has to be made
+      // current again or its uniforms raise INVALID_OPERATION and the coarse
+      // VAO feeds nothing (`aPos` is bound to `MESH`'s locations).
+      program.use();
+      const skirtDepth = program.uniform('uSkirtDepth');
+      const subdivUniform = program.uniform('uSubdiv');
+      mesh.bind(program);
+      const origin = program.uniform('uChunkOrigin');
+      let boundFine = false;
+      for (const index of chunks) {
+        const chunk = mesh.chunks[index]!;
+        gl.uniform2f(origin, chunk.col0, chunk.row0);
+        stats.chunks += 1;
+        const step: FineStep = finalStep
+          ? detailSubdivision(settings, camera, chunk, [scene.dx, scene.dy], maxdim, scene.factor)
+          : 1;
+        if (step > 1) {
+          if (!boundFine) {
+            mesh.bindFine(program);
+            boundFine = true;
+          }
+          gl.uniform1f(subdivUniform, step);
+          stats.triangles += mesh.drawChunkFine(step);
+          continue;
+        }
+        if (boundFine) {
+          mesh.bind(program);
+          boundFine = false;
+        }
+        gl.uniform1f(subdivUniform, 1);
+        if (!useLod || fine.has(index)) {
+          mesh.drawChunk(1);
+          stats.triangles += CHUNK_QUADS * CHUNK_QUADS * 2;
+          continue;
+        }
+        mesh.drawChunk(coarse);
+        stats.triangles += (CHUNK_QUADS / coarse) * (CHUNK_QUADS / coarse) * 2;
+        // The fine edge deviates from the coarse chord by at most the chunk's
+        // height range (both share the edge samples), so that is deep enough.
+        let depth = -1;
+        for (let edge = 0; edge < CHUNK_EDGES.length; edge += 1) {
+          const neighbour = mesh.neighbour(index, edge);
+          if (neighbour < 0 || !fine.has(neighbour)) continue;
+          if (depth < 0) {
+            depth = Math.abs(chunk.max[2] - chunk.min[2]) + 1;
+            gl.uniform1f(skirtDepth, depth);
+          }
+          stats.triangles += mesh.drawSkirt(coarse, edge);
+        }
+      }
+      gl.bindVertexArray(null);
+      gl.disable(gl.CULL_FACE);
+    };
+
+    // The adaptive detail mesh: the final render's per-tile quadtree, or the
+    // preview's own bounded mesh, built off the render path and drawn here
+    // only once it is uploaded for exactly this camera and frame.
+    if (finalDetail) {
+      drawCoarseChunks(visible);
+      // The backdrop's depth is only there to resolve its own chunks; the
+      // detail mesh must win wherever it has coverage, so it starts from a
+      // clean depth buffer (the colour is kept).
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      const missed = this.drawDetailMesh(
+        gpu,
+        scene,
+        stats,
+        maxdim,
+        visible,
+        setupProgram(true),
+        request.tile ?? null,
+        planes,
+      );
+      if (missed.length === 0) {
+        gl.bindVertexArray(null);
+        gl.disable(gl.CULL_FACE);
+        return;
+      }
+      // Never a terrainless frame: the chunks whose detail mesh the driver
+      // refused are drawn with the coarse chunk mesh (and its per-chunk fine
+      // subdivision) instead.
+      coarseChunks = missed;
+    } else if (detail) {
+      drawCoarseChunks(visible);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      const program = setupProgram(true);
+      if (gpu.previewDetailMesh.bind(program)) stats.triangles += gpu.previewDetailMesh.draw();
+      stats.chunks = visible.length;
+      gl.bindVertexArray(null);
+      gl.disable(gl.CULL_FACE);
+      return;
+    }
+
+    drawCoarseChunks(coarseChunks);
+  }
+
+  /**
+   * The tree pass: one instanced draw per (species, depth) template, with the
+   * per-tree position, scale, colour jitter and yaw.
+   */
+  private drawTrees(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    stats: RenderStats,
+    maxdim: number,
+  ): void {
+    const layer = scene.trees;
+    const draw = scene.treeDraw;
+    // The perf harness reads `__TREE_DEBUG__` per frame, so a trees-off frame
+    // publishes a fresh (empty) record rather than leave a stale trees-on one.
+    const publish = (record: Record<string, unknown>) => {
+      if (typeof window === 'undefined') return;
+      (window as unknown as Record<string, unknown>).__TREE_DEBUG__ = {
+        layer: layer?.count ?? 0,
+        ...record,
+        sizes: draw.sizes,
+        focal: draw.focal,
+        maxdim: draw.maxdim,
+        threeD: draw.threeD,
+        detail: draw.detail,
+        preview: request.target === 'preview',
+      };
+    };
+    if (!layer || layer.count === 0 || !scene.treeTemplates) {
+      publish({
+        instances: 0,
+        triangles: 0,
+        drawCalls: 0,
+        templates: 0,
+        buckets: {},
+        chunks: 0,
+        chunkCount: 0,
+        reused: false,
+        culled: 0,
+        cpuMs: 0,
+        uploadBytes: 0,
+        phases: { cull: 0, bucket: 0, pack: 0, upload: 0 },
+        sample: [],
+      });
+      return;
+    }
+    const gl = this.gl;
+    const program = gpu.programs.get('trees', TREE_VERTEX, TREE_FRAGMENT);
+    program.use();
+    this.bindShadeLookup(gpu, program);
+    // The billboard's texture (rule 6): the same slot index and size-class
+    // arrays the terrain samples, at their own units.
+    this.bindTextureArrays(gpu, program, TREE_TEXTURE_UNIT);
+    // Rule 6's yaw: the quad's width axis is `(cos, sin)` of the camera heading
+    //, which the store re-derives on every camera or target move.
+    const heading = (scene.document.settings.heading * Math.PI) / 180;
+    gl.uniform2f(program.uniform('uBillboardRight'), Math.cos(heading), Math.sin(heading));
+    gl.uniform2f(program.uniform('uTreeLod'), draw.focal, draw.maxdim);
+    // The per-cell gate (terrain.md rule 4, R6): the renderer tests each
+    // placement cell's RenderRange/box before its code switch, so trees are
+    // culled with their cell. Null (neither set) keeps the gate inactive.
+    const cells = this.treeCellMask(scene);
+    const result = gpu.trees.draw(program, layer, {
+      camera: scene.document.settings.camera_position as Vec3,
+      forward: scene.frame.forward,
+      planes: scene.planes,
+      focal: draw.focal,
+      maxdim: draw.maxdim,
+      pixelsPerMetre: (maxdim / 2) * scene.factor,
+      detail: draw.detail,
+      threeD: draw.threeD,
+      sizes: draw.sizes,
+      billboards: draw.billboards,
+      preview: request.target === 'preview',
+      cellVisible: cells?.visible ?? null,
+      cellCols: cells?.cols ?? 0,
+      cellRows: cells?.rows ?? 0,
+      cellKey: cells?.key ?? '',
+    });
+    stats.trees += result.instances;
+    stats.triangles += result.triangles;
+    publish({
+      instances: result.instances,
+      triangles: result.triangles,
+      drawCalls: result.drawCalls,
+      templates: result.templates,
+      buckets: result.buckets,
+      chunks: result.chunks,
+      chunkCount: result.chunkCount,
+      reused: result.reused,
+      culled: result.culled,
+      cpuMs: result.cpuMs,
+      uploadBytes: result.uploadBytes,
+      phases: result.phases,
+      sample: Array.from(layer.instances.slice(0, TREE_INSTANCE_STRIDE)),
+    });
+    gl.disable(gl.CULL_FACE);
+  }
+
+  /**
+   * The house pass: one instanced draw per house code, depth-tested and
+   * back-face culled (objects.md rules 4, 6 and 8).
+   */
+  private drawHouses(gpu: GpuResources, scene: SceneSnapshot, stats: RenderStats): void {
+    const layer = scene.houses;
+    if (!layer || layer.count === 0 || !scene.houseTemplates) return;
+    const gl = this.gl;
+    // Rule 5's light term is the face's own Lambert term in both modes
+    // (docs/architecture.md Open 1), and every other input is
+    // mode-independent too, so the program has no per-mode define.
+    const program = gpu.programs.get('houses', HOUSE_VERTEX, HOUSE_FRAGMENT);
+    program.use();
+    this.bindShadeLookup(gpu, program);
+    // Rule 5's Phong intensity/sharpness per colour slot, at their own unit.
+    gpu.attributes.bind(HOUSE_ATTRIBUTES_UNIT);
+    gl.uniform1i(program.uniform('uAttributes'), HOUSE_ATTRIBUTES_UNIT);
+    // Rule 6 samples the same per-slot table as the terrain: the slot index and
+    // the four size-class arrays, plus each class's texel size (its `fit`).
+    const bound = this.bindTextureArrays(gpu, program, HOUSE_TEXTURE_UNIT);
+    const classSizes = this.houseClassSizes;
+    bound.classSizes.forEach((size, index) => {
+      classSizes[index * 2] = size.width;
+      classSizes[index * 2 + 1] = size.height;
+    });
+    gl.uniform2fv(program.uniform('uTexClassSize'), classSizes);
+    gl.uniform2f(program.uniform('uHouseLod'), scene.houseDraw.focal, scene.houseDraw.maxdim);
+    const result = gpu.houses.draw(program, layer, {
+      camera: scene.document.settings.camera_position as Vec3,
+      forward: scene.frame.forward,
+      planes: scene.planes,
+      focal: scene.houseDraw.focal,
+      maxdim: scene.houseDraw.maxdim,
+      renderRange: scene.renderRange,
+      bbox: scene.bbox,
+      gridDx: scene.dx,
+      gridDy: scene.dy,
+    });
+    stats.triangles += result.triangles;
+    if (typeof window !== 'undefined') {
+      (window as unknown as Record<string, unknown>).__HOUSE_DEBUG__ = {
+        layer: layer.count,
+        instances: result.instances,
+        triangles: result.triangles,
+        drawCalls: result.drawCalls,
+        codes: result.codes,
+        reused: result.reused,
+        sample: Array.from(layer.instances.slice(0, HOUSE_INSTANCE_STRIDE)),
+        focal: scene.houseDraw.focal,
+        maxdim: scene.houseDraw.maxdim,
+        classSizes: Array.from(classSizes),
+      };
+    }
+    gl.disable(gl.CULL_FACE);
+  }
+
+  /** Bind a tiled grid texture at `unit` with the tile-lookup uniforms the shaders share. */
+  private bindTiled(
+    program: Program,
+    texture: HeightTexture | MapTexture,
+    unit: number,
+    sampler: string,
+  ): void {
+    const gl = this.gl;
+    texture.bind(unit);
+    gl.uniform1i(program.uniform(sampler), unit);
+    gl.uniform1i(program.uniform('uTileSize'), 1024);
+    gl.uniform2i(program.uniform('uTiles'), texture.tilesX, texture.tilesY);
+    gl.uniform2f(
+      program.uniform('uGridMax'),
+      Math.max(0, texture.gridWidth),
+      Math.max(0, texture.gridHeight),
+    );
+  }
+
+  /** The tree and house passes' shade map (unit 2) and colour table (unit 3). */
+  private bindShadeLookup(gpu: GpuResources, program: Program): void {
+    this.bindTiled(program, gpu.shadeMap, 2, 'uShadeMap');
+    gpu.colorTable.bind(3);
+    this.gl.uniform1i(program.uniform('uColorTable'), 3);
+  }
+
+  /** Bind the texture arrays from `unit` up and point the `uTex*` samplers at them. */
+  private bindTextureArrays(gpu: GpuResources, program: Program, unit: number): BoundTextureArrays {
+    const gl = this.gl;
+    const bound = gpu.textures.bind(unit);
+    gl.uniform1i(program.uniform('uTexIndex'), unit + TEXTURE_CLASS_LIMIT);
+    TEXTURE_CLASS_UNIFORMS.forEach((name, index) =>
+      gl.uniform1i(program.uniform(name), unit + index),
+    );
+    gl.uniform1i(program.uniform('uTexClassCount'), bound.classCount);
+    return bound;
+  }
+
+  /**
+   * Draw the adaptive detail mesh (the renderer's terrain quadtree, terrain.md
+   * rule 5). A tiled final render builds one tile at a time from the tile's
+   * sub-frustum (`tileFrustumPlanes`); a single-pass render builds the whole
+   * frame once. The cache key carries the tile rectangle, and each leaf is
+   * shaded flat from its own facet normal in the fragment shader (the `MESH`
+   * define).
+   *
+   * The builder **streams** the tile's quadtree in batches that each fit the
+   * triangle budget (`buildDetailMeshes`), so a frame whose exact mesh is
+   * larger than one buffer is still built at full density. A 2× AA 1920×1080
+   * Ultra frame needs 8–12 M triangles in several of its tiles; a single
+   * capped build starved everything after the budget and left whole distant
+   * mountains unsubdivided (`docs/architecture.md`).
+   * Each batch is uploaded and drawn before the next starts, so only one detail
+   * buffer is live. The key is kept only for a single-batch mesh — a streamed
+   * tile must be rebuilt on a redraw.
+   *
+   * A mesh the driver refuses to upload is not skipped: the tile's chunks are
+   * returned and `drawTerrain` draws them with the coarse chunk mesh.
+   *
+   * Returns the visible chunks that still need drawing (empty on success).
+   */
+  private drawDetailMesh(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    stats: RenderStats,
+    maxdim: number,
+    visible: readonly number[],
+    program: Program,
+    tile: RenderTile | null,
+    planes: Float32Array,
+  ): readonly number[] {
+    const grid = this.grid;
+    if (!grid) return [];
+    // Each tile has its own sub-frustum, so its mesh differs from its
+    // neighbours' (only single-pass renders share the `full` scope). The
+    // planes are in the key too: the cull depends on the camera's orientation,
+    // which `camera_position` alone does not capture.
+    const scope = tile
+      ? `${tile.frameWidth}x${tile.frameHeight}:${tile.x},${tile.y}+${tile.width}x${tile.height}`
+      : 'full';
+    const inputs = this.detailInputs(grid, scene, maxdim, planes, {
+      clipPlanes: tile ? planes : null,
+    });
+    const key = detailMeshKey(inputs, scope);
+    if (gpu.detailMesh.key !== key) {
+      let batches = 0;
+      let failed = false;
+      buildDetailMeshes({ ...inputs, chunks: this.detailChunks(gpu, visible) }, (batch) => {
+        if (failed || batch.count === 0) return;
+        batches += 1;
+        // The batch's vertices are a view of the builder's reused sink, so
+        // the upload has to happen here, before the next batch starts. Only
+        // the tile's first batch may update the buffer in place: a streamed
+        // tile orphans the storage per batch, or an earlier batch's queued
+        // draw would read the last batch's vertices (see `upload`'s
+        // `orphan`).
+        if (!gpu.detailMesh.upload(batch.vertices, batch.count, key, batch.maxBytes, batches > 1)) {
+          failed = true;
+          return;
+        }
+        if (gpu.detailMesh.bind(program)) stats.triangles += gpu.detailMesh.draw();
+      });
+      if (failed) {
+        reportDetailFallback(0, visible.length);
+        gpu.detailMesh.key = '';
+        return visible;
+      }
+      // One batch is the whole mesh and can stay cached; a streamed tile (or an
+      // empty one) must rebuild, since the buffer holds only its last batch.
+      if (batches !== 1) gpu.detailMesh.key = '';
+      return [];
+    }
+    if (gpu.detailMesh.bind(program)) stats.triangles += gpu.detailMesh.draw();
+    return [];
+  }
+
+  /** The visible chunks' cell rectangles, as `buildDetailMeshes` wants them. */
+  private detailChunks(gpu: GpuResources, visible: readonly number[]): DetailChunkRect[] {
+    const grid = this.grid;
+    if (!grid) return [];
+    return visible.map((index) => {
+      const chunk = gpu.mesh.chunks[index]!;
+      return {
+        col0: chunk.col0,
+        row0: chunk.row0,
+        col1: Math.min(grid.width, chunk.col0 + CHUNK_QUADS),
+        row1: Math.min(grid.height, chunk.row0 + CHUNK_QUADS),
+      };
+    });
+  }
+
+  /**
+   * The builder's inputs for the current scene, shared by the final render's
+   * per-tile mesh and the preview's bounded one. `overrides` carries the
+   * preview's coarser FrTextureSize, clipped depth and triangle budget, and the
+   * final render's clip planes and over-budget rejection.
+   *
+   * The chunk list is left out: it is derived from the inputs here, and the
+   * caller adds it only when it builds. The mesh's cache key is taken from this
+   * same record (`detailMeshKey`), so the key and the build cannot disagree.
+   */
+  private detailInputs(
+    grid: TerrainGrid,
+    scene: SceneSnapshot,
+    maxdim: number,
+    planes: Float32Array,
+    overrides: {
+      size?: number;
+      depthCap?: number;
+      maxTriangles?: number;
+      clipPlanes?: Float32Array | null;
+    } = {},
+  ): DetailMeshKeyInputs {
+    const settings = scene.document.settings;
+    const camera = settings.camera_position as Vec3;
+    const wave = scene.wavesOn ? (this.lastWave?.heights ?? null) : null;
+    // The renderer evaluates the wave at every leaf corner (docs/architecture.md rule 2),
+    // so the water keeps its ripple at the leaf scale. The per-sample field
+    // above is the coarse mesh's and the preview's source.
+    let waveHeightAt: ((x: number, y: number) => number) | null = null;
+    if (scene.wavesOn && wave && this.lastWave) {
+      // The phase comes from the field itself, not the document: a render
+      // advances the live phase after it finishes (docs/architecture.md rule 5), so the
+      // document's percent can be one frame ahead of the heights.
+      const percent = (this.lastWave.phi * 100) / (2 * Math.PI);
+      const constants = waveConstantsForGrid(
+        {
+          ...waveParams(scene.document),
+          phase: percent,
+        },
+        grid,
+      );
+      waveHeightAt = (x, y) => waveAt(x, y, constants);
+    }
+    const roughness = roughnessTable(
+      settings.texture_large_roughness,
+      settings.texture_small_roughness,
+    );
+    const slotRoughness = new Uint8Array(256);
+    for (let slot = 0; slot < 256; slot += 1) {
+      slotRoughness[slot] = scene.document.colours.slots[slot]?.attributes.roughness ?? 100;
+    }
+    return {
+      grid,
+      colorMap: scene.maps?.color ?? null,
+      wave,
+      wavesOn: scene.wavesOn,
+      waveHeightAt,
+      // The quad's shadow magnitude and specular terms come from the shade map
+      // and the sun (docs/architecture.md rules 8–9); the adaptive mesh is only drawn
+      // with the real maps, so the shade map is there whenever this matters.
+      shadeMap: scene.maps?.shade ?? null,
+      sun: scene.atmosphere.sunDir,
+      dx: scene.dx,
+      dy: scene.dy,
+      verticalScale: scene.verticalScale,
+      size: overrides.size ?? settings.fractal_texture_size,
+      depthCap: overrides.depthCap ?? settings.fractal_texture_depth,
+      roughness,
+      horizontalDeformation: settings.horizontal_deformation !== 0,
+      dither: settings.dither,
+      irregularity: settings.lighting_roughness,
+      slotRoughness,
+      zoneLines: {
+        minElev: Math.trunc(scene.zoneRange[0] * scene.verticalScale),
+        maxElev: Math.trunc(scene.zoneRange[1] * scene.verticalScale),
+        treeLine: scene.treeLine,
+        snowLine: scene.snowLine,
+      },
+      valley: {
+        effect: settings.valley_effect !== 0,
+        width: settings.valley_width,
+        strength: settings.valley_strength,
+      },
+      camera,
+      factor: scene.factor,
+      maxdim,
+      planes,
+      clipPlanes: overrides.clipPlanes ?? null,
+      renderRange: scene.renderRange,
+      bbox: scene.bbox,
+      maxTriangles: overrides.maxTriangles,
+    };
+  }
+
+  /**
+   * The tree pass's per-cell gate (terrain.md rule 4, R6): one byte per
+   * placement cell (`(w+1)×(h+1)`), built from the same corner metric the
+   * terrain builder and the coarse shader use and cached by its inputs. `null`
+   * when neither RenderRange nor the bounding box is set — the gate is then
+   * inactive and existing frames are pixel-identical.
+   */
+  private treeCellMask(scene: SceneSnapshot): (CellVisibilityMask & { key: string }) | null {
+    const grid = this.grid;
+    if (!grid || (scene.renderRange === 0 && scene.bbox[0] === 0)) return null;
+    const camera = scene.document.settings.camera_position as Vec3;
+    const key = JSON.stringify([
+      camera,
+      scene.renderRange,
+      scene.bbox,
+      scene.dx,
+      scene.dy,
+      scene.verticalScale,
+      grid.width,
+      grid.height,
+    ]);
+    if (this.cellMask?.key === key) return this.cellMask;
+    const mask = cellVisibilityMask(
+      scene.renderRange,
+      scene.bbox,
+      camera,
+      grid,
+      scene.dx,
+      scene.dy,
+      scene.verticalScale,
+    );
+    this.cellMask = { ...mask, key };
+    return this.cellMask;
+  }
+
+  /**
+   * Frustum, RenderRange and bounding-box culling (terrain.md rule 4); chunk
+   * indices.
+   *
+   * This is only the cheap pre-pass: the renderer culls *cells*, and so do the
+   * detail builders and the coarse mesh's fragment gate (`uRenderRange` /
+   * `uBBox` in `shaders/terrain.ts`). A chunk survives exactly when it can
+   * still hold a cell those tests keep, so dropping one here never changes
+   * which cells end up visible: RenderRange uses the AABB's near distance for a
+   * far limit and its **far** distance for a near cull (a chunk that straddles a
+   * near cull has its nearest point inside the window and cells beyond it), and
+   * the box uses the same half-open cell interval as the per-cell gate.
+   */
+  private visibleChunks(
+    mesh: TerrainMesh,
+    scene: SceneSnapshot,
+    camera: Vec3,
+    planes: Float32Array,
+  ): number[] {
+    const out: number[] = [];
+    mesh.chunks.forEach((chunk, index) => {
+      if (!aabbInFrustum(planes, chunk.min, chunk.max)) return;
+      if (!chunkInRenderRange(scene.renderRange, camera, chunk.min, chunk.max)) return;
+      if (
+        !chunkInRenderBox(
+          scene.bbox,
+          chunk.col0,
+          chunk.row0,
+          chunk.col0 + CHUNK_QUADS,
+          chunk.row0 + CHUNK_QUADS,
+        )
+      ) {
+        return;
+      }
+      out.push(index);
+    });
+    return out;
+  }
+}
+
+/**
+ * The sun's unit direction from the scene's azimuth/declination.
+ */
+export function sunDirection(azimuth: number, declination: number): Vec3 {
+  const a = (azimuth * Math.PI) / 180;
+  const d = (declination * Math.PI) / 180;
+  const x = -Math.cos(d) * Math.sin(a);
+  const y = Math.cos(d) * Math.cos(a);
+  const z = Math.sin(d);
+  const length = Math.hypot(x, y, z) || 1;
+  return [x / length, y / length, z / length];
+}
+
+/** Where the sun/moon discs are placed (well inside the projection's far plane). */
+const DISC_DISTANCE = 5e6;
+
+function emptyStats(width: number, height: number): RenderStats {
+  return { width, height, chunks: 0, triangles: 0, trees: 0, empty: true };
+}
+
+/** An empty sun/moon disc. */
+function emptyDisc(): DiscMesh {
+  return {
+    positions: new Float32Array(0),
+    colours: new Float32Array(0),
+    uvs: new Float32Array(0),
+    triangles: 0,
+    centre: [0, 0, 0],
+    visible: false,
+  };
+}
+
+/** A colour slot's RGB as 0..255 integers. */
+function slotRgb(document: SceneDocument, slot: number): Rgb {
+  const rgb = document.colours.slots[slot]?.rgb ?? [0, 0, 0];
+  return [rgb[0], rgb[1], rgb[2]];
+}
+
+/** The working-area elevation range (the haze/cloud altitude references). */
+function workingElevationRange(grid: TerrainGrid): [number, number] {
+  const stride = grid.width + 2;
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  // The working-area minimum ignores 0 and -0x8000 (the sea floor and the
+  // "no data" marker), matching the renderer's  and the kernel's
+  // `min_max_peak` (`water.rs`); the maximum keeps every value. This is the
+  // haze altitude base (`uHazeColour.w`) and the zone picker's lower bound.
+  for (let row = 0; row <= grid.height; row += 1) {
+    const base = row * stride;
+    for (let col = 0; col <= grid.width; col += 1) {
+      const value = grid.data[base + col] ?? 0;
+      if (value < min && value !== 0 && value > -0x8000) min = value;
+      if (value > max) max = value;
+    }
+  }
+  if (min > max) min = max;
+  return [Number.isFinite(min) ? min : 0, Number.isFinite(max) ? max : 0];
+}
+
+/** Warn once per render path that the detail mesh fell back to coarse chunks. */
+function reportDetailFallback(triangles: number, chunks: number): void {
+  console.warn(
+    `[renderer] detail mesh upload failed (${Math.round(triangles)} triangles); ` +
+      `drawing ${chunks} chunk(s) with the coarse terrain mesh`,
+  );
+}
+
+/** The result of a render the caller cancelled before the last tile. */
+function cancelledImage(plan: RenderPlan): RenderedImage {
+  return { width: plan.width, height: plan.height, rgba: new Uint8Array(0), cancelled: true };
+}
+
+/** The result of a finished render, dithered, flared, reduced and overlaid. */
+function finishedImage(
+  plan: RenderPlan,
+  rgba: Uint8Array,
+  slots: Uint8Array | null,
+): RenderedImage {
+  // Dither at the drawn resolution, then reduce: the renderer's span writer
+  // dithers each supersample before  averages the 2×2 block.
+  const samples = plan.dither
+    ? applyDither(rgba, plan.frameWidth, plan.frameHeight, plan.dither)
+    : rgba;
+  // The flare post-pass runs after the sweep (and its per-span dither) and
+  // before the AA reduce ( →  → ).
+  if (plan.flare && slots) {
+    applyFlare(samples, slots, plan.frameWidth, plan.frameHeight, plan.flare);
+  }
+  const reduced =
+    plan.supersample > 1
+      ? downsampleFrame(samples, plan.width, plan.height, plan.supersample, plan.filter)
+      : samples;
+  return overlaidImage(plan, reduced);
+}
+
+/**
+ * The banded finisher for a tiled render: the same dither and reduce as
+ * `finishedImage`, applied per row of tiles into the output-size buffer, so a
+ * large supersampled frame is never held whole (`frameReduce.ts`). With flare
+ * on, the reducer also streams the material-slot rows through the banded
+ * `FlareStream` before the reduce.
+ */
+function frameReducerFor(plan: RenderPlan): FrameReducer {
+  return new FrameReducer({
+    width: plan.width,
+    height: plan.height,
+    factor: plan.supersample,
+    filter: plan.filter,
+    dither: plan.dither,
+    flare: plan.flare,
+  });
+}
+
+/** The result of a tiled render whose tiles all went through `reducer`. */
+function reducedImage(plan: RenderPlan, reducer: FrameReducer): RenderedImage {
+  if (!reducer.complete) throw new Error('tiled render: the tiles did not cover the frame');
+  return overlaidImage(plan, reducer.output);
+}
+
+/**
+ * The foreground is overlaid after the frame, on the reduced output:
+ * native size, top-left, undithered.
+ *
+ * The alpha channel is the scene-coverage mask the dither reads (0 = only the
+ * background wrote the pixel). It has done its job by here, and the result is
+ * an opaque picture — the renderer's fourth byte is a palette/material index,
+ * not transparency — so the output is forced opaque.
+ */
+function overlaidImage(plan: RenderPlan, reduced: Uint8Array): RenderedImage {
+  const pixels = plan.foreground
+    ? compositeForeground(reduced, plan.width, plan.height, plan.foreground)
+    : reduced;
+  for (let index = 3; index < pixels.length; index += 4) pixels[index] = 255;
+  return { width: plan.width, height: plan.height, rgba: pixels, cancelled: false };
+}
+
+/** GL reads bottom-up; PNG/ImageData is top-down. */
+function flipRows(rgba: Uint8Array, width: number, height: number): Uint8Array {
+  const stride = width * 4;
+  const out = new Uint8Array(rgba.length);
+  for (let row = 0; row < height; row += 1) {
+    const source = (height - 1 - row) * stride;
+    out.set(rgba.subarray(source, source + stride), row * stride);
+  }
+  return out;
+}
+
+/** `flipRows` for the one-byte material-slot frame. */
+function flipBytes(bytes: Uint8Array, width: number, height: number): Uint8Array {
+  const out = new Uint8Array(bytes.length);
+  for (let row = 0; row < height; row += 1) {
+    const source = (height - 1 - row) * width;
+    out.set(bytes.subarray(source, source + width), row * width);
+  }
+  return out;
+}

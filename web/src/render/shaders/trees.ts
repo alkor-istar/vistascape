@@ -1,0 +1,279 @@
+/**
+ * The tree pass (docs/architecture.md rules 5–8).
+ *
+ * One instanced draw per (species, kind, depth, variant) template: the vertex
+ * shader places the template at the instance's cell (scale, tilt and the
+ * per-tree colour jitter are per-instance attributes; a 2D tree also picks its
+ * blade plane from the camera), and the fragment shader evaluates the renderer's
+ * material. The 2D blades and the textured billboard use the cell's shade byte
+ * (the renderer passes the tree's shade word through to the 2D drawers); the 3D
+ * branches and leaf quads use the decoded per-face formulas of  and
+ *  (rules 8), which is what makes a 3D crown read as lit geometry.
+ *
+ * The colour slots are the tree's own (`0x22 + species` foliage, `0x40 +
+ * species` bark), so the ColorSlot editor drives them; the per-tree jitter is
+ * `(rA, rB, rC) & 7 − 4` per channel (rule 5 step 4).
+ *
+ * Rule 6's textured billboard replaces the blades when `tree_texture` is on and
+ * that species' 2D texture is loaded: a quad `s'` wide and tall, yawed to the
+ * camera heading, sampled from the species' slot (`0x22 + species`) of the
+ * texture table at the renderer's own distance-based mip level and alpha-tested.
+ */
+import { PER_FRAME_GLSL } from '../gpu/uniforms';
+
+export const TREE_VERTEX = `
+precision highp float;
+precision highp int;
+precision highp usampler2DArray;
+
+// The template vertex (world metres, relative to the tree's base), the texture
+// uv (only the billboard's is non-zero), and the 3D shade vector + mode.
+in vec3 aLocal;
+in float aSlot;
+in vec2 aUv;
+in vec3 aNormal;
+in float aMode;
+// Per-instance: position, uniform scale, colour jitter (RGB) and blade tilt
+// (the prologue's ang - 90, degrees). Fetching these from a per-layer data
+// texture by index instead (4 bytes a tree) was measured and rejected: the two
+// extra vertex-shader texel fetches cost more than the upload they
+// saved (docs/architecture.md *Per-frame cost*). The stride is 8 floats — the
+// species and the variant stay CPU-side.
+in vec3 aPos;
+in float aScale;
+in vec3 aJitter;
+in float aYaw;
+
+// 1 for a 2D blade template (tilted by ang and drawn in the XZ or YZ plane
+// per tree), 0 for a 3D template (D4 sec. 2: the 3D builders ignore ang).
+uniform float uFlat;
+// 1 for the textured billboard (rule 6): a camera-facing quad, not a blade.
+uniform float uBillboard;
+// The view's horizontal right, the billboard's width axis (the renderer yaws
+// the quad by the camera heading, the implementation).
+uniform vec2 uBillboardRight;
+// The template's built size in metres (the species' configured size) and the
+// species texture's size in texels: the billboard's mip level reads both.
+uniform float uTreeSize;
+uniform vec2 uTexSize;
+// The LOD's lens factor (focal_mm/16) and the Image size's larger dimension:
+// the same the implementation/the implementation pair the house pass uses (2 x 800 at the refs).
+uniform vec2 uTreeLod;
+
+uniform ivec2 uTiles;
+uniform int uTileSize;
+uniform vec2 uGridMax;
+uniform usampler2DArray uShadeMap;
+
+${PER_FRAME_GLSL}
+
+out vec3 vWorld;
+flat out float vSlot;
+flat out vec3 vJitter;
+out float vShade;
+out vec2 vUv;
+flat out float vMip;
+// The 3D shading (rules 5 and 8): the face normal / branch direction and the
+// formula the renderer evaluates (SHADE_PRISM / SHADE_RIBBON), plus the
+// cell's whole shade word: bit 0x100 is the self-shadow flag and bit 0x200
+// the tree stamp, which zeroes the cell-shade term.
+flat out vec3 vNormal;
+flat out float vMode;
+flat out float vShadeWord;
+
+uint shadeAt(ivec2 c) {
+  c = clamp(c, ivec2(0), ivec2(uGridMax));
+  ivec2 tile = c / uTileSize;
+  ivec2 local = c - tile * uTileSize;
+  int layer = tile.y * uTiles.x + tile.x;
+  return texelFetch(uShadeMap, ivec3(local, layer), 0).r;
+}
+
+/**
+ * The renderer's billboard mip level (the implementation):
+ *
+ *   k = clamp(ftol(sqrt((d - ext)/focal/maxdim · min(w_tex/(2·sin·s'), h_tex/s'))), 0, 7)
+ *
+ * with \`d\` the camera distance of the quad's centre, \`ext = (cos·s'/2 + sin·s'/2
+ * + s')/3\` and the two texture ratios the texels the quad's width and height
+ * cover. A quad's four vertices share the instance, so the level is flat.
+ */
+float billboardMip(vec3 base, float size) {
+  vec3 centre = base + vec3(0.0, 0.0, size * 0.5);
+  float dist = distance(uCameraPos.xyz, centre);
+  float ext = (size * 0.5 * (abs(uBillboardRight.x) + abs(uBillboardRight.y)) + size) / 3.0;
+  float widthRatio = uTexSize.x / max(abs(2.0 * uBillboardRight.y) * size, 1e-6);
+  float heightRatio = uTexSize.y / max(size, 1e-6);
+  float ratio = min(widthRatio, heightRatio);
+  float level = sqrt(max(dist - ext, 0.0) / uTreeLod.x / uTreeLod.y * ratio);
+  return clamp(floor(level), 0.0, 7.0);
+}
+
+void main() {
+  vec3 local = aLocal;
+  float mip = 0.0;
+  if (uBillboard > 0.5) {
+    // Rule 6: the template is the quad in the XZ plane; yaw its width onto the
+    // view's horizontal right and keep its height vertical.
+    local = vec3(uBillboardRight * aLocal.x, aLocal.z);
+    mip = billboardMip(aPos, aScale * uTreeSize);
+  } else if (uFlat > 0.5) {
+    // The template is built at ang = 90 in the XZ plane; tilt it by the
+    // tree's own ang - 90 within that plane.
+    float c = cos(radians(aYaw));
+    float s = sin(radians(aYaw));
+    local = vec3(c * aLocal.x - s * aLocal.z, aLocal.y, s * aLocal.x + c * aLocal.z);
+    // D4 sec. 2 step 6: the XZ drawer when adx < ady, else the YZ copy (X and Y
+    // exchanged), with adx/ady = |ftol(cam - x)| against the un-jittered cell
+    // centre ftol(col*dx + dx/2). The jitter stays inside half a cell, so
+    // the cell is recoverable from the jittered position.
+    vec2 cell = floor(aPos.xy / uGridParams.xy);
+    vec2 centre = trunc(cell * uGridParams.xy + uGridParams.xy * 0.5);
+    vec2 delta = abs(trunc(uCameraPos.xy - centre));
+    if (!(delta.x < delta.y)) local = local.yxz;
+  }
+  vec3 world = aPos + local * aScale;
+
+  vWorld = world;
+  vSlot = aSlot;
+  vJitter = aJitter;
+  vUv = aUv;
+  vMip = mip;
+  vNormal = aNormal;
+  vMode = aMode;
+  // The cell's shade word (the low 8 bits are the terrain shade, bit 0x100 the
+  // self-shadow flag, bit 0x200 the tree stamp).
+  ivec2 cell = ivec2(floor(aPos.xy / vec2(uGridParams.x, uGridParams.y)));
+  vShadeWord = float(shadeAt(cell));
+  vShade = mod(vShadeWord, 256.0);
+
+  gl_Position = uViewProj * vec4(world, 1.0);
+}
+`;
+
+export const TREE_FRAGMENT = `
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp sampler2DArray;
+precision highp usampler2D;
+
+in vec3 vWorld;
+flat in float vSlot;
+flat in vec3 vJitter;
+in float vShade;
+in vec2 vUv;
+flat in float vMip;
+flat in vec3 vNormal;
+flat in float vMode;
+flat in float vShadeWord;
+
+uniform sampler2D uColorTable;
+// The billboard's texture (rule 6): the slot index plus the four size-class
+// arrays, bound exactly as the terrain pass binds them.
+uniform usampler2D uTexIndex;
+uniform sampler2DArray uTex0;
+uniform sampler2DArray uTex1;
+uniform sampler2DArray uTex2;
+uniform sampler2DArray uTex3;
+uniform int uTexClassCount;
+uniform float uBillboard;
+uniform float uFlat;
+
+${PER_FRAME_GLSL}
+
+layout(location = 0) out vec4 fragColor;
+layout(location = 1) out vec4 fragSlot;
+
+/**
+ * The 3D tree's per-face shade (the implementation and the implementation, docs/architecture.md rule 8).
+ *
+ * A branch quad is the renderer's 12-sided prism: t = ftol(256·n·sun) clamped
+ * to 0..255, divided by 8 when the cell's shade word carries the self-shadow
+ * bit (0x100), then (3·t + cell shade)/4. The cell-shade term is the low byte
+ * of the word the tree emitter was given — and the emitter substitutes
+ * shade & 0xff00 when the tree stamp (0x200) is set, so it is zero for every
+ * planted cell in a final render.
+ *
+ * A leaf quad is the renderer's ribbon: (2·branch·sun + view·sun)/3, both
+ * terms ftol(256··), then /8 when shadowed, with **no** cell-shade term.
+ */
+float treeShade() {
+  vec3 sun = normalize(uSunDir.xyz);
+  uint word = uint(vShadeWord + 0.5);
+  bool shadow = (word & 0x100u) != 0u;
+  if (vMode > 1.5) {
+    float a = floor(256.0 * max(dot(normalize(vNormal), sun), 0.0));
+    float b = floor(256.0 * max(dot(normalize(uCameraPos.xyz - vWorld), sun), 0.0));
+    float shade = floor((2.0 * a + b) / 3.0);
+    if (shadow) shade = floor(shade / 8.0);
+    return clamp(shade, 0.0, 255.0);
+  }
+  // VistaScape's branch quad is a two-sided stand-in for the prism face: turn
+  // the face normal toward the camera, as the renderer's back-face cull does.
+  vec3 n = normalize(vNormal);
+  if (dot(n, uCameraPos.xyz - vWorld) < 0.0) n = -n;
+  float t = floor(256.0 * max(dot(n, sun), 0.0));
+  if (shadow) t = floor(t / 8.0);
+  t = clamp(t, 0.0, 255.0);
+  float cell = (word & 0x200u) != 0u ? 0.0 : float(word & 0xffu);
+  return floor((3.0 * t + cell) / 4.0);
+}
+
+// GLSL ES has no arrays of samplers, so the class is picked by a branch on a
+// uniform value. textureLod takes an explicit level, so the non-uniform
+// control flow has no derivative to lose.
+vec4 sampleTextureClass(int index, vec3 uv, float lod) {
+  if (index == 0) return textureLod(uTex0, uv, lod);
+  if (index == 1) return textureLod(uTex1, uv, lod);
+  if (index == 2) return textureLod(uTex2, uv, lod);
+  return textureLod(uTex3, uv, lod);
+}
+
+void main() {
+  vec3 m;
+  if (uBillboard > 0.5) {
+    // Rule 6: the species' own texture, at the renderer's explicit mip level.
+    // The tree maps are alpha masks, so a texel under half coverage drops the
+    // fragment; the material colour is the texture itself (the implementation passes no
+    // bark/foliage colour to the textured quad writer).
+    uvec4 entry = texelFetch(uTexIndex, ivec2(int(vSlot + 0.5), 0), 0);
+    if (entry.a == 0u || int(entry.g) >= uTexClassCount) discard;
+    vec4 texel = sampleTextureClass(int(entry.g), vec3(vUv, float(entry.r)), vMip);
+    if (texel.a < 0.5) discard;
+    m = texel.rgb * 255.0;
+  } else {
+    // Rule 5 step 4: the slot colour jittered per channel, clamped.
+    vec3 base = texelFetch(uColorTable, ivec2(int(vSlot + 0.5), 0), 0).rgb * 255.0;
+    m = clamp(base + vJitter, 0.0, 255.0);
+  }
+
+  // The standard evaluator (docs/architecture.md rule 2), without specular: ambient +
+  // diffuse with the shade byte. The 2D blades and the billboard pass the
+  // cell's shade; the 3D branches and leaves shade per face (rule 8).
+  float shade = uBillboard > 0.5 || uFlat > 0.5 ? vShade : treeShade();
+  vec3 ambient = floor(m * uAmbient.rgb / 256.0);
+  vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0;
+  vec3 v = ambient + diffuse;
+
+  // Haze (docs/architecture.md rule 6) — identical to the terrain's.
+  float density = uAmbient.w;
+  if (density != 0.0) {
+    vec3 delta = uCameraPos.xyz - vWorld;
+    float d2 = dot(delta, delta);
+    float altitude = clamp((uCameraPos.z + vWorld.z) * 0.5 - uHazeColour.w, 0.0, 1000.0);
+    float h = ((1000.0 - altitude) / 1250.0 + 0.2) * d2 * 10.0
+            / (abs(uCameraPos.z - vWorld.z) + 2500.0);
+    h = min(h, 1e7);
+    float w = floor(density * h / 131072.0);
+    v = (v * 256.0 + uHazeColour.rgb * w) / (w + 256.0);
+  }
+
+  v = floor(v * uLight.w / 128.0);
+  fragColor = vec4(clamp(v / 255.0, 0.0, 1.0), 1.0);
+  // Trees have their own colour slots; the catalogue gives none of them flare
+  // attributes, so the flare index is the neutral 1 (never 0, which is the
+  // background-only mark the dither reads).
+  fragSlot = vec4(1.0 / 255.0, 0.0, 0.0, 1.0);
+}
+`;

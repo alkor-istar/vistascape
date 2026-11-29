@@ -1,0 +1,76 @@
+/**
+ * The Image window's 1:1 panning (S11, docs/user-guide.md "Shortcuts",
+ * ui.md RENDER_EXIT): the scroll extent of a natural-size image
+ * inside its viewport, the clamped scroll offset and the renderer's five
+ * corner/centre jumps (Pan ▸ Insert / Delete / Home / End / Keypad /).
+ *
+ * Pure arithmetic, no DOM: the window owns the scroller and this module owns
+ * the mapping, so the clamp and the jump targets are unit-testable.
+ */
+
+/** The image's natural size and the visible viewport, in CSS pixels. */
+export interface PanBox {
+  contentWidth: number;
+  contentHeight: number;
+  viewWidth: number;
+  viewHeight: number;
+}
+
+/** The renderer's Pan menu items (ui.md RENDER_EXIT). */
+export type PanTarget = 'top-left' | 'bottom-left' | 'top-right' | 'bottom-right' | 'centre';
+
+/** A scroll offset in CSS pixels. */
+export interface ScrollOffset {
+  left: number;
+  top: number;
+}
+
+/** The largest scroll offset in each direction; 0 when the image fits. */
+export function scrollExtent(box: PanBox): ScrollOffset {
+  return {
+    left: Math.max(0, box.contentWidth - box.viewWidth),
+    top: Math.max(0, box.contentHeight - box.viewHeight),
+  };
+}
+
+function clampOffset(value: number, max: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return value < 0 ? 0 : value > max ? max : value;
+}
+
+/** Keep a scroll offset inside the image (the browser's own clamp, testable). */
+export function clampScroll(box: PanBox, left: number, top: number): ScrollOffset {
+  const extent = scrollExtent(box);
+  return { left: clampOffset(left, extent.left), top: clampOffset(top, extent.top) };
+}
+
+/**
+ * The scroll offset that shows a corner or the centre. The renderer's Pan
+ * order (Insert top left, Delete bottom left, Home top right, End bottom
+ * right, Keypad / centre) is the caller's key map, not this module's.
+ */
+export function panOffset(box: PanBox, target: PanTarget): ScrollOffset {
+  const extent = scrollExtent(box);
+  const right = target === 'top-right' || target === 'bottom-right';
+  const bottom = target === 'bottom-left' || target === 'bottom-right';
+  if (target === 'centre') return { left: extent.left / 2, top: extent.top / 2 };
+  return { left: right ? extent.left : 0, top: bottom ? extent.top : 0 };
+}
+
+/** The sub-element metrics the pan box reads (an `HTMLElement` satisfies it). */
+export interface ScrollMetrics {
+  scrollWidth: number;
+  scrollHeight: number;
+  clientWidth: number;
+  clientHeight: number;
+}
+
+/** A scroller's box: its content size and its visible size. */
+export function panBoxOf(element: ScrollMetrics): PanBox {
+  return {
+    contentWidth: element.scrollWidth,
+    contentHeight: element.scrollHeight,
+    viewWidth: element.clientWidth,
+    viewHeight: element.clientHeight,
+  };
+}

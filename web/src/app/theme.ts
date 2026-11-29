@@ -1,0 +1,163 @@
+/**
+ * react95's theme shape (mirrors `react95/dist/common/themes/types`). Declared
+ * locally because the package does not re-export the type from its root entry.
+ */
+export interface React95Theme {
+  name: string;
+  anchor: string;
+  anchorVisited: string;
+  borderDark: string;
+  borderDarkest: string;
+  borderLight: string;
+  borderLightest: string;
+  canvas: string;
+  canvasText: string;
+  canvasTextDisabled: string;
+  canvasTextDisabledShadow: string;
+  canvasTextInvert: string;
+  checkmark: string;
+  checkmarkDisabled: string;
+  desktopBackground: string;
+  flatDark: string;
+  flatLight: string;
+  focusSecondary: string;
+  headerBackground: string;
+  headerNotActiveBackground: string;
+  headerNotActiveText: string;
+  headerText: string;
+  hoverBackground: string;
+  material: string;
+  materialDark: string;
+  materialText: string;
+  materialTextDisabled: string;
+  materialTextDisabledShadow: string;
+  materialTextInvert: string;
+  progress: string;
+  tooltip: string;
+}
+
+/**
+ * App-specific tokens that react95's `Theme` type does not cover.
+ *
+ * Everything here is layout/chrome, never scene data: the viewport surround is
+ * deliberately neutral so rendered colours are judged against a flat backdrop
+ * (port-plan §6 "Custom theme").
+ */
+export interface AppTokens {
+  /** Backdrop behind the 3D viewport / topo map canvases. */
+  viewportSurround: string;
+  /** Border of the viewport well. */
+  viewportBorder: string;
+  /** Panel body background (slightly recessed from `material`). */
+  panelBackground: string;
+  /** Secondary/help text. */
+  textMuted: string;
+  /** Status bar background. */
+  statusBackground: string;
+  /** Accent used for the active tab underline, focus rings and the render button. */
+  accent: string;
+  /** Text on top of `accent`. */
+  accentText: string;
+  /** Dropdown/menu surface. */
+  menuSurface: string;
+  /** Overlay behind modal dialogs. */
+  overlay: string;
+}
+
+export type VistaTheme = React95Theme & { app: AppTokens };
+
+/** Muted neutral palette, one accent colour, light variant. */
+export const lightTheme: VistaTheme = {
+  name: 'vistascape-light',
+  anchor: '#3d6b63',
+  anchorVisited: '#5a4a7a',
+  borderDark: '#8f9490',
+  borderDarkest: '#1b1f1d',
+  borderLight: '#e2e5e1',
+  borderLightest: '#fbfcfb',
+  canvas: '#ffffff',
+  canvasText: '#1b1f1d',
+  canvasTextDisabled: '#8f9490',
+  canvasTextDisabledShadow: '#fbfcfb',
+  canvasTextInvert: '#fbfcfb',
+  checkmark: '#1b1f1d',
+  checkmarkDisabled: '#8f9490',
+  desktopBackground: '#2c3230',
+  flatDark: '#a8aeaa',
+  flatLight: '#dfe3df',
+  focusSecondary: '#c9a227',
+  headerBackground: '#3d6b63',
+  headerNotActiveBackground: '#8f9490',
+  headerNotActiveText: '#dfe3df',
+  headerText: '#fbfcfb',
+  hoverBackground: '#3d6b63',
+  material: '#d3d8d4',
+  materialDark: '#a8aeaa',
+  materialText: '#1b1f1d',
+  materialTextDisabled: '#8f9490',
+  materialTextDisabledShadow: '#fbfcfb',
+  materialTextInvert: '#fbfcfb',
+  progress: '#3d6b63',
+  tooltip: '#fbf6d8',
+  app: {
+    viewportSurround: '#1b201e',
+    viewportBorder: '#0b0e0c',
+    panelBackground: '#e6e9e6',
+    textMuted: '#5f6862',
+    statusBackground: '#d3d8d4',
+    accent: '#3d6b63',
+    accentText: '#fbfcfb',
+    menuSurface: '#e6e9e6',
+    overlay: 'rgba(11, 14, 12, 0.45)',
+  },
+};
+
+/** Muted neutral palette, one accent colour, dark variant. */
+export const darkTheme: VistaTheme = {
+  name: 'vistascape-dark',
+  anchor: '#7fc4b2',
+  anchorVisited: '#b9a6e0',
+  borderDark: '#4a524e',
+  borderDarkest: '#0b0e0c',
+  borderLight: '#333a36',
+  borderLightest: '#5a625d',
+  canvas: '#1b201d',
+  canvasText: '#e6eae7',
+  canvasTextDisabled: '#7c8580',
+  canvasTextDisabledShadow: '#0b0e0c',
+  canvasTextInvert: '#0b0e0c',
+  checkmark: '#e6eae7',
+  checkmarkDisabled: '#7c8580',
+  desktopBackground: '#0f1311',
+  flatDark: '#2a302c',
+  flatLight: '#3c443f',
+  focusSecondary: '#d9b45a',
+  headerBackground: '#2f5c53',
+  headerNotActiveBackground: '#333a36',
+  headerNotActiveText: '#9aa39d',
+  headerText: '#f2f5f3',
+  hoverBackground: '#2f5c53',
+  material: '#262c28',
+  materialDark: '#1b201d',
+  materialText: '#e6eae7',
+  materialTextDisabled: '#7c8580',
+  materialTextDisabledShadow: '#0b0e0c',
+  materialTextInvert: '#0b0e0c',
+  progress: '#5f9e8f',
+  tooltip: '#3a3a26',
+  app: {
+    viewportSurround: '#0f1311',
+    viewportBorder: '#000000',
+    panelBackground: '#202622',
+    textMuted: '#9aa39d',
+    statusBackground: '#262c28',
+    accent: '#5f9e8f',
+    accentText: '#0b0e0c',
+    menuSurface: '#202622',
+    overlay: 'rgba(0, 0, 0, 0.6)',
+  },
+};
+
+export const themes = { light: lightTheme, dark: darkTheme } as const;
+
+export type ThemeMode = keyof typeof themes;

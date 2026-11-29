@@ -1,0 +1,68 @@
+# NOTICE
+
+VistaScape is licensed under the GNU General Public License, version 3 only
+(`GPL-3.0-only`). See [LICENSE](LICENSE).
+
+This file summarises the third-party software bundled with or required by VistaScape. It is
+a convenience summary, not a replacement for the license texts shipped with each package.
+The authoritative terms are in the `LICENSE`/`COPYING` files of the respective packages and
+crates.
+
+## Runtime dependencies (frontend)
+
+| Component | License |
+| --- | --- |
+| React, React DOM | MIT |
+| react95 | MIT |
+| styled-components | MIT |
+| Zustand | MIT |
+| Immer | MIT |
+| Zod | MIT |
+| Comlink | Apache-2.0 |
+| fflate | MIT |
+| mp4-muxer | MIT |
+| webm-muxer | MIT |
+| @emotion/is-prop-valid | MIT |
+
+## Rust kernel crates
+
+Most crates in the Rust ecosystem are dual-licensed under MIT OR Apache-2.0. The kernel
+depends on:
+
+| Crate | License |
+| --- | --- |
+| wasm-bindgen, js-sys | Apache-2.0 OR MIT |
+| serde, serde_json | Apache-2.0 OR MIT |
+| console_error_panic_hook | Apache-2.0 OR MIT |
+
+## Build and test tooling
+
+| Component | License |
+| --- | --- |
+| Vite | MIT |
+| TypeScript | Apache-2.0 |
+| Vitest | MIT |
+| Playwright | Apache-2.0 |
+| Testing Library packages | MIT |
+| ESLint and plugins | MIT |
+| Prettier | MIT |
+| wasm-bindgen CLI | Apache-2.0 OR MIT |
+| binaryen (`wasm-opt`) | Apache-2.0 |
+| Python (format tools) and numpy | PSF-2.0 / BSD-3-Clause |
+| Pillow (texture manifest) | HPND |
+
+## Bundled textures
+
+The image files under [`web/public/textures/`](web/public/textures/) are original,
+copyright-free artwork created for VistaScape. They are distributed under the same
+`GPL-3.0-only` terms as the rest of the project. The texture licence and provenance are
+recorded in [`web/public/textures/LICENSE`](web/public/textures/LICENSE).
+
+VistaScape ships no artwork, sample scenes, manuals or other material taken from any
+third-party application.
+
+## Trademarks
+
+Any product names, trademarks or registered trademarks mentioned in this repository belong
+to their respective owners. Their use is descriptive and does not imply affiliation,
+endorsement or sponsorship.

@@ -1,0 +1,1238 @@
+[
+  {
+    "names": ["Rem", ";"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Render"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CameraX"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CameraY"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CameraZ"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CameraXYZ"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CameraHeight"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["TargetX"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TargetY"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TargetZ"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TargetXYZ"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Bank"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Heading"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Pitch"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["FieldOfView"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["FocalLength"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["LensForward"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LensPort"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LensStarboard"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LensLeft"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LensRight"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LensCenter"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Haze"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SunAzimuth"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["SunDeclination"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["ShadowsOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["ShadowsOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreeLine"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SnowLine"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["VerticalScale"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Enlarge"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["RandomSeed"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["GenerateFractal"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["Fractalize"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["IslandModeOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["IslandModeOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Stretch"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["FractalDimension", "FractalRoughness"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["FractalDivisor"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["FractalDivisor1", "FeatureSize1"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["FractalDivisor2", "FeatureSize2"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["FractalDivisor4", "FeatureSize4"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["FractalDivisor8", "FeatureSize8"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Smooth"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["SeaLevel"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["LoadDEM", "LoadLandscape"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LoadCMap", "LoadScheme"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LoadBinaryDEM"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["NewPalette"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreeSize", "MeanTreeSize"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["TreeDensity", "MeanTreeDensity"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["MakeRiver"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["MakeLake"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["Tree2D"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree3D"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree1Density"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["Tree2Density"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["Tree3Density"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["Tree4Density"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["TreeOakSize"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["TreePineSize"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["TreePalmSize"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["TreeCactusSize"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["TreeDetailLow"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreeDetailMedium"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreeDetailHigh"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreeDetailUltra"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreeTextureOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreeTextureOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreeLeavesOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreeLeavesOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreeNone"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreeOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreeOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree1None", "Tree1Off"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree2None", "Tree2Off"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree3None", "Tree3Off"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree4None", "Tree4Off"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreeOakAll"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreePineAll"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreePalmAll"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["TreeCactusAll"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree1OakOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree1OakOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree1PineOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree1PineOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree1PalmOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree1PalmOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree1CactusOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree1CactusOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree2OakOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree2OakOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree2PineOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree2PineOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree2PalmOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree2PalmOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree2CactusOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree2CactusOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree3OakOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree3OakOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree3PineOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree3PineOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree3PalmOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree3PalmOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree3CactusOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree3CactusOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree4OakOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree4OakOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree4PineOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree4PineOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree4PalmOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree4PalmOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree4CactusOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Tree4CactusOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LockPalette"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LockUnPalette", "UnLockPalette"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["SetColorTree1"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorPalm"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorTree2"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorOak"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorTree3"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorCactus"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorTree4"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorPine"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorBark1"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorPalmBark"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorBark2"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorOakBark"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorBark3"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorCactusBark"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorBark4"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorPineBark"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorUnderTree1"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorUnderTree2"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorUnderTree3"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorUnderTree4"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorBare1"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorBare2"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorBare3"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorBare4"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorSnow1"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorSnow2"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorSnow3"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorSnow4"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorCliff1"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorCliff2"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorCliff3"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorCliff4"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorWater1"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorWater2"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorWater3"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorWater4"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorWater5"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorHouse1"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorHouse2"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorHouse3"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorHouse4"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorUnderHouse1"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorUnderHouse2"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorUnderHouse3"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorUnderHouse4"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorSky"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorCloud"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorHorizon"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorBeach"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorHaze"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorSkyHaze"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorExposure", "SetColorBrightness"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorContrast"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorRoad"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorRoad1"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorRoad2"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorRoad3"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetColorRoad4"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["PictureFile"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["SetAltitude"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["RewriteImage"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["EnableCliffs"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DisableCliffs"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CliffThreshold"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["CliffStrataOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CliffStrataOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CliffStrataThickness"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CliffStrataWarp"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CloudOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CloudOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CloudLoad"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CloudDensity"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["CloudHardness"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["CloudAltitude"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["CloudTextureOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CloudTextureOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CloudRandom"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["CloudNumber"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["PolygonSize1"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["PolygonSize2"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["PolygonSize4"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["PolygonSize8"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Dither"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["TextureOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["ShadeTextureOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["ShadeTextureLow"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["ShadeTextureMedium"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["ShadeTextureHigh"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["AltitudeTextureOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["AltitudeTextureLow"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["AltitudeTextureMedium"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["AltitudeTextureHigh"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["AltitudeTextureUltra"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["SkyOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["SkyOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["HorizonOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["HorizonOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["BlendOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["BlendOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["GShadeOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["GShadeOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["ImageSize"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["PixelDitherRandom"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["PixelDitherOrdered"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["PixelDither"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["BackFaceCullingOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["BackFaceCullingOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["ExagerationOn", "ExaggerationOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["ExagerationOff", "ExaggerationOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LightingRoughness"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["BackgroundFile"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["ForegroundFile"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["BackgroundOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["BackgroundOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["ForegroundOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["ForegroundOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["GrModeVga320x200"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["GrModeVesa640x400"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["GrModeVesa640x480"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["GrModeVesa800x600"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["GrModeVesa1024x768"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["GrModeVesa1280x1024"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Spawn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirDEM"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirCMap"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirScheme"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirCloud"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirBinary"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirPalette"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirPCX"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirTarga24", "DefaultDirTarga"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirBMP24", "DefaultDirBMP"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirJPG24", "DefaultDirJPG"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirScript"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirAnim"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirForeground"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirBackground"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirStereo"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirIQ"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirBatch"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DefaultDirTexture"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LandscapeSizeAuto"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LandscapeSizeSmall"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LandscapeSizeLarge"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LandscapeSizeHuge"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LandscapeSizeMega"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LandscapeSizeOhMyGod"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["SaveTarga24", "SaveTarga"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["SaveBMP24", "SaveBMP"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["SaveJPG24", "SaveJPG"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["SavePCX"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LoadTarga24", "LoadTarga"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LoadBMP24", "LoadBMP"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LoadJPG24", "LoadJPG"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LoadPCX"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["EnableScreen"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["DisableScreen"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Enable8bit"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Disable8bit"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Enable24bit"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Disable24bit"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["BeepOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["BeepOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LoadStereoRedBlue"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LoadStereoPair"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LoadStereoGraphics"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["LoadStereoCyber"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["AutoSaveOn"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["AutoSaveOff"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["WaveSource"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["WaveLength"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["WaveSpeed"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["WaveAmplitude"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["WavePhase"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Erode"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["RedrawRate"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["RenderRange"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SunPosition"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["SunSpeed"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["SunRotation"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["SunRotationSpeed"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["MoonPosition"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["MoonSpeed"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["MoonRotation"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["MoonRotationSpeed"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["FrTextureDepth"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["FrTextureSize"],
+    "truncatesToInt": true
+  },
+  {
+    "names": ["SetPriorityLow"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["SetPriorityNormal"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Exit"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Pause"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Stop"],
+    "truncatesToInt": false
+  },
+  {
+    "names": ["Temporary"],
+    "truncatesToInt": true
+  }
+]

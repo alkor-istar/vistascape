@@ -1,0 +1,13 @@
+dist
+node_modules
+kernel/target
+src/kernel/pkg
+playwright-report
+test-results
+coverage
+package-lock.json
+tests/parity/out
+tests/parity/report.json
+kernel/tests/fixtures
+
+src/scene/textureManifest.json

@@ -1,0 +1,4117 @@
+{
+ "parameters": [
+  {
+   "id": "camera_position",
+   "label": "Camera X / Y / Z",
+   "group": "Camera",
+   "kind": "setting",
+   "unit": "m",
+   "range": "any float",
+   "effect": "Viewpoint in world metres (X east = col × grid_dx, Y = row × grid_dy, Z up).",
+   "notes": "Setting the position re-derives heading and pitch from the target; a locked axis is not changed.",
+   "script": [
+    "CameraX",
+    "CameraY",
+    "CameraZ",
+    "CameraXYZ",
+    "(frame line)"
+   ],
+   "v4s": [
+    {
+     "key": "camera_x",
+     "offset": "0x0ec",
+     "type": "f32"
+    },
+    {
+     "key": "camera_y",
+     "offset": "0x0f0",
+     "type": "f32"
+    },
+    {
+     "key": "camera_z",
+     "offset": "0x0f4",
+     "type": "f32"
+    }
+   ],
+   "default": [
+    3840,
+    0,
+    3505
+   ]
+  },
+  {
+   "id": "target_position",
+   "label": "Target X / Y / Z",
+   "group": "Camera",
+   "kind": "setting",
+   "unit": "m",
+   "range": "any float",
+   "effect": "Point the camera looks at.",
+   "notes": "Setting it re-derives heading and pitch; locked axes are not changed.",
+   "script": [
+    "TargetX",
+    "TargetY",
+    "TargetZ",
+    "TargetXYZ"
+   ],
+   "v4s": [
+    {
+     "key": "target_x",
+     "offset": "0x0f8",
+     "type": "f32"
+    },
+    {
+     "key": "target_y",
+     "offset": "0x0fc",
+     "type": "f32"
+    },
+    {
+     "key": "target_z",
+     "offset": "0x100",
+     "type": "f32"
+    }
+   ],
+   "default": [
+    3840,
+    3840,
+    1306
+   ]
+  },
+  {
+   "id": "camera_height",
+   "label": "Height above ground",
+   "group": "Camera",
+   "kind": "setting",
+   "unit": "m",
+   "range": "int",
+   "effect": "Height above the terrain used when the camera is placed on the map.",
+   "notes": "Integer value, saved as a float.",
+   "script": [
+    "CameraHeight"
+   ],
+   "v4s": [
+    {
+     "key": "camera_height",
+     "offset": "0x104",
+     "type": "f32"
+    }
+   ],
+   "default": 100
+  },
+  {
+   "id": "bank",
+   "label": "Bank",
+   "group": "Camera",
+   "kind": "setting",
+   "unit": "deg",
+   "range": "any float",
+   "effect": "Roll about the view axis.",
+   "notes": null,
+   "script": [
+    "Bank",
+    "(frame line)"
+   ],
+   "v4s": [
+    {
+     "key": "bank",
+     "offset": "0x108",
+     "type": "f32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "heading",
+   "label": "Heading",
+   "group": "Camera",
+   "kind": "setting",
+   "unit": "deg",
+   "range": "(−180, 180] after a position/target change",
+   "effect": "View direction about the vertical axis.",
+   "notes": "Derived from camera→target whenever either moves; can also be set directly.",
+   "script": [
+    "Heading",
+    "(frame line)"
+   ],
+   "v4s": [
+    {
+     "key": "heading",
+     "offset": "0x10c",
+     "type": "f32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "pitch",
+   "label": "Pitch",
+   "group": "Camera",
+   "kind": "setting",
+   "unit": "deg",
+   "range": "any float",
+   "effect": "View elevation angle.",
+   "notes": "Derived from camera→target like heading.",
+   "script": [
+    "Pitch",
+    "(frame line)"
+   ],
+   "v4s": [
+    {
+     "key": "pitch",
+     "offset": "0x110",
+     "type": "f32"
+    }
+   ],
+   "default": -29.797882
+  },
+  {
+   "id": "focal_length",
+   "label": "Focal length / field of view",
+   "group": "Camera",
+   "kind": "setting",
+   "unit": "lens factor F",
+   "range": "FieldOfView clamped to 1–172°; focal ≤ 0 → 1",
+   "effect": "Stored as F = focal_mm / 16 = 1 / tan(FOV / 2). F = 2 ⇔ 32 mm ⇔ FOV 53.13°.",
+   "notes": "`FocalLength n` stores n/16; `FieldOfView a` stores 1/tan(a/2). The integer focal length in millimetres (default 32) is derived.",
+   "script": [
+    "FocalLength",
+    "FieldOfView"
+   ],
+   "v4s": [
+    {
+     "key": "focal_length",
+     "offset": "0x114",
+     "type": "f32"
+    }
+   ],
+   "default": 2
+  },
+  {
+   "id": "camera_locks",
+   "label": "X / Y / Z locks",
+   "group": "Camera",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "A locked axis keeps camera and target coordinate fixed when either is moved.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "camera_lock_x",
+     "offset": "0x118",
+     "type": "i32"
+    },
+    {
+     "key": "camera_lock_y",
+     "offset": "0x11c",
+     "type": "i32"
+    },
+    {
+     "key": "camera_lock_z",
+     "offset": "0x120",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "auto_exposure",
+   "label": "Auto exposure",
+   "group": "Camera",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Compensates exposure for the lighting properties.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "auto_exposure",
+     "offset": "0x124",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "sun_azimuth",
+   "label": "Sun azimuth",
+   "group": "Light",
+   "kind": "setting",
+   "unit": "deg from north",
+   "range": "any float",
+   "effect": "Sun direction about the vertical.",
+   "notes": "Float value; the file stores it truncated to int. Updates the sun position.",
+   "script": [
+    "SunAzimuth"
+   ],
+   "v4s": [
+    {
+     "key": "sun_azimuth",
+     "offset": "0x128",
+     "type": "i32"
+    }
+   ],
+   "default": -90
+  },
+  {
+   "id": "sun_declination",
+   "label": "Sun declination",
+   "group": "Light",
+   "kind": "setting",
+   "unit": "deg above horizon",
+   "range": "any float",
+   "effect": "Sun elevation.",
+   "notes": "Float value; the file stores it truncated to int.",
+   "script": [
+    "SunDeclination"
+   ],
+   "v4s": [
+    {
+     "key": "sun_declination",
+     "offset": "0x12c",
+     "type": "i32"
+    }
+   ],
+   "default": 45
+  },
+  {
+   "id": "exposure",
+   "label": "Brightness",
+   "group": "Light",
+   "kind": "setting",
+   "unit": null,
+   "range": "slider 0–255; field and script not clamped",
+   "effect": "Overall image brightness.",
+   "notes": null,
+   "script": [
+    "SetColorExposure",
+    "SetColorBrightness"
+   ],
+   "v4s": [
+    {
+     "key": "exposure",
+     "offset": "0x134",
+     "type": "i32"
+    }
+   ],
+   "default": 128
+  },
+  {
+   "id": "contrast",
+   "label": "Contrast",
+   "group": "Light",
+   "kind": "setting",
+   "unit": null,
+   "range": "slider 0–255; field and script not clamped",
+   "effect": "Image contrast.",
+   "notes": null,
+   "script": [
+    "SetColorContrast"
+   ],
+   "v4s": [
+    {
+     "key": "contrast",
+     "offset": "0x130",
+     "type": "i32"
+    }
+   ],
+   "default": 192
+  },
+  {
+   "id": "exaggeration",
+   "label": "Exaggeration",
+   "group": "Light",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Exaggerated shading.",
+   "notes": null,
+   "script": [
+    "ExaggerationOn",
+    "ExaggerationOff",
+    "ExagerationOn",
+    "ExagerationOff"
+   ],
+   "v4s": [
+    {
+     "key": "exaggeration",
+     "offset": "0x138",
+     "type": "i32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "shadows",
+   "label": "Shadows",
+   "group": "Light",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Terrain casts shadows.",
+   "notes": "Gates the self-shadow precompute. Object shadows (trees and houses) are gated by the trees setting and polygon size 1, not by this.",
+   "script": [
+    "ShadowsOn",
+    "ShadowsOff"
+   ],
+   "v4s": [
+    {
+     "key": "shadows",
+     "offset": "0x13c",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "lighting_roughness",
+   "label": "Irregularity",
+   "group": "Light",
+   "kind": "setting",
+   "unit": null,
+   "range": "int, not clamped",
+   "effect": "Lighting irregularity (increases apparent roughness).",
+   "notes": null,
+   "script": [
+    "LightingRoughness"
+   ],
+   "v4s": [
+    {
+     "key": "lighting_roughness",
+     "offset": "0x140",
+     "type": "i32"
+    }
+   ],
+   "default": 100
+  },
+  {
+   "id": "sun_pos",
+   "label": "Sun position vector",
+   "group": "Sun and moon",
+   "kind": "derived",
+   "unit": "m",
+   "range": null,
+   "effect": "(−d·cos D·sin A, d·cos D·cos A, d·sin D) with d = sun_distance, A = azimuth, D = declination.",
+   "notes": "",
+   "script": [],
+   "v4s": [
+    {
+     "key": "sun_pos_x",
+     "offset": "0x1b0",
+     "type": "f32"
+    },
+    {
+     "key": "sun_pos_y",
+     "offset": "0x1b4",
+     "type": "f32"
+    },
+    {
+     "key": "sun_pos_z",
+     "offset": "0x1b8",
+     "type": "f32"
+    }
+   ],
+   "default": [
+    106099998720,
+    0,
+    106099998720
+   ]
+  },
+  {
+   "id": "sun_distance",
+   "label": "Sun distance",
+   "group": "Sun and moon",
+   "kind": "constant",
+   "unit": "m",
+   "range": null,
+   "effect": "1.5e11 m.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "sun_distance",
+     "offset": "0x1a8",
+     "type": "f32"
+    }
+   ],
+   "default": 149999992832
+  },
+  {
+   "id": "sun_size",
+   "label": "Sun size",
+   "group": "Sun and moon",
+   "kind": "setting",
+   "unit": "× true size",
+   "range": "0–99 (other values ignored)",
+   "effect": "Apparent size of the sun disc.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "sun_size",
+     "offset": "0x1ac",
+     "type": "i32"
+    }
+   ],
+   "default": 10
+  },
+  {
+   "id": "sun_rotation",
+   "label": "Sun texture rotation",
+   "group": "Sun and moon",
+   "kind": "setting",
+   "unit": "deg",
+   "range": null,
+   "effect": "Rotation of the sun's texture map.",
+   "notes": "Advances by sun_rotation_speed every rendered frame.",
+   "script": [
+    "SunRotation"
+   ],
+   "v4s": [
+    {
+     "key": "sun_rotation_x",
+     "offset": "0x1bc",
+     "type": "f32"
+    },
+    {
+     "key": "sun_rotation_y",
+     "offset": "0x1c0",
+     "type": "f32"
+    },
+    {
+     "key": "sun_rotation_z",
+     "offset": "0x1c4",
+     "type": "f32"
+    }
+   ],
+   "default": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "sun_rotation_speed",
+   "label": "Sun rotation speed",
+   "group": "Sun and moon",
+   "kind": "setting",
+   "unit": "deg/frame",
+   "range": null,
+   "effect": "Per-frame change of sun_rotation.",
+   "notes": "Not saved in the V4S.",
+   "script": [
+    "SunRotationSpeed"
+   ],
+   "v4s": [],
+   "default": [
+    0,
+    0,
+    1
+   ]
+  },
+  {
+   "id": "moon_pos",
+   "label": "Moon position vector",
+   "group": "Sun and moon",
+   "kind": "setting",
+   "unit": "m",
+   "range": null,
+   "effect": "Moon direction × moon_distance (same convention as sun_pos); the only record of the moon's direction.",
+   "notes": "Default = azimuth 90°, elevation 45°. `MoonPosition` is not implemented.",
+   "script": [],
+   "v4s": [
+    {
+     "key": "moon_pos_x",
+     "offset": "0x190",
+     "type": "f32"
+    },
+    {
+     "key": "moon_pos_y",
+     "offset": "0x194",
+     "type": "f32"
+    },
+    {
+     "key": "moon_pos_z",
+     "offset": "0x198",
+     "type": "f32"
+    }
+   ],
+   "default": [
+    -268700000,
+    0,
+    268700000
+   ]
+  },
+  {
+   "id": "moon_distance",
+   "label": "Moon distance",
+   "group": "Sun and moon",
+   "kind": "constant",
+   "unit": "m",
+   "range": null,
+   "effect": "3.8e8 m.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "moon_distance",
+     "offset": "0x188",
+     "type": "f32"
+    }
+   ],
+   "default": 380000000
+  },
+  {
+   "id": "moon_size",
+   "label": "Moon size",
+   "group": "Sun and moon",
+   "kind": "setting",
+   "unit": "× true size",
+   "range": "0–99 (other values ignored)",
+   "effect": "Apparent size of the moon disc.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "moon_size",
+     "offset": "0x18c",
+     "type": "i32"
+    }
+   ],
+   "default": 10
+  },
+  {
+   "id": "moon_rotation",
+   "label": "Moon texture rotation",
+   "group": "Sun and moon",
+   "kind": "setting",
+   "unit": "deg",
+   "range": null,
+   "effect": "Rotation of the moon's texture map.",
+   "notes": "Advances by moon_rotation_speed every rendered frame.",
+   "script": [
+    "MoonRotation"
+   ],
+   "v4s": [
+    {
+     "key": "moon_rotation_x",
+     "offset": "0x19c",
+     "type": "f32"
+    },
+    {
+     "key": "moon_rotation_y",
+     "offset": "0x1a0",
+     "type": "f32"
+    },
+    {
+     "key": "moon_rotation_z",
+     "offset": "0x1a4",
+     "type": "f32"
+    }
+   ],
+   "default": [
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "moon_rotation_speed",
+   "label": "Moon rotation speed",
+   "group": "Sun and moon",
+   "kind": "setting",
+   "unit": "deg/frame",
+   "range": null,
+   "effect": "Per-frame change of moon_rotation.",
+   "notes": "Not saved in the V4S.",
+   "script": [
+    "MoonRotationSpeed"
+   ],
+   "v4s": [],
+   "default": [
+    0,
+    0,
+    1
+   ]
+  },
+  {
+   "id": "stars_moon",
+   "label": "Stars and moon",
+   "group": "Sun and moon",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Night sky: draws the moon and stars.",
+   "notes": "Switching on also saves the sky-haze colour and sets it to (16, 16, 24); off restores it. Both fields are set together; the renderer reads stars_moon_render.",
+   "script": [],
+   "v4s": [
+    {
+     "key": "stars_moon",
+     "offset": "0x180",
+     "type": "i32"
+    },
+    {
+     "key": "stars_moon_render",
+     "offset": "0x184",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": "sky",
+   "label": "Sky",
+   "group": "Sky and haze",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Render the sky.",
+   "notes": null,
+   "script": [
+    "SkyOn",
+    "SkyOff"
+   ],
+   "v4s": [
+    {
+     "key": "sky",
+     "offset": "0x144",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "horizon",
+   "label": "Horizon",
+   "group": "Sky and haze",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Render the ground/ocean beyond the map (colour `horizon`).",
+   "notes": null,
+   "script": [
+    "HorizonOn",
+    "HorizonOff"
+   ],
+   "v4s": [
+    {
+     "key": "horizon",
+     "offset": "0x148",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "haze",
+   "label": "Haze density",
+   "group": "Sky and haze",
+   "kind": "setting",
+   "unit": null,
+   "range": "int; a negative value is made positive",
+   "effect": "Haze density: blend toward the haze colours with distance.",
+   "notes": "A legacy auto-haze helper could set haze = min(1 000 000 / camera–target distance, 10 000); the app does not expose it as a menu action.",
+   "script": [
+    "Haze"
+   ],
+   "v4s": [
+    {
+     "key": "haze",
+     "offset": "0x14c",
+     "type": "i32"
+    }
+   ],
+   "default": 100
+  },
+  {
+   "id": "clouds",
+   "label": "Clouds",
+   "group": "Clouds",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Render the cloud layer (pattern = the clouds section, 256 × 256).",
+   "notes": null,
+   "script": [
+    "CloudOn",
+    "CloudOff"
+   ],
+   "v4s": [
+    {
+     "key": "clouds",
+     "offset": "0x150",
+     "type": "i32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "cloud_coverage",
+   "label": "Cloud coverage",
+   "group": "Clouds",
+   "kind": "setting",
+   "unit": "%",
+   "range": "0–100 (clamped)",
+   "effect": "Fraction of sky covered.",
+   "notes": null,
+   "script": [
+    "CloudDensity"
+   ],
+   "v4s": [
+    {
+     "key": "cloud_coverage",
+     "offset": "0x16c",
+     "type": "i32"
+    }
+   ],
+   "default": 40
+  },
+  {
+   "id": "cloud_sharpness",
+   "label": "Cloud edge sharpness",
+   "group": "Clouds",
+   "kind": "setting",
+   "unit": null,
+   "range": "0–100 (clamped)",
+   "effect": "Hardness of cloud edges.",
+   "notes": null,
+   "script": [
+    "CloudHardness"
+   ],
+   "v4s": [
+    {
+     "key": "cloud_sharpness",
+     "offset": "0x170",
+     "type": "i32"
+    }
+   ],
+   "default": 50
+  },
+  {
+   "id": "cloud_thresholds",
+   "label": "Cloud thresholds",
+   "group": "Clouds",
+   "kind": "derived",
+   "unit": null,
+   "range": null,
+   "effect": "t = (100 − coverage)·255/100 (int); lo = t − (100 − sharpness)/2, hi = t + (100 − sharpness)/2 — the pattern-value window from clear to full cloud.",
+   "notes": "Recomputed whenever coverage or sharpness changes.",
+   "script": [],
+   "v4s": [
+    {
+     "key": "cloud_threshold_lo",
+     "offset": "0x160",
+     "type": "i32"
+    },
+    {
+     "key": "cloud_threshold_hi",
+     "offset": "0x164",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    128,
+    178
+   ]
+  },
+  {
+   "id": "cloud_altitude",
+   "label": "Cloud altitude",
+   "group": "Clouds",
+   "kind": "setting",
+   "unit": "m",
+   "range": "int, not clamped",
+   "effect": "Height of the cloud layer.",
+   "notes": null,
+   "script": [
+    "CloudAltitude"
+   ],
+   "v4s": [
+    {
+     "key": "cloud_altitude",
+     "offset": "0x168",
+     "type": "i32"
+    }
+   ],
+   "default": 4000
+  },
+  {
+   "id": "cloud_edge_brightness",
+   "label": "Cloud edge brightness",
+   "group": "Clouds",
+   "kind": "setting",
+   "unit": null,
+   "range": "int",
+   "effect": "Brightness of cloud edges (lining).",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "cloud_edge_brightness",
+     "offset": "0x174",
+     "type": "i32"
+    }
+   ],
+   "default": 20
+  },
+  {
+   "id": "cloud_size",
+   "label": "Cloud size",
+   "group": "Clouds",
+   "kind": "setting",
+   "unit": null,
+   "range": "16 / 8 / 4 / 2",
+   "effect": "Feature divisor for generating a cloud pattern (smaller = larger clouds).",
+   "notes": "Used by Generate clouds, `CloudRandom` and `CloudNumber`; 0 is treated as 8.",
+   "script": [],
+   "v4s": [
+    {
+     "key": "cloud_size",
+     "offset": "0x154",
+     "type": "i32"
+    }
+   ],
+   "default": 8
+  },
+  {
+   "id": "cloud_detail",
+   "label": "Cloud fractal detail",
+   "group": "Clouds",
+   "kind": "setting",
+   "unit": null,
+   "range": "detail 0 = off; On sets detail 6, scale 11",
+   "effect": "Fractal detail added to the clouds.",
+   "notes": "`cloud_detail` is the recursion depth cap; `cloud_detail_scale` is the screen-size threshold in pixels (11 when detail is on).",
+   "script": [
+    "CloudTextureOn",
+    "CloudTextureOff"
+   ],
+   "v4s": [
+    {
+     "key": "cloud_detail",
+     "offset": "0x15c",
+     "type": "i32"
+    },
+    {
+     "key": "cloud_detail_scale",
+     "offset": "0x158",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    6,
+    11
+   ]
+  },
+  {
+   "id": "tree_line",
+   "label": "Tree line",
+   "group": "Terrain colouring",
+   "kind": "setting",
+   "unit": "m",
+   "range": "int, not clamped",
+   "effect": "Altitude above which tree colours/zones stop.",
+   "notes": "A landscape loaded or generated without settings gets min + (max − min)/3 of its elevations.",
+   "script": [
+    "TreeLine"
+   ],
+   "v4s": [
+    {
+     "key": "tree_line",
+     "offset": "0x1cc",
+     "type": "i32"
+    }
+   ],
+   "default": 908
+  },
+  {
+   "id": "snow_line",
+   "label": "Snow line",
+   "group": "Terrain colouring",
+   "kind": "setting",
+   "unit": "m",
+   "range": "int, not clamped",
+   "effect": "Altitude above which snow colours are used.",
+   "notes": "Default for a settings-less landscape: min + 2·(max − min)/3.",
+   "script": [
+    "SnowLine"
+   ],
+   "v4s": [
+    {
+     "key": "snow_line",
+     "offset": "0x1c8",
+     "type": "i32"
+    }
+   ],
+   "default": 1705
+  },
+  {
+   "id": "dither",
+   "label": "Boundary roughness",
+   "group": "Terrain colouring",
+   "kind": "setting",
+   "unit": null,
+   "range": "int",
+   "effect": "Roughness of the tree line and snow line boundaries.",
+   "notes": null,
+   "script": [
+    "Dither"
+   ],
+   "v4s": [
+    {
+     "key": "dither",
+     "offset": "0x1d0",
+     "type": "i32"
+    }
+   ],
+   "default": 100
+  },
+  {
+   "id": "valley_effect",
+   "label": "Valley effect",
+   "group": "Terrain colouring",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Snow descends and trees ascend into valleys.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "valley_effect",
+     "offset": "0x1d4",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "valley_width",
+   "label": "Valley width",
+   "group": "Terrain colouring",
+   "kind": "setting",
+   "unit": "m",
+   "range": "int",
+   "effect": "Width of the valley effect.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "valley_width",
+     "offset": "0x1dc",
+     "type": "i32"
+    }
+   ],
+   "default": 200
+  },
+  {
+   "id": "valley_strength",
+   "label": "Valley strength",
+   "group": "Terrain colouring",
+   "kind": "setting",
+   "unit": null,
+   "range": "int",
+   "effect": "Strength of the valley effect.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "valley_strength",
+     "offset": "0x1d8",
+     "type": "i32"
+    }
+   ],
+   "default": 100
+  },
+  {
+   "id": "cliffs",
+   "label": "Cliffs",
+   "group": "Cliffs and strata",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Steep areas use the cliff colours.",
+   "notes": null,
+   "script": [
+    "EnableCliffs",
+    "DisableCliffs"
+   ],
+   "v4s": [
+    {
+     "key": "cliffs",
+     "offset": "0x1e0",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "cliff_threshold",
+   "label": "Cliff threshold",
+   "group": "Cliffs and strata",
+   "kind": "setting",
+   "unit": "deg",
+   "range": "int, not clamped",
+   "effect": "Slope above which cliff colours apply.",
+   "notes": "Also sets an internal step of max(1, (67 − threshold) / 3), which is not saved.",
+   "script": [
+    "CliffThreshold"
+   ],
+   "v4s": [
+    {
+     "key": "cliff_threshold",
+     "offset": "0x1e4",
+     "type": "i32"
+    }
+   ],
+   "default": 45
+  },
+  {
+   "id": "cliff_strata",
+   "label": "Stratified cliffs",
+   "group": "Cliffs and strata",
+   "kind": "setting",
+   "unit": null,
+   "range": "2 = strata, 1 = colour by slope",
+   "effect": "Cliff colours in strata bands or by slope.",
+   "notes": "Default is 1 (colour cliffs by slope), not 2. A landscape in the older container has no such field, so it always colours cliffs by slope; this app keeps the catalog default.",
+   "script": [
+    "CliffStrataOn",
+    "CliffStrataOff"
+   ],
+   "v4s": [
+    {
+     "key": "cliff_strata",
+     "offset": "0x1e8",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "cliff_strata_thickness",
+   "label": "Strata thickness",
+   "group": "Cliffs and strata",
+   "kind": "setting",
+   "unit": "m",
+   "range": "int; 0 becomes 1",
+   "effect": "Average strata thickness.",
+   "notes": null,
+   "script": [
+    "CliffStrataThickness"
+   ],
+   "v4s": [
+    {
+     "key": "cliff_strata_thickness",
+     "offset": "0x1fc",
+     "type": "i32"
+    }
+   ],
+   "default": 20
+  },
+  {
+   "id": "cliff_strata_warp",
+   "label": "Strata warp",
+   "group": "Cliffs and strata",
+   "kind": "setting",
+   "unit": null,
+   "range": "0 = none, 100 = nominal",
+   "effect": "Deformation of the strata.",
+   "notes": null,
+   "script": [
+    "CliffStrataWarp",
+    "Temporary"
+   ],
+   "v4s": [
+    {
+     "key": "cliff_strata_warp",
+     "offset": "0x200",
+     "type": "i32"
+    }
+   ],
+   "default": 100
+  },
+  {
+   "id": "strata_dir",
+   "label": "Strata stacking direction",
+   "group": "Cliffs and strata",
+   "kind": "setting",
+   "unit": "unit vector",
+   "range": null,
+   "effect": "Normal of the strata planes; (0, 0, 1) = horizontal layers.",
+   "notes": "Stored as (-cos D sin A, cos D cos A, sin D) in degrees; D = 90 gives (0, 0, 1). Changing it marks the colour and shade maps dirty.",
+   "script": [],
+   "v4s": [
+    {
+     "key": "strata_dir_x",
+     "offset": "0x1f0",
+     "type": "f32"
+    },
+    {
+     "key": "strata_dir_y",
+     "offset": "0x1f4",
+     "type": "f32"
+    },
+    {
+     "key": "strata_dir_z",
+     "offset": "0x1f8",
+     "type": "f32"
+    }
+   ],
+   "default": [
+    0,
+    0,
+    1
+   ]
+  },
+  {
+   "id": "sea_level",
+   "label": "Sea level",
+   "group": "Water",
+   "kind": "setting",
+   "unit": "m",
+   "range": null,
+   "effect": "Sinks the landscape by this many metres (an action on the grid; the value is kept).",
+   "notes": "Reset to 0 by LoadLandscape and the landscape operations.",
+   "script": [
+    "SeaLevel"
+   ],
+   "v4s": [
+    {
+     "key": "sea_level",
+     "offset": "0x204",
+     "type": "i32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "waves",
+   "label": "Waves",
+   "group": "Water",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Render water with waves.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "waves",
+     "offset": "0x208",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "wave_source",
+   "label": "Wave direction",
+   "group": "Water",
+   "kind": "setting",
+   "unit": "deg",
+   "range": "any float",
+   "effect": "Direction the waves come from.",
+   "notes": null,
+   "script": [
+    "WaveSource"
+   ],
+   "v4s": [
+    {
+     "key": "wave_source",
+     "offset": "0x21c",
+     "type": "f32"
+    }
+   ],
+   "default": 45
+  },
+  {
+   "id": "wave_length",
+   "label": "Wave length",
+   "group": "Water",
+   "kind": "setting",
+   "unit": "m",
+   "range": "0 becomes 1; script 0 gives an infinite internal factor (80 / length)",
+   "effect": "Distance from crest to crest.",
+   "notes": null,
+   "script": [
+    "WaveLength"
+   ],
+   "v4s": [
+    {
+     "key": "wave_length",
+     "offset": "0x20c",
+     "type": "f32"
+    }
+   ],
+   "default": 10
+  },
+  {
+   "id": "wave_amplitude",
+   "label": "Wave amplitude",
+   "group": "Water",
+   "kind": "setting",
+   "unit": "% of length",
+   "range": "any",
+   "effect": "Wave height.",
+   "notes": null,
+   "script": [
+    "WaveAmplitude"
+   ],
+   "v4s": [
+    {
+     "key": "wave_amplitude",
+     "offset": "0x214",
+     "type": "f32"
+    }
+   ],
+   "default": 10
+  },
+  {
+   "id": "wave_speed",
+   "label": "Wave speed",
+   "group": "Water",
+   "kind": "setting",
+   "unit": "frames per cycle",
+   "range": "0 → 1",
+   "effect": "Animation speed of the waves.",
+   "notes": null,
+   "script": [
+    "WaveSpeed"
+   ],
+   "v4s": [
+    {
+     "key": "wave_speed",
+     "offset": "0x210",
+     "type": "f32"
+    }
+   ],
+   "default": 25
+  },
+  {
+   "id": "wave_phase",
+   "label": "Wave phase",
+   "group": "Water",
+   "kind": "setting",
+   "unit": "% of cycle",
+   "range": "any",
+   "effect": "Current phase; advances by 100 / wave_speed every rendered frame.",
+   "notes": null,
+   "script": [
+    "WavePhase"
+   ],
+   "v4s": [
+    {
+     "key": "wave_phase",
+     "offset": "0x218",
+     "type": "f32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "trees",
+   "label": "Trees",
+   "group": "Trees",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Draw trees.",
+   "notes": "`TreeNone` and `Tree<T>All` also clear it.",
+   "script": [
+    "TreeOn",
+    "TreeOff"
+   ],
+   "v4s": [
+    {
+     "key": "trees",
+     "offset": "0x260",
+     "type": "i32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "tree_3d",
+   "label": "2D / 3D trees",
+   "group": "Trees",
+   "kind": "setting",
+   "unit": null,
+   "range": "0 = 2D, 1 = 3D",
+   "effect": "Billboard or fractal 3D trees.",
+   "notes": null,
+   "script": [
+    "Tree2D",
+    "Tree3D"
+   ],
+   "v4s": [
+    {
+     "key": "tree_3d",
+     "offset": "0x278",
+     "type": "i32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "tree_detail",
+   "label": "3D tree detail",
+   "group": "Trees",
+   "kind": "setting",
+   "unit": null,
+   "range": "−1 / 0 / 1 / 2",
+   "effect": "Detail of 3D trees.",
+   "notes": "The script commands also switch to 3D.",
+   "script": [
+    "TreeDetailLow",
+    "TreeDetailMedium",
+    "TreeDetailHigh",
+    "TreeDetailUltra"
+   ],
+   "v4s": [
+    {
+     "key": "tree_detail",
+     "offset": "0x26c",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "tree_texture",
+   "label": "2D tree textures",
+   "group": "Trees",
+   "kind": "setting",
+   "unit": null,
+   "range": "2 = on, 0 = off",
+   "effect": "Texture-mapped 2D trees (maps chosen in the 2D tree texture dialog).",
+   "notes": null,
+   "script": [
+    "TreeTextureOn",
+    "TreeTextureOff"
+   ],
+   "v4s": [
+    {
+     "key": "tree_texture",
+     "offset": "0x27c",
+     "type": "i32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "tree_density",
+   "label": "Tree density (per zone)",
+   "group": "Trees",
+   "kind": "setting",
+   "unit": null,
+   "range": "int, not clamped (0 = none)",
+   "effect": "Trees per zone (zones 1–4 are elevation bands below the tree line, 1 lowest).",
+   "notes": "`TreeDensity v` and the average field rescale all four: dᵢ ← (dᵢ·v + m/2) / m with m = their mean.",
+   "script": [
+    "Tree1Density",
+    "Tree2Density",
+    "Tree3Density",
+    "Tree4Density",
+    "TreeDensity",
+    "MeanTreeDensity"
+   ],
+   "v4s": [
+    {
+     "key": "tree1_density",
+     "offset": "0x220",
+     "type": "i32"
+    },
+    {
+     "key": "tree2_density",
+     "offset": "0x224",
+     "type": "i32"
+    },
+    {
+     "key": "tree3_density",
+     "offset": "0x228",
+     "type": "i32"
+    },
+    {
+     "key": "tree4_density",
+     "offset": "0x22c",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    50,
+    50,
+    50,
+    50
+   ]
+  },
+  {
+   "id": "tree_size",
+   "label": "Tree size (per type)",
+   "group": "Trees",
+   "kind": "setting",
+   "unit": "m",
+   "range": "int",
+   "effect": "Size of each tree type (1 palm, 2 oak, 3 cactus, 4 pine).",
+   "notes": "`TreeSize v` sets all four to v; the interface average field rescales them.",
+   "script": [
+    "TreePalmSize",
+    "TreeOakSize",
+    "TreeCactusSize",
+    "TreePineSize",
+    "TreeSize",
+    "MeanTreeSize"
+   ],
+   "v4s": [
+    {
+     "key": "tree1_size",
+     "offset": "0x230",
+     "type": "i32"
+    },
+    {
+     "key": "tree2_size",
+     "offset": "0x234",
+     "type": "i32"
+    },
+    {
+     "key": "tree3_size",
+     "offset": "0x238",
+     "type": "i32"
+    },
+    {
+     "key": "tree4_size",
+     "offset": "0x23c",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    35,
+    25,
+    20,
+    60
+   ]
+  },
+  {
+   "id": "tree_zone_types",
+   "label": "Tree types per zone",
+   "group": "Trees",
+   "kind": "setting",
+   "unit": null,
+   "range": "bitmask: Palm 1, Oak 2, Cactus 4, Pine 8",
+   "effect": "Which tree types grow in each zone.",
+   "notes": null,
+   "script": [
+    "Tree1PalmOn",
+    "Tree1PalmOff",
+    "…",
+    "Tree4PineOff",
+    "Tree1None",
+    "Tree2None",
+    "Tree3None",
+    "Tree4None",
+    "TreeNone",
+    "TreePalmAll",
+    "TreeOakAll",
+    "TreeCactusAll",
+    "TreePineAll"
+   ],
+   "v4s": [
+    {
+     "key": "tree_zone1_types",
+     "offset": "0x240",
+     "type": "i32"
+    },
+    {
+     "key": "tree_zone2_types",
+     "offset": "0x244",
+     "type": "i32"
+    },
+    {
+     "key": "tree_zone3_types",
+     "offset": "0x248",
+     "type": "i32"
+    },
+    {
+     "key": "tree_zone4_types",
+     "offset": "0x24c",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    2,
+    2,
+    2,
+    2
+   ]
+  },
+  {
+   "id": "tree_zone_lists",
+   "label": "Per-zone type lists",
+   "group": "Trees",
+   "kind": "derived",
+   "unit": null,
+   "range": null,
+   "effect": "4 slots per zone filled with the type bits set in tree_zone<z>_types (e.g. mask 10 → 2, 2, 8, 8).",
+   "notes": "Rebuilt whenever a zone mask changes.",
+   "script": [],
+   "v4s": [
+    {
+     "key": "tree_zone1_list_0",
+     "offset": "0x250",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone1_list_1",
+     "offset": "0x251",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone1_list_2",
+     "offset": "0x252",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone1_list_3",
+     "offset": "0x253",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone2_list_0",
+     "offset": "0x254",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone2_list_1",
+     "offset": "0x255",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone2_list_2",
+     "offset": "0x256",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone2_list_3",
+     "offset": "0x257",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone3_list_0",
+     "offset": "0x258",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone3_list_1",
+     "offset": "0x259",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone3_list_2",
+     "offset": "0x25a",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone3_list_3",
+     "offset": "0x25b",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone4_list_0",
+     "offset": "0x25c",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone4_list_1",
+     "offset": "0x25d",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone4_list_2",
+     "offset": "0x25e",
+     "type": "u8"
+    },
+    {
+     "key": "tree_zone4_list_3",
+     "offset": "0x25f",
+     "type": "u8"
+    }
+   ],
+   "default": [
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2
+   ]
+  },
+  {
+   "id": "tree_means",
+   "label": "Mean tree density / size",
+   "group": "Trees",
+   "kind": "derived",
+   "unit": null,
+   "range": null,
+   "effect": "(a + b + c + d + 2) / 4 of the four densities / sizes — what the Tree screen's average fields show.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "tree_density_mean",
+     "offset": "0x264",
+     "type": "i32"
+    },
+    {
+     "key": "tree_size_mean",
+     "offset": "0x268",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    50,
+    35
+   ]
+  },
+  {
+   "id": "tree_leaves",
+   "label": "Leaves (per type)",
+   "group": "Trees",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "3D trees with or without leaves.",
+   "notes": "The script commands set all four.",
+   "script": [
+    "TreeLeavesOn",
+    "TreeLeavesOff"
+   ],
+   "v4s": [
+    {
+     "key": "tree1_leaves",
+     "offset": "0x270",
+     "type": "u8"
+    },
+    {
+     "key": "tree2_leaves",
+     "offset": "0x271",
+     "type": "u8"
+    },
+    {
+     "key": "tree3_leaves",
+     "offset": "0x272",
+     "type": "u8"
+    },
+    {
+     "key": "tree4_leaves",
+     "offset": "0x273",
+     "type": "u8"
+    }
+   ],
+   "default": [
+    1,
+    1,
+    1,
+    1
+   ]
+  },
+  {
+   "id": "tree_bend",
+   "label": "3D branch bending (per type)",
+   "group": "Trees",
+   "kind": "setting",
+   "unit": null,
+   "range": "0–100 (clamped)",
+   "effect": "How bent 3D branches are.",
+   "notes": "The interface sets all four to the same value.",
+   "script": [],
+   "v4s": [
+    {
+     "key": "tree1_bend",
+     "offset": "0x274",
+     "type": "u8"
+    },
+    {
+     "key": "tree2_bend",
+     "offset": "0x275",
+     "type": "u8"
+    },
+    {
+     "key": "tree3_bend",
+     "offset": "0x276",
+     "type": "u8"
+    },
+    {
+     "key": "tree4_bend",
+     "offset": "0x277",
+     "type": "u8"
+    }
+   ],
+   "default": [
+    50,
+    100,
+    50,
+    75
+   ]
+  },
+  {
+   "id": "texture_mode_level",
+   "label": "3D surface detail",
+   "group": "Texture and quality",
+   "kind": "setting",
+   "unit": null,
+   "range": "mode 0 off / 1 by altitude / 2 by shading; level 0–4",
+   "effect": "Fractal 3D surface detail. Setting a level also sets fractal_texture_size/depth and the two presets. Only the level is read by the renderer; the altitude/shade mode has no effect.",
+   "notes": "Level → (preset_a, preset_b, size, depth): 0 (5, 4, 32000, 0), 1 (6, 5, 20, 4), 2 (7, 6, 15, 6), 3 (8, 7, 10, 8), 4 (8, 7, 7, 8).",
+   "script": [
+    "TextureOff",
+    "AltitudeTextureOff",
+    "AltitudeTextureLow",
+    "AltitudeTextureMedium",
+    "AltitudeTextureHigh",
+    "AltitudeTextureUltra",
+    "ShadeTextureOff",
+    "ShadeTextureLow",
+    "ShadeTextureMedium",
+    "ShadeTextureHigh"
+   ],
+   "v4s": [
+    {
+     "key": "texture_mode",
+     "offset": "0x280",
+     "type": "i32"
+    },
+    {
+     "key": "texture_level",
+     "offset": "0x284",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    1,
+    2
+   ]
+  },
+  {
+   "id": "texture_presets",
+   "label": "Surface-detail presets",
+   "group": "Texture and quality",
+   "kind": "derived",
+   "unit": null,
+   "range": null,
+   "effect": "Set from texture_level. A is the split-count shift and B the recursion depth cap for the textured-polygon subdivider.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "texture_preset_a",
+     "offset": "0x288",
+     "type": "i32"
+    },
+    {
+     "key": "texture_preset_b",
+     "offset": "0x28c",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    7,
+    6
+   ]
+  },
+  {
+   "id": "fractal_texture_size",
+   "label": "Fractal texture size",
+   "group": "Texture and quality",
+   "kind": "setting",
+   "unit": null,
+   "range": "int",
+   "effect": "Scale of the 3D surface detail.",
+   "notes": "Overwritten by the level presets.",
+   "script": [
+    "FrTextureSize"
+   ],
+   "v4s": [
+    {
+     "key": "fractal_texture_size",
+     "offset": "0x290",
+     "type": "i32"
+    }
+   ],
+   "default": 15
+  },
+  {
+   "id": "fractal_texture_depth",
+   "label": "Fractal texture depth",
+   "group": "Texture and quality",
+   "kind": "setting",
+   "unit": null,
+   "range": "int",
+   "effect": "Depth (amount) of the 3D surface detail.",
+   "notes": "Overwritten by the level presets.",
+   "script": [
+    "FrTextureDepth"
+   ],
+   "v4s": [
+    {
+     "key": "fractal_texture_depth",
+     "offset": "0x294",
+     "type": "i32"
+    }
+   ],
+   "default": 6
+  },
+  {
+   "id": "texture_large_roughness",
+   "label": "Large scale roughness",
+   "group": "Texture and quality",
+   "kind": "setting",
+   "unit": null,
+   "range": "int",
+   "effect": "3D surface detail roughness at large scales.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "texture_large_roughness",
+     "offset": "0x29c",
+     "type": "i32"
+    }
+   ],
+   "default": 100
+  },
+  {
+   "id": "texture_small_roughness",
+   "label": "Small scale roughness",
+   "group": "Texture and quality",
+   "kind": "setting",
+   "unit": null,
+   "range": "int",
+   "effect": "3D surface detail roughness at small scales.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "texture_small_roughness",
+     "offset": "0x2a0",
+     "type": "i32"
+    }
+   ],
+   "default": 50
+  },
+  {
+   "id": "horizontal_deformation",
+   "label": "Horizontal deformation",
+   "group": "Texture and quality",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Surface detail deforms horizontally as well as vertically.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "horizontal_deformation",
+     "offset": "0x298",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "blend",
+   "label": "Blend colors",
+   "group": "Texture and quality",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Blends colours for a natural, \"dirty\" look.",
+   "notes": null,
+   "script": [
+    "BlendOn",
+    "BlendOff"
+   ],
+   "v4s": [
+    {
+     "key": "blend",
+     "offset": "0x2a4",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "gouraud",
+   "label": "Gouraud coloring",
+   "group": "Texture and quality",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Smears colours (water-colour effect).",
+   "notes": null,
+   "script": [
+    "GShadeOn",
+    "GShadeOff"
+   ],
+   "v4s": [
+    {
+     "key": "gouraud",
+     "offset": "0x2a8",
+     "type": "i32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "polygon_size",
+   "label": "Polygon size",
+   "group": "Texture and quality",
+   "kind": "setting",
+   "unit": null,
+   "range": "1 / 2 / 4 / 8",
+   "effect": "Grid cells per rendered polygon (render resolution of the terrain).",
+   "notes": "Not in the VP4 header (the older Vista header has it at 0xbc); reset to 1 when a landscape is reset.",
+   "script": [
+    "PolygonSize1",
+    "PolygonSize2",
+    "PolygonSize4",
+    "PolygonSize8"
+   ],
+   "v4s": [],
+   "default": 1
+  },
+  {
+   "id": "backface_culling",
+   "label": "Back-face culling",
+   "group": "Render options",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Skip polygons facing away from the camera.",
+   "notes": null,
+   "script": [
+    "BackFaceCullingOn",
+    "BackFaceCullingOff"
+   ],
+   "v4s": [
+    {
+     "key": "backface_culling",
+     "offset": "0x328",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "render_range",
+   "label": "Render range",
+   "group": "Render options",
+   "kind": "setting",
+   "unit": null,
+   "range": "int",
+   "effect": "Per-cell distance cull against the camera-to-cell distance d (world units): drawn if (r<1 or d<=r) and (r>-1 or -r<=d). 0 = off; r>0 draws only cells within r; r<0 draws only cells farther than -r. Cells are culled, not clipped.",
+   "notes": null,
+   "script": [
+    "RenderRange"
+   ],
+   "v4s": [
+    {
+     "key": "render_range",
+     "offset": "0x340",
+     "type": "i32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "bbox",
+   "label": "Render bounding box",
+   "group": "Render options",
+   "kind": "setting",
+   "unit": "grid cells",
+   "range": null,
+   "effect": "When on, only the area inside the box is rendered.",
+   "notes": "Off/full grid = 0, 0, width, height. Order: x0, y0, x1, y1; two map clicks, sorted and clamped to the grid; the renderer snaps start down / end up to the polygon size.",
+   "script": [],
+   "v4s": [
+    {
+     "key": "bbox",
+     "offset": "0x32c",
+     "type": "i32"
+    },
+    {
+     "key": "bbox_x0",
+     "offset": "0x330",
+     "type": "i32"
+    },
+    {
+     "key": "bbox_y0",
+     "offset": "0x334",
+     "type": "i32"
+    },
+    {
+     "key": "bbox_x1",
+     "offset": "0x338",
+     "type": "i32"
+    },
+    {
+     "key": "bbox_y1",
+     "offset": "0x33c",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    0,
+    0,
+    0,
+    258,
+    258
+   ]
+  },
+  {
+   "id": "grid_size",
+   "label": "Grid size",
+   "group": "Landscape grid",
+   "kind": "setting",
+   "unit": "samples",
+   "range": "258, 514, 1026, 2050 (… 2ⁿ + 2)",
+   "effect": "Columns × rows of the elevation grid.",
+   "notes": null,
+   "script": [
+    "LandscapeSizeSmall",
+    "LandscapeSizeLarge",
+    "LandscapeSizeHuge",
+    "LandscapeSizeMega",
+    "LandscapeSizeOhMyGod",
+    "LandscapeSizeAuto"
+   ],
+   "v4s": [
+    {
+     "key": "width",
+     "offset": "0x088",
+     "type": "i32"
+    },
+    {
+     "key": "height",
+     "offset": "0x08c",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    258,
+    258
+   ]
+  },
+  {
+   "id": "landscape_size_mode",
+   "label": "Landscape size mode",
+   "group": "Landscape grid",
+   "kind": "setting",
+   "unit": null,
+   "range": "1 = automatic, 2 = fixed",
+   "effect": "Whether loading a landscape picks the grid size itself.",
+   "notes": "Fixed mode: a file larger than the grid fails; a file smaller in either axis raises the Manual/Auto placement prompt.",
+   "script": [],
+   "v4s": [
+    {
+     "key": "landscape_size_mode",
+     "offset": "0x2b0",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "grid_spacing",
+   "label": "Sample spacing",
+   "group": "Landscape grid",
+   "kind": "setting",
+   "unit": "m",
+   "range": null,
+   "effect": "Metres between columns / rows; elevation unit.",
+   "notes": "A zero in an older Vista file means 30, 30, 1. `grid_dz` is loaded and saved but not read elsewhere.",
+   "script": [],
+   "v4s": [
+    {
+     "key": "grid_dx",
+     "offset": "0x0a0",
+     "type": "f32"
+    },
+    {
+     "key": "grid_dy",
+     "offset": "0x0a4",
+     "type": "f32"
+    },
+    {
+     "key": "grid_dz",
+     "offset": "0x0a8",
+     "type": "f32"
+    }
+   ],
+   "default": [
+    30,
+    30,
+    1
+   ]
+  },
+  {
+   "id": "origin",
+   "label": "Map origin",
+   "group": "Landscape grid",
+   "kind": "setting",
+   "unit": "m",
+   "range": null,
+   "effect": "World position of the grid (UTM for USGS-derived scenes); display only.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "origin_x",
+     "offset": "0x094",
+     "type": "i32"
+    },
+    {
+     "key": "origin_y",
+     "offset": "0x098",
+     "type": "i32"
+    },
+    {
+     "key": "origin_z",
+     "offset": "0x09c",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    7680,
+    23040,
+    0
+   ]
+  },
+  {
+   "id": "vertical_scale",
+   "label": "Vertical scale",
+   "group": "Landscape grid",
+   "kind": "setting",
+   "unit": null,
+   "range": "any float",
+   "effect": "Vertical exaggeration of the elevations.",
+   "notes": "LoadLandscape resets it to 1.0.",
+   "script": [
+    "VerticalScale"
+   ],
+   "v4s": [
+    {
+     "key": "vertical_scale",
+     "offset": "0x2ac",
+     "type": "f32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "name",
+   "label": "Name / description",
+   "group": "Landscape grid",
+   "kind": "setting",
+   "unit": null,
+   "range": null,
+   "effect": "Landscape name (31 chars) and description (63 chars).",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "name",
+     "offset": "0x20",
+     "type": "char[32]"
+    },
+    {
+     "key": "description",
+     "offset": "0x40",
+     "type": "char[64]"
+    }
+   ],
+   "default": [
+    "",
+    ""
+   ]
+  },
+  {
+   "id": "random_seed",
+   "label": "Random seed",
+   "group": "Fractal generation",
+   "kind": "setting",
+   "unit": null,
+   "range": "int",
+   "effect": "Seed of the fractal landscape generator.",
+   "notes": "`GenerateFractal n` sets the seed and generates. The text is parsed into a 32-bit float and then truncated, so 16777217 stores 16777216 and 2147483647 stores −2147483648; seeds 2²⁴ apart give the identical grid.",
+   "script": [
+    "RandomSeed",
+    "GenerateFractal"
+   ],
+   "v4s": [
+    {
+     "key": "random_seed",
+     "offset": "0x2b4",
+     "type": "i32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "fractal_dimension",
+   "label": "Fractal roughness",
+   "group": "Fractal generation",
+   "kind": "setting",
+   "unit": null,
+   "range": "int",
+   "effect": "Landscape roughness (height of mountains).",
+   "notes": "Reset to 100 when a landscape is reset.",
+   "script": [
+    "FractalDimension",
+    "FractalRoughness"
+   ],
+   "v4s": [
+    {
+     "key": "fractal_dimension",
+     "offset": "0x2b8",
+     "type": "i32"
+    }
+   ],
+   "default": 100
+  },
+  {
+   "id": "fractal_divisor",
+   "label": "Feature size",
+   "group": "Fractal generation",
+   "kind": "setting",
+   "unit": null,
+   "range": "1, 2, 4, 8",
+   "effect": "Scale of the features added (1 very small … 8 very large).",
+   "notes": "The generator's step is `8 / divisor` in integer arithmetic, so 0 or a negative value divides by zero; the interface and script offer 1/2/4/8. Fractalize reseeds the RNG at divisor > 1 but not at 1.",
+   "script": [
+    "FractalDivisor",
+    "FeatureSize1",
+    "FeatureSize2",
+    "FeatureSize4",
+    "FeatureSize8",
+    "FractalDivisor1",
+    "FractalDivisor2",
+    "FractalDivisor4",
+    "FractalDivisor8"
+   ],
+   "v4s": [
+    {
+     "key": "fractal_divisor",
+     "offset": "0x2bc",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "island_mode",
+   "label": "Island mode",
+   "group": "Fractal generation",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Generate the fractal landscape as an island.",
+   "notes": null,
+   "script": [
+    "IslandModeOn",
+    "IslandModeOff"
+   ],
+   "v4s": [
+    {
+     "key": "island_mode",
+     "offset": "0x2c0",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "image_size",
+   "label": "Image width / height",
+   "group": "Image and output",
+   "kind": "setting",
+   "unit": "px",
+   "range": "script 16–8192 per side (rejected otherwise); interface 16–4096",
+   "effect": "Rendered image size.",
+   "notes": "Out of memory reverts to the previous size.",
+   "script": [
+    "ImageSize",
+    "GrModeVga320x200",
+    "GrModeVesa640x400",
+    "GrModeVesa640x480",
+    "GrModeVesa800x600",
+    "GrModeVesa1024x768",
+    "GrModeVesa1280x1024"
+   ],
+   "v4s": [
+    {
+     "key": "image_width",
+     "offset": "0x2e8",
+     "type": "i32"
+    },
+    {
+     "key": "image_height",
+     "offset": "0x2ec",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    800,
+    600
+   ]
+  },
+  {
+   "id": "image_buffer",
+   "label": "Image buffer side",
+   "group": "Image and output",
+   "kind": "derived",
+   "unit": null,
+   "range": null,
+   "effect": "max(image_width, image_height), both fields.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "image_buffer_w",
+     "offset": "0x2e0",
+     "type": "i32"
+    },
+    {
+     "key": "image_buffer_h",
+     "offset": "0x2e4",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    800,
+    800
+   ]
+  },
+  {
+   "id": "antialiasing",
+   "label": "Antialiasing",
+   "group": "Image and output",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Jaggy removal.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "antialiasing",
+     "offset": "0x2d4",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "phong",
+   "label": "Phong hilites",
+   "group": "Image and output",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Specular highlights (per-colour Phong attributes).",
+   "notes": "The Image switch gates the whole specular term. A legacy-format file with no Phong field renders with specular ON, which restores the water glint.",
+   "script": [],
+   "v4s": [
+    {
+     "key": "phong",
+     "offset": "0x2d8",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "flare",
+   "label": "Flare effects",
+   "group": "Image and output",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Self-illuminating objects (per-colour flare attributes).",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "flare",
+     "offset": "0x2dc",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "background",
+   "label": "Background image",
+   "group": "Image and output",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Image loaded before each render (name in the background-name section).",
+   "notes": null,
+   "script": [
+    "BackgroundOn",
+    "BackgroundOff",
+    "BackgroundFile"
+   ],
+   "v4s": [
+    {
+     "key": "background",
+     "offset": "0x344",
+     "type": "i32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "foreground",
+   "label": "Foreground image",
+   "group": "Image and output",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Image overlaid after each render (name in the foreground-name section).",
+   "notes": null,
+   "script": [
+    "ForegroundOn",
+    "ForegroundOff",
+    "ForegroundFile"
+   ],
+   "v4s": [
+    {
+     "key": "foreground",
+     "offset": "0x348",
+     "type": "i32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "targa_rle",
+   "label": "Targa RLE",
+   "group": "Image and output",
+   "kind": "setting",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Run-length compression when saving TGA.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "targa_rle",
+     "offset": "0x354",
+     "type": "i32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "jpeg_quality",
+   "label": "JPEG quality",
+   "group": "Image and output",
+   "kind": "setting",
+   "unit": null,
+   "range": "25–100 (clamped)",
+   "effect": "JPEG save quality.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "jpeg_quality",
+     "offset": "0x358",
+     "type": "i32"
+    }
+   ],
+   "default": 90
+  },
+  {
+   "id": "screen_redraw",
+   "label": "View while rendering",
+   "group": "Image and output",
+   "kind": "setting",
+   "unit": null,
+   "range": "1 = each polygon, 2 = periodically, 0 = on completion",
+   "effect": "How the image window updates during a render.",
+   "notes": null,
+   "script": [
+    "EnableScreen",
+    "DisableScreen",
+    "RedrawRate"
+   ],
+   "v4s": [
+    {
+     "key": "screen_redraw",
+     "offset": "0x304",
+     "type": "i32"
+    }
+   ],
+   "default": 2
+  },
+  {
+   "id": "redraw_rate",
+   "label": "Redraw interval",
+   "group": "Image and output",
+   "kind": "setting",
+   "unit": "s",
+   "range": "≥ 1",
+   "effect": "Seconds between redraws in periodic mode.",
+   "notes": "Not saved in the V4S.",
+   "script": [
+    "RedrawRate"
+   ],
+   "v4s": [],
+   "default": 5
+  },
+  {
+   "id": "pixel_dither",
+   "label": "Pixel dithering",
+   "group": "Image and output",
+   "kind": "setting",
+   "unit": null,
+   "range": "amount 0–255 (0 none, 100 medium); mode 1 ordered / 2 random",
+   "effect": "Rounding dither of the colour before the 8-bit store — 24-bit output included.",
+   "notes": "Applied at the drawn resolution before the antialiasing reduce. The ordered/random tables are in 8-bit levels: at amount 100 that is ±5 per supersample (ordered) and −2…+1 (random).",
+   "script": [
+    "PixelDither",
+    "PixelDitherOrdered",
+    "PixelDitherRandom"
+   ],
+   "v4s": [
+    {
+     "key": "pixel_dither",
+     "offset": "0x2cc",
+     "type": "i32"
+    },
+    {
+     "key": "pixel_dither_mode",
+     "offset": "0x2d0",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    100,
+    2
+   ]
+  },
+  {
+   "id": "anim_type",
+   "label": "Animation output type",
+   "group": "Animation and script session",
+   "kind": "ui",
+   "unit": null,
+   "range": "4 = PCX series, 5 = TGA, 6 = JPG, 7 = BMP, 8 = FLC, 9 = AVI, 10 = MPEG",
+   "effect": "Type of the last animation created.",
+   "notes": "Set by the output buttons and by the `-t` command-line letter.",
+   "script": [],
+   "v4s": [
+    {
+     "key": "anim_type",
+     "offset": "0x324",
+     "type": "i32"
+    }
+   ],
+   "default": 4
+  },
+  {
+   "id": "frame_rate",
+   "label": "Frame rate",
+   "group": "Animation and script session",
+   "kind": "setting",
+   "unit": "fps",
+   "range": "1–200 (clamped)",
+   "effect": "Playback rate for AVI/FLC.",
+   "notes": "Not saved in the V4S; AVI/FLC output is out of scope.",
+   "script": [],
+   "v4s": [],
+   "default": 15
+  },
+  {
+   "id": "autosave",
+   "label": "Auto-save frames",
+   "group": "Animation and script session",
+   "kind": "ui",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Save every rendered frame (needs -o on the command line).",
+   "notes": null,
+   "script": [
+    "AutoSaveOn",
+    "AutoSaveOff"
+   ],
+   "v4s": [],
+   "default": 0
+  },
+  {
+   "id": "beep",
+   "label": "Beep when done",
+   "group": "Animation and script session",
+   "kind": "ui",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Beep when a render finishes.",
+   "notes": null,
+   "script": [
+    "BeepOn",
+    "BeepOff"
+   ],
+   "v4s": [],
+   "default": 0
+  },
+  {
+   "id": "lens_eye",
+   "label": "Stereo eye",
+   "group": "VR / stereo (dropped)",
+   "kind": "dropped",
+   "unit": null,
+   "range": "1 center, 2 left, 3 right (others → 1 on load)",
+   "effect": "Camera for stereo pairs.",
+   "notes": null,
+   "script": [
+    "LensCenter",
+    "LensLeft",
+    "LensRight"
+   ],
+   "v4s": [
+    {
+     "key": "lens_eye",
+     "offset": "0x310",
+     "type": "i32"
+    }
+   ],
+   "default": 1
+  },
+  {
+   "id": "lens_direction",
+   "label": "VR view direction",
+   "group": "VR / stereo (dropped)",
+   "kind": "dropped",
+   "unit": null,
+   "range": "5 forward, 7 this app, 8 starboard (others → 5 on load)",
+   "effect": "Camera facing for VR panoramas.",
+   "notes": null,
+   "script": [
+    "LensForward",
+    "LensPort",
+    "LensStarboard"
+   ],
+   "v4s": [
+    {
+     "key": "lens_direction",
+     "offset": "0x318",
+     "type": "i32"
+    }
+   ],
+   "default": 5
+  },
+  {
+   "id": "vr_separation",
+   "label": "Camera / image separation",
+   "group": "VR / stereo (dropped)",
+   "kind": "dropped",
+   "unit": "m / px",
+   "range": null,
+   "effect": "Stereo interocular distance.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "vr_camera_separation",
+     "offset": "0x31c",
+     "type": "f32"
+    },
+    {
+     "key": "vr_image_separation",
+     "offset": "0x314",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    10,
+    32
+   ]
+  },
+  {
+   "id": "image_depth",
+   "label": "Palettized display",
+   "group": "VR / stereo (dropped)",
+   "kind": "dropped",
+   "unit": null,
+   "range": "24 RGB / 8 palette",
+   "effect": "8-bit display mode.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "image_depth",
+     "offset": "0x2f8",
+     "type": "i32"
+    }
+   ],
+   "default": 24
+  },
+  {
+   "id": "palette_colors",
+   "label": "Palette colors",
+   "group": "VR / stereo (dropped)",
+   "kind": "dropped",
+   "unit": null,
+   "range": "2–256 (clamped)",
+   "effect": "Colours used for 8-bit images.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "palette_colors",
+     "offset": "0x300",
+     "type": "i32"
+    }
+   ],
+   "default": 256
+  },
+  {
+   "id": "lock_palette",
+   "label": "Lock palette",
+   "group": "VR / stereo (dropped)",
+   "kind": "dropped",
+   "unit": null,
+   "range": "0/1",
+   "effect": "Freeze the 8-bit palette.",
+   "notes": null,
+   "script": [
+    "LockPalette",
+    "UnLockPalette",
+    "LockUnPalette"
+   ],
+   "v4s": [
+    {
+     "key": "lock_palette",
+     "offset": "0x2c8",
+     "type": "i32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "ui_tool",
+   "label": "Active map tool",
+   "group": "UI state",
+   "kind": "ui",
+   "unit": null,
+   "range": null,
+   "effect": "Active topo-map click tool (place camera, set tree line, path edit…); 0 = none. UI state.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "ui_tool",
+     "offset": "0x2c4",
+     "type": "i32"
+    }
+   ],
+   "default": 0
+  },
+  {
+   "id": "view_size",
+   "label": "Image window size",
+   "group": "UI state",
+   "kind": "ui",
+   "unit": "px",
+   "range": null,
+   "effect": "Client size of the image window (centres/pans the image).",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "view_width",
+     "offset": "0x2f0",
+     "type": "i32"
+    },
+    {
+     "key": "view_height",
+     "offset": "0x2f4",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    800,
+    600
+   ]
+  },
+  {
+   "id": "file_structure",
+   "label": "Header structure",
+   "group": "File structure",
+   "kind": "format",
+   "unit": null,
+   "range": null,
+   "effect": "Compression flags, landscape flag, version and section offsets — see formats/v4s.md.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "compression",
+     "offset": "0x080",
+     "type": "i32"
+    },
+    {
+     "key": "has_landscape",
+     "offset": "0x084",
+     "type": "i32"
+    },
+    {
+     "key": "version",
+     "offset": "0x090",
+     "type": "i32"
+    },
+    {
+     "key": "ofs_colors",
+     "offset": "0x0ac",
+     "type": "i32"
+    },
+    {
+     "key": "ofs_attributes",
+     "offset": "0x0b0",
+     "type": "i32"
+    },
+    {
+     "key": "ofs_objects",
+     "offset": "0x0b4",
+     "type": "i32"
+    },
+    {
+     "key": "ofs_heights",
+     "offset": "0x0b8",
+     "type": "i32"
+    },
+    {
+     "key": "ofs_colormap",
+     "offset": "0x0bc",
+     "type": "i32"
+    },
+    {
+     "key": "ofs_shademap",
+     "offset": "0x0c0",
+     "type": "i32"
+    },
+    {
+     "key": "ofs_palette",
+     "offset": "0x0c4",
+     "type": "i32"
+    },
+    {
+     "key": "ofs_path",
+     "offset": "0x0c8",
+     "type": "i32"
+    },
+    {
+     "key": "ofs_clouds",
+     "offset": "0x178",
+     "type": "i32"
+    },
+    {
+     "key": "ofs_cloud_colors",
+     "offset": "0x17c",
+     "type": "i32"
+    },
+    {
+     "key": "ofs_background_name",
+     "offset": "0x34c",
+     "type": "i32"
+    },
+    {
+     "key": "ofs_foreground_name",
+     "offset": "0x350",
+     "type": "i32"
+    }
+   ],
+   "default": [
+    0,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "id": "unused",
+   "label": "Unused",
+   "group": "File structure",
+   "kind": "unused",
+   "unit": null,
+   "range": null,
+   "effect": "Loaded and saved, read nowhere else.",
+   "notes": null,
+   "script": [],
+   "v4s": [
+    {
+     "key": "unused_header_b",
+     "offset": "0x308",
+     "type": "i32"
+    },
+    {
+     "key": "unused_header_c",
+     "offset": "0x30c",
+     "type": "i32"
+    },
+    {
+     "key": "unused_header_a",
+     "offset": "0x320",
+     "type": "f32"
+    }
+   ],
+   "default": [
+    1,
+    1,
+    3
+   ]
+  }
+ ],
+ "colors": [
+  {
+   "slot": "0x19",
+   "name": "sky_haze",
+   "page": "sky",
+   "button": "SkyHaze",
+   "script": [
+    "SetColorSkyHaze"
+   ],
+   "default": [
+    152,
+    152,
+    152
+   ],
+   "default_attributes": {
+    "phong_intensity": 0,
+    "phong_sharpness": 0,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x1a",
+   "name": "haze",
+   "page": "sky",
+   "button": "Haze",
+   "script": [
+    "SetColorHaze"
+   ],
+   "default": [
+    152,
+    152,
+    152
+   ],
+   "default_attributes": {
+    "phong_intensity": 0,
+    "phong_sharpness": 0,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x20",
+   "name": "horizon",
+   "page": "sky",
+   "button": "Horizon",
+   "script": [
+    "SetColorHorizon"
+   ],
+   "default": [
+    48,
+    112,
+    16
+   ],
+   "default_attributes": {
+    "phong_intensity": 0,
+    "phong_sharpness": 0,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x21",
+   "name": "sky",
+   "page": "sky",
+   "button": "Sky",
+   "script": [
+    "SetColorSky"
+   ],
+   "default": [
+    64,
+    128,
+    192
+   ],
+   "default_attributes": {
+    "phong_intensity": 100,
+    "phong_sharpness": 10,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x22",
+   "name": "tree1_palm",
+   "page": "tree",
+   "button": "Palm",
+   "script": [
+    "SetColorTree1",
+    "SetColorPalm"
+   ],
+   "default": [
+    32,
+    96,
+    16
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 10,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x23",
+   "name": "tree2_oak",
+   "page": "tree",
+   "button": "Oak",
+   "script": [
+    "SetColorTree2",
+    "SetColorOak"
+   ],
+   "default": [
+    88,
+    96,
+    32
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 10,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x24",
+   "name": "tree3_cactus",
+   "page": "tree",
+   "button": "Cactus",
+   "script": [
+    "SetColorTree3",
+    "SetColorCactus"
+   ],
+   "default": [
+    64,
+    96,
+    48
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 10,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x25",
+   "name": "tree4_pine",
+   "page": "tree",
+   "button": "Pine",
+   "script": [
+    "SetColorTree4",
+    "SetColorPine"
+   ],
+   "default": [
+    80,
+    96,
+    64
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 10,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x26",
+   "name": "bare1",
+   "page": "ground",
+   "button": "Bare 1",
+   "script": [
+    "SetColorBare1"
+   ],
+   "default": [
+    80,
+    64,
+    32
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x27",
+   "name": "bare2",
+   "page": "ground",
+   "button": "Bare 2",
+   "script": [
+    "SetColorBare2"
+   ],
+   "default": [
+    112,
+    88,
+    64
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x28",
+   "name": "bare3",
+   "page": "ground",
+   "button": "Bare 3",
+   "script": [
+    "SetColorBare3"
+   ],
+   "default": [
+    144,
+    124,
+    96
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x29",
+   "name": "bare4",
+   "page": "ground",
+   "button": "Bare 4",
+   "script": [
+    "SetColorBare4"
+   ],
+   "default": [
+    160,
+    144,
+    112
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x2a",
+   "name": "snow1",
+   "page": "ground",
+   "button": "Snow 1",
+   "script": [
+    "SetColorSnow1"
+   ],
+   "default": [
+    176,
+    176,
+    176
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x2b",
+   "name": "snow2",
+   "page": "ground",
+   "button": "Snow 2",
+   "script": [
+    "SetColorSnow2"
+   ],
+   "default": [
+    176,
+    176,
+    176
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x2c",
+   "name": "snow3",
+   "page": "ground",
+   "button": "Snow 3",
+   "script": [
+    "SetColorSnow3"
+   ],
+   "default": [
+    176,
+    176,
+    176
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x2d",
+   "name": "snow4",
+   "page": "ground",
+   "button": "Snow 4",
+   "script": [
+    "SetColorSnow4"
+   ],
+   "default": [
+    176,
+    176,
+    176
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x2e",
+   "name": "cliff1",
+   "page": "cliff",
+   "button": "Cliff 1",
+   "script": [
+    "SetColorCliff1"
+   ],
+   "default": [
+    128,
+    112,
+    96
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x2f",
+   "name": "cliff2",
+   "page": "cliff",
+   "button": "Cliff 2",
+   "script": [
+    "SetColorCliff2"
+   ],
+   "default": [
+    134,
+    123,
+    112
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x30",
+   "name": "cliff3",
+   "page": "cliff",
+   "button": "Cliff 3",
+   "script": [
+    "SetColorCliff3"
+   ],
+   "default": [
+    139,
+    134,
+    128
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x31",
+   "name": "cliff4",
+   "page": "cliff",
+   "button": "Cliff 4",
+   "script": [
+    "SetColorCliff4"
+   ],
+   "default": [
+    144,
+    144,
+    144
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x32",
+   "name": "beach",
+   "page": "water",
+   "button": "Beach",
+   "script": [
+    "SetColorBeach"
+   ],
+   "default": [
+    176,
+    160,
+    128
+   ],
+   "default_attributes": {
+    "phong_intensity": 100,
+    "phong_sharpness": 100,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x33",
+   "name": "water1",
+   "page": "water",
+   "button": "Water 1",
+   "script": [
+    "SetColorWater1"
+   ],
+   "default": [
+    32,
+    64,
+    80
+   ],
+   "default_attributes": {
+    "phong_intensity": 175,
+    "phong_sharpness": 100,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x34",
+   "name": "water2",
+   "page": "water",
+   "button": "Water 2",
+   "script": [
+    "SetColorWater2"
+   ],
+   "default": [
+    64,
+    96,
+    112
+   ],
+   "default_attributes": {
+    "phong_intensity": 175,
+    "phong_sharpness": 100,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x35",
+   "name": "water3",
+   "page": "water",
+   "button": "Water 3",
+   "script": [
+    "SetColorWater3"
+   ],
+   "default": [
+    112,
+    144,
+    160
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 75,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x36",
+   "name": "water4",
+   "page": "water",
+   "button": "Water 4",
+   "script": [
+    "SetColorWater4"
+   ],
+   "default": [
+    160,
+    176,
+    192
+   ],
+   "default_attributes": {
+    "phong_intensity": 0,
+    "phong_sharpness": 0,
+    "flare_intensity": 80,
+    "flare_radius": 5,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x37",
+   "name": "water5",
+   "page": "water",
+   "button": "Water 5",
+   "script": [
+    "SetColorWater5"
+   ],
+   "default": [
+    208,
+    208,
+    208
+   ],
+   "default_attributes": {
+    "phong_intensity": 0,
+    "phong_sharpness": 0,
+    "flare_intensity": 80,
+    "flare_radius": 10,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x38",
+   "name": "under_tree1",
+   "page": "ground",
+   "button": "-Tree 1",
+   "script": [
+    "SetColorUnderTree1"
+   ],
+   "default": [
+    48,
+    112,
+    16
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x39",
+   "name": "under_tree2",
+   "page": "ground",
+   "button": "-Tree 2",
+   "script": [
+    "SetColorUnderTree2"
+   ],
+   "default": [
+    80,
+    112,
+    64
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x3a",
+   "name": "under_tree3",
+   "page": "ground",
+   "button": "-Tree 3",
+   "script": [
+    "SetColorUnderTree3"
+   ],
+   "default": [
+    64,
+    112,
+    64
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x3b",
+   "name": "under_tree4",
+   "page": "ground",
+   "button": "-Tree 4",
+   "script": [
+    "SetColorUnderTree4"
+   ],
+   "default": [
+    112,
+    120,
+    32
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x40",
+   "name": "bark1_palm",
+   "page": "tree",
+   "button": "Palm bark",
+   "script": [
+    "SetColorBark1",
+    "SetColorPalmBark"
+   ],
+   "default": [
+    80,
+    64,
+    48
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 5,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x41",
+   "name": "bark2_oak",
+   "page": "tree",
+   "button": "Oak bark",
+   "script": [
+    "SetColorBark2",
+    "SetColorOakBark"
+   ],
+   "default": [
+    80,
+    64,
+    48
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 5,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x42",
+   "name": "bark3_cactus",
+   "page": "tree",
+   "button": "Cactus bark",
+   "script": [
+    "SetColorBark3",
+    "SetColorCactusBark"
+   ],
+   "default": [
+    80,
+    64,
+    48
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 5,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x43",
+   "name": "bark4_pine",
+   "page": "tree",
+   "button": "Pine bark",
+   "script": [
+    "SetColorBark4",
+    "SetColorPineBark"
+   ],
+   "default": [
+    80,
+    64,
+    48
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 5,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x44",
+   "name": "house1",
+   "page": "house",
+   "button": "House 1",
+   "script": [
+    "SetColorHouse1"
+   ],
+   "default": [
+    128,
+    128,
+    128
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x45",
+   "name": "house2",
+   "page": "house",
+   "button": "House 2",
+   "script": [
+    "SetColorHouse2"
+   ],
+   "default": [
+    128,
+    128,
+    128
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x46",
+   "name": "house3",
+   "page": "house",
+   "button": "House 3",
+   "script": [
+    "SetColorHouse3"
+   ],
+   "default": [
+    128,
+    128,
+    128
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x47",
+   "name": "house4",
+   "page": "house",
+   "button": "House 4",
+   "script": [
+    "SetColorHouse4"
+   ],
+   "default": [
+    128,
+    128,
+    128
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x48",
+   "name": "under_house1",
+   "page": null,
+   "button": null,
+   "script": [
+    "SetColorUnderHouse1"
+   ],
+   "default": [
+    48,
+    48,
+    48
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x49",
+   "name": "under_house2",
+   "page": null,
+   "button": null,
+   "script": [
+    "SetColorUnderHouse2"
+   ],
+   "default": [
+    48,
+    48,
+    48
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x4a",
+   "name": "under_house3",
+   "page": null,
+   "button": null,
+   "script": [
+    "SetColorUnderHouse3"
+   ],
+   "default": [
+    48,
+    48,
+    48
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x4b",
+   "name": "under_house4",
+   "page": null,
+   "button": null,
+   "script": [
+    "SetColorUnderHouse4"
+   ],
+   "default": [
+    48,
+    48,
+    48
+   ],
+   "default_attributes": {
+    "phong_intensity": 75,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x4c",
+   "name": "clouds",
+   "page": "sky",
+   "button": "Clouds",
+   "script": [
+    "SetColorCloud"
+   ],
+   "default": [
+    208,
+    208,
+    208
+   ],
+   "default_attributes": {
+    "phong_intensity": 0,
+    "phong_sharpness": 0,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x4d",
+   "name": "sun",
+   "page": "sky",
+   "button": "Sun",
+   "script": [],
+   "default": [
+    255,
+    255,
+    255
+   ],
+   "default_attributes": {
+    "phong_intensity": 0,
+    "phong_sharpness": 0,
+    "flare_intensity": 80,
+    "flare_radius": 10,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x4e",
+   "name": "ambient",
+   "page": "sky",
+   "button": "Ambient",
+   "script": [],
+   "default": [
+    255,
+    255,
+    255
+   ],
+   "default_attributes": {
+    "phong_intensity": 0,
+    "phong_sharpness": 0,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x4f",
+   "name": "moon",
+   "page": "sky",
+   "button": "Moon",
+   "script": [],
+   "default": [
+    128,
+    128,
+    128
+   ],
+   "default_attributes": {
+    "phong_intensity": 0,
+    "phong_sharpness": 0,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x58",
+   "name": "road1",
+   "page": "house",
+   "button": "Road",
+   "script": [
+    "SetColorRoad",
+    "SetColorRoad1"
+   ],
+   "default": [
+    48,
+    48,
+    48
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x59",
+   "name": "road2",
+   "page": null,
+   "button": null,
+   "script": [
+    "SetColorRoad2"
+   ],
+   "default": [
+    48,
+    48,
+    48
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x5a",
+   "name": "road3",
+   "page": null,
+   "button": null,
+   "script": [
+    "SetColorRoad3"
+   ],
+   "default": [
+    48,
+    48,
+    48
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  },
+  {
+   "slot": "0x5b",
+   "name": "road4",
+   "page": null,
+   "button": null,
+   "script": [
+    "SetColorRoad4"
+   ],
+   "default": [
+    48,
+    48,
+    48
+   ],
+   "default_attributes": {
+    "phong_intensity": 50,
+    "phong_sharpness": 20,
+    "flare_intensity": 0,
+    "flare_radius": 0,
+    "roughness": 100
+   }
+  }
+ ],
+ "actions": {
+  "Rem": "comment",
+  ";": "comment",
+  "Render": "render",
+  "RewriteImage": "render via the rewrite-image path",
+  "Exit": "quit",
+  "Stop": "stop the script",
+  "Pause": "ask Continue/Stop",
+  "Spawn": "run a program",
+  "SetPriorityLow": "process priority",
+  "SetPriorityNormal": "process priority",
+  "LoadLandscape": "load a scene (all parameters)",
+  "LoadDEM": "alias of LoadLandscape",
+  "LoadBinaryDEM": "import raw elevations",
+  "LoadScheme": "load an old Vista colour map",
+  "LoadCMap": "alias",
+  "NewPalette": "rebuild the 8-bit palette",
+  "Fractalize": "add fractal detail",
+  "Stretch": "stretch",
+  "Smooth": "smooth",
+  "Erode": "erode n times",
+  "Enlarge": "enlarge a section",
+  "SetAltitude": "set one cell's height",
+  "MakeRiver": "carve a river",
+  "MakeLake": "fill a lake",
+  "CloudLoad": "load a .CLD pattern",
+  "CloudRandom": "generate a random cloud pattern",
+  "CloudNumber": "generate the cloud pattern for a seed",
+  "SaveTarga24": "save image",
+  "SaveTarga": "save image",
+  "SaveBMP24": "save image",
+  "SaveBMP": "save image",
+  "SaveJPG24": "save image",
+  "SaveJPG": "save image",
+  "SavePCX": "save 8-bit image",
+  "LoadTarga24": "load image",
+  "LoadTarga": "load image",
+  "LoadBMP24": "load image",
+  "LoadBMP": "load image",
+  "LoadJPG24": "load image",
+  "LoadJPG": "load image",
+  "LoadPCX": "not implemented",
+  "LoadStereoRedBlue": "stereo (dropped)",
+  "LoadStereoPair": "stereo (dropped)",
+  "LoadStereoGraphics": "no-op",
+  "LoadStereoCyber": "no-op",
+  "PictureFile": "no-op",
+  "Enable8bit": "no-op",
+  "Disable8bit": "no-op",
+  "Enable24bit": "no-op",
+  "Disable24bit": "no-op",
+  "SunPosition": "not implemented",
+  "SunSpeed": "not implemented",
+  "MoonPosition": "not implemented",
+  "MoonSpeed": "not implemented"
+ }
+}

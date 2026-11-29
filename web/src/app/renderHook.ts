@@ -1,0 +1,191 @@
+/**
+ * The final-render registry: the viewport owns the WebGL2 renderer and
+ * registers its final-render path here on mount; the Render button, File ▸
+ * Run Script and the parity bridge (`testMode.ts`) render through it.
+ *
+ * Only one final render may run at a time: two would share the renderer's
+ * single `RenderTarget`, the preview camera override and the global cancel
+ * flag (RV6). `acquireFinalRenderSlot` is the exclusive lock every entry point
+ * takes — `renderFinal` for a still or a script's `Render`, and the animation
+ * loop for a whole export.
+ */
+import { useSyncExternalStore } from 'react';
+
+import type { RenderedFrame } from '@/render/final';
+import { whenAtmosphereAssetsSettled } from '@/scene/atmosphereAssets';
+import { whenColorMapsSettled } from '@/scene/colorMaps';
+import { whenImageAssetsSettled } from '@/scene/imageAssets';
+import { useSceneStore } from '@/scene/store';
+import { whenTerrainSettled } from '@/scene/terrainRuntime';
+import { whenTextureAssetsSettled } from '@/scene/textureAssets';
+import { whenWaveFieldSettled } from '@/scene/waterField';
+
+/** What to render and how the caller follows a long render. */
+export interface RenderHookOptions {
+  width: number;
+  height: number;
+  /** True for the final render, false for a preview-sized one. */
+  final: boolean;
+  /** Supersampling factor (1 off, 2 or 4); defaults to 1. */
+  supersample?: number;
+  /**
+   * Per-frame dither seed (the animation frame index). Omitted for stills, so
+   * a still render is reproducible.
+   */
+  ditherSeed?: number;
+  /** Called after each tile with `done / total`, then once with 1. */
+  onProgress?: (fraction: number) => void;
+  /** Checked before each tile; true stops the render. */
+  isCancelled?: () => boolean;
+}
+
+/**
+ * What the viewport registers: render the current document at `size` and
+ * return the frame. Returning null means the renderer could not draw (or the
+ * render was cancelled).
+ */
+export type RenderHook = (options: RenderHookOptions) => Promise<RenderedFrame | null>;
+
+let renderHook: RenderHook | null = null;
+
+/**
+ * Set by Esc / right-click while a final render runs. The renderer polls it
+ * between tiles; `renderFinal` clears it before starting.
+ */
+let cancelRequested = false;
+
+/** Ask the running final render to stop after its current tile. */
+export function cancelFinalRender(): void {
+  cancelRequested = true;
+}
+
+/** True when the current (or last) final render was cancelled. */
+export function finalRenderCancelled(): boolean {
+  return cancelRequested;
+}
+
+/**
+ * Register the renderer's final-render path (the viewport calls this on
+ * mount). `null` unregisters it, which is what the harness's failure mode
+ * reports as "no renderer registered".
+ */
+export function setRenderHook(hook: RenderHook | null): void {
+  renderHook = hook;
+}
+
+/** True while any final render holds the exclusive slot (export, script, still). */
+let slotHeld = false;
+/** Render calls waiting for the slot; resolved together when it frees. */
+let slotWaiters: Array<() => void> = [];
+const busyListeners = new Set<() => void>();
+
+/** True while a final render (a still, a script's `Render` or an export) runs. */
+export function finalRenderBusy(): boolean {
+  return slotHeld;
+}
+
+/** Observe `finalRenderBusy`; the returned function unsubscribes. */
+export function subscribeFinalRenderBusy(listener: () => void): () => void {
+  busyListeners.add(listener);
+  return () => {
+    busyListeners.delete(listener);
+  };
+}
+
+function notifyBusy(): void {
+  for (const listener of busyListeners) listener();
+}
+
+/**
+ * Take the one final-render slot, waiting for the running render to finish.
+ * Resolves to the release function; release exactly once (idempotent). The
+ * lock is what keeps two renders off the shared `RenderTarget`, the shared
+ * `cancelRequested` flag and the animation's camera override — see RV6.
+ */
+export async function acquireFinalRenderSlot(): Promise<() => void> {
+  while (slotHeld) {
+    await new Promise<void>((resolve) => slotWaiters.push(resolve));
+  }
+  slotHeld = true;
+  notifyBusy();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    slotHeld = false;
+    const waiters = slotWaiters;
+    slotWaiters = [];
+    for (const waiter of waiters) waiter();
+    notifyBusy();
+  };
+}
+
+/** `finalRenderBusy` for a component (the Render buttons disable on it). */
+export function useFinalRenderBusy(): boolean {
+  return useSyncExternalStore(subscribeFinalRenderBusy, finalRenderBusy, finalRenderBusy);
+}
+
+export interface RenderFinalOptions {
+  /** Called after each tile with `done / total`, then once with 1. */
+  onProgress?: (fraction: number) => void;
+}
+
+/**
+ * Wait until every input a final frame draws from matches the document: the
+ * grid, then what is derived from it — the colour/shade/tree maps
+ * and the wave field (a fresh wave edit queues a new field; rendering before it
+ * lands would draw the old waves) — and the decoded assets: the atmosphere
+ * tables (stars, cloud colours, cloud pattern), the texture maps and the
+ * background/foreground images. A load-then-render (the Render button right
+ * after File ▸ Load, a script's `Render`) otherwise draws an untextured frame
+ * with no clouds and no background. Cheap when nothing is pending.
+ */
+export async function whenRenderInputsSettled(): Promise<void> {
+  await whenTerrainSettled();
+  await whenColorMapsSettled();
+  await whenWaveFieldSettled();
+  await whenAtmosphereAssetsSettled();
+  await whenTextureAssetsSettled();
+  await whenImageAssetsSettled();
+}
+
+/**
+ * Render the current document at its image size through the registered
+ * renderer, once every derived input and decoded asset matches the document
+ * (`whenRenderInputsSettled`). Null when no viewport is
+ * mounted (the renderer lives in it), the renderer could not draw, or the
+ * render was cancelled (`finalRenderCancelled`).
+ */
+export async function renderFinal(options: RenderFinalOptions = {}): Promise<RenderedFrame | null> {
+  if (!renderHook) return null;
+  // One final render at a time (RV6): a still/script render started while an
+  // animation export or another script render runs waits for it, so the two
+  // never share the render target, the camera override or the cancel flag.
+  const release = await acquireFinalRenderSlot();
+  try {
+    // Clear after taking the slot: a cancel that arrived while this call waited
+    // must not leak into the render it is about to start, and one that arrives
+    // while the derived inputs settle must still stop it.
+    cancelRequested = false;
+    await whenRenderInputsSettled();
+    const settings = useSceneStore.getState().document.settings;
+    const [width, height] = settings.image_size;
+    const hook = renderHook;
+    if (!hook) return null;
+    return await hook({
+      width,
+      height,
+      final: true,
+      supersample: settings.image_supersample,
+      onProgress: options.onProgress,
+      isCancelled: () => cancelRequested,
+    });
+  } finally {
+    release();
+  }
+}
+
+/** The registered hook (the parity bridge reports its own messages). */
+export function getRenderHook(): RenderHook | null {
+  return renderHook;
+}

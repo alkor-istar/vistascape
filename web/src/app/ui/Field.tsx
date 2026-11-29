@@ -1,0 +1,80 @@
+import type { ReactNode } from 'react';
+import { Tooltip } from 'react95';
+import styled from 'styled-components';
+
+const Row = styled.div<{ $inline: boolean }>`
+  display: grid;
+  grid-template-columns: ${({ $inline }) => ($inline ? 'minmax(0, 1fr) minmax(0, 1.2fr)' : '1fr')};
+  align-items: center;
+  gap: ${({ $inline }) => ($inline ? '8px' : '2px')};
+  min-width: 0;
+`;
+
+const LabelRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+`;
+
+const Label = styled.label`
+  color: ${({ theme }) => theme.canvasText};
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+const Help = styled.span`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border: 1px solid ${({ theme }) => theme.borderDark};
+  background: ${({ theme }) => theme.material};
+  color: ${({ theme }) => theme.materialText};
+  font-size: 9px;
+  line-height: 1;
+  cursor: help;
+  flex: none;
+`;
+
+const Control = styled.div`
+  min-width: 0;
+`;
+
+export interface FieldProps {
+  /** Visible label. */
+  label: string;
+  /** Tooltip text (the renderer's status-bar help string). */
+  help?: string;
+  /** Id of the control this label describes. */
+  htmlFor?: string;
+  /** Label left of the control instead of above it. */
+  inline?: boolean;
+  className?: string;
+  children: ReactNode;
+}
+
+/**
+ * Label + help tooltip + control. Every screen field is wrapped in one of
+ * these so labels, help text and spacing stay consistent (port-plan §6).
+ */
+export function Field({ label, help, htmlFor, inline = false, className, children }: FieldProps) {
+  return (
+    <Row $inline={inline} className={className} data-testid="field">
+      <LabelRow>
+        <Label htmlFor={htmlFor}>{label}</Label>
+        {help ? (
+          <Tooltip text={help} position="right" enterDelay={400}>
+            <Help role="img" aria-label={`Help: ${help}`} tabIndex={0}>
+              ?
+            </Help>
+          </Tooltip>
+        ) : null}
+      </LabelRow>
+      <Control>{children}</Control>
+    </Row>
+  );
+}
