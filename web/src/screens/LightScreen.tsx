@@ -10,7 +10,7 @@
 import { useState } from 'react';
 import styled from 'styled-components';
 
-import { Button, Field, NumberField, Panel, PolarPicker, Stack } from '@/app/ui';
+import { Button, Field, NumberField, PolarPicker, Stack } from '@/app/ui';
 import { exposureGain, referenceShade } from '@/render/lighting';
 import { selectSettings, useSceneStore } from '@/scene/store';
 
@@ -57,7 +57,7 @@ export function LightScreen() {
   const gain = exposureGain(settings.exposure, settings.auto_exposure !== 0, reference);
 
   return (
-    <Panel title="Light">
+    <>
       <Stack gap={8}>
         <Note>
           Sun direction is azimuth (counter-clockwise from north, west positive) and declination
@@ -177,6 +177,6 @@ export function LightScreen() {
         initialPage="sky"
         onClose={() => setColoursOpen(false)}
       />
-    </Panel>
+    </>
   );
 }

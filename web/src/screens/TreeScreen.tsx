@@ -16,7 +16,7 @@
  */
 import { useState } from 'react';
 
-import { Button, ColorSlot, Field, NumberField, Panel, Stack } from '@/app/ui';
+import { Button, ColorSlot, Field, NumberField, Stack } from '@/app/ui';
 import { selectColours, selectSettings, useSceneStore } from '@/scene/store';
 import { useUiStore } from '@/scene/uiState';
 
@@ -52,7 +52,7 @@ export function TreeScreen() {
   };
 
   return (
-    <Panel title="Tree">
+    <>
       <Stack gap={8}>
         <Note>
           Trees are placed per colour-map cell from the tree-zone masks and drawn as 2D blade fans
@@ -241,6 +241,6 @@ export function TreeScreen() {
         initialPage="tree"
         onClose={() => setColoursOpen(false)}
       />
-    </Panel>
+    </>
   );
 }

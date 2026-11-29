@@ -20,7 +20,6 @@ import {
   ColorSlot,
   Field,
   NumberField,
-  Panel,
   PolarPicker,
   SelectField,
   Stack,
@@ -193,7 +192,7 @@ export function SkyScreen() {
   };
 
   return (
-    <Panel title="Sky">
+    <>
       <Stack gap={8}>
         <Note>
           Sky, haze, sun and moon, and the cloud layer. Colours live in the sky page of the colour
@@ -510,6 +509,6 @@ export function SkyScreen() {
         initialPage="sky"
         onClose={() => setColourEditorOpen(false)}
       />
-    </Panel>
+    </>
   );
 }

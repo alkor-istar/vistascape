@@ -1,3 +1,4 @@
+export { Accordion, type AccordionProps } from './Accordion';
 export { Button, type ButtonProps } from './Button';
 export { ColorSlot, type ColorSlotProps } from './ColorSlot';
 export { Dialog, type DialogProps } from './Dialog';

@@ -34,7 +34,7 @@ import { useKernel } from '@/app/useKernel';
 import { useMediaQuery } from '@/app/useMediaQuery';
 import { useSceneFile } from '@/app/useSceneFile';
 import { useThemeMode } from '@/app/useThemeMode';
-import { defaultScreenId, isTabbedScreen, screenGroups, type ScreenId } from '@/screens';
+import { defaultScreenId, isGroupedScreen, screenGroups, type ScreenId } from '@/screens';
 import {
   cancelFinalRender,
   finalRenderCancelled,
@@ -225,12 +225,12 @@ export function App() {
     if (kernel.status !== 'starting') markTestBridgeReady();
   }, [kernel.status]);
 
-  // A screen can link to another tab (the Animation screen's Path hint). The
-  // request is derived into the active tab here and cleared by the next tab
-  // click — no effect, so no cascading render.
+  // A screen can link to another section (the Animation screen's Path hint).
+  // The request is derived into the active section here and cleared by the next
+  // section click — no effect, so no cascading render.
   const requestedScreen = useUiStore((state) => state.requestedScreen);
   const linkedScreen =
-    requestedScreen && isTabbedScreen(requestedScreen as ScreenId)
+    requestedScreen && isGroupedScreen(requestedScreen as ScreenId)
       ? (requestedScreen as ScreenId)
       : null;
   const activeScreenId = linkedScreen ?? screenId;
@@ -240,7 +240,7 @@ export function App() {
   // Drawers only exist in the narrow layout; widening the window closes them.
   const openDrawer = isNarrow ? drawer : null;
 
-  /** A tab click clears a cross-screen link, so the user's choice wins. */
+  /** A section click clears a cross-screen link, so the user's choice wins. */
   const selectScreen = useCallback((next: ScreenId) => {
     useUiStore.getState().requestScreen(null);
     setScreenId(next);
@@ -255,7 +255,7 @@ export function App() {
     [selectScreen],
   );
 
-  /** Window ▸ Next / Previous: the MDI window list as screen-tab cycling. */
+  /** Window ▸ Next / Previous: the MDI window list as screen-section cycling. */
   const cycleScreen = useCallback(
     (step: 1 | -1) => selectScreen(cycleScreenId(activeScreenId, step)),
     [activeScreenId, selectScreen],
@@ -661,7 +661,7 @@ export function App() {
     () => (
       <RightColumn
         group={group}
-        screenId={activeScreenId}
+        activeScreenId={activeScreenId}
         onGroupChange={handleGroupChange}
         onScreenChange={selectScreen}
       />

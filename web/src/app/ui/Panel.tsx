@@ -52,7 +52,7 @@ export interface PanelProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'
   children: ReactNode;
 }
 
-/** Titled container used by every side column and screen panel. */
+/** Titled container used by the side columns and standalone screens. */
 export function Panel({
   title,
   actions,

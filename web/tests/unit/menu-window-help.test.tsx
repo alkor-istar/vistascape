@@ -72,38 +72,33 @@ afterEach(() => {
 });
 
 describe('Window menu (S1)', { timeout: 20000 }, () => {
-  it('Next and Previous move the active screen tab, wrapping at the ends', async () => {
+  it('Next and Previous move the active screen section, wrapping at the ends', async () => {
+    /** The screen id of the section the Window menu currently points at. */
+    const currentSection = (): string | null =>
+      globalThis.document
+        .querySelector('section[aria-current="true"]')
+        ?.getAttribute('data-screen-id') ?? null;
+
     renderWithTheme(<App />);
     await screen.findByRole('menubar');
-    expect(screen.getByRole('tab', { name: 'Camera' })).toHaveAttribute('aria-selected', 'true');
+    expect(currentSection()).toBe('camera');
+    expect(screen.getByRole('button', { name: 'Camera' })).toHaveAttribute('aria-expanded', 'true');
 
     await choose('Window', 'Next');
-    await waitFor(() =>
-      expect(screen.getByRole('tab', { name: 'Image' })).toHaveAttribute('aria-selected', 'true'),
-    );
+    await waitFor(() => expect(currentSection()).toBe('image'));
 
     await choose('Window', 'Previous');
-    await waitFor(() =>
-      expect(screen.getByRole('tab', { name: 'Camera' })).toHaveAttribute('aria-selected', 'true'),
-    );
+    await waitFor(() => expect(currentSection()).toBe('camera'));
 
-    // Camera is tenth, so four Next commands wrap to the first tab (Creation).
+    // Camera is tenth, so four Next commands wrap to the first section
+    // (Creation) and switch to the Terrain page.
     for (let step = 0; step < 4; step += 1) await choose('Window', 'Next');
-    await waitFor(() =>
-      expect(screen.getByRole('tab', { name: 'Creation' })).toHaveAttribute(
-        'aria-selected',
-        'true',
-      ),
-    );
+    await waitFor(() => expect(currentSection()).toBe('creation'));
+    expect(screen.getByRole('tab', { name: 'Terrain' })).toHaveAttribute('aria-selected', 'true');
 
-    // Previous wraps backwards to the last tab (Animation).
+    // Previous wraps backwards to the last section (Animation).
     await choose('Window', 'Previous');
-    await waitFor(() =>
-      expect(screen.getByRole('tab', { name: 'Animation' })).toHaveAttribute(
-        'aria-selected',
-        'true',
-      ),
-    );
+    await waitFor(() => expect(currentSection()).toBe('animation'));
   });
 
   it('focuses the topographic map and the screen panel', async () => {

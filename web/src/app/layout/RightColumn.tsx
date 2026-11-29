@@ -1,20 +1,28 @@
-import { Tabs, Tab, TabBody } from 'react95';
+import { useCallback, useEffect, useState } from 'react';
+import { Tab, TabBody, Tabs } from 'react95';
 import styled from 'styled-components';
 
-import { Stack, stackCss } from '@/app/ui';
+import { Accordion, Stack, stackCss } from '@/app/ui';
 import { screenDefinitions, screenGroups, type ScreenGroup, type ScreenId } from '@/screens';
 
 const GroupTabs = styled(Tabs)`
   flex: none;
 `;
 
-const ScreenTabs = styled(Tabs)`
-  flex: none;
-`;
-
-const Body = styled(TabBody)`
+/**
+ * The page under the group tabs. `TabBody` supplies the frame that the selected
+ * tab visually opens into; each screen inside is an accordion section stacked
+ * top to bottom, so the whole group is one scrolling page instead of a row of
+ * sub-tabs.
+ */
+const Scroller = styled(TabBody)`
   ${stackCss}
   flex: 1 1 auto;
+  height: auto;
+  gap: 0;
+  padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
 `;
 
 const Empty = styled.p`
@@ -26,20 +34,68 @@ const Empty = styled.p`
 
 export interface RightColumnProps {
   group: ScreenGroup;
-  screenId: ScreenId;
+  activeScreenId: ScreenId;
   onGroupChange: (groupId: string) => void;
   onScreenChange: (screenId: ScreenId) => void;
 }
 
+interface SectionsState {
+  /** Sections the user has closed; everything else starts open. */
+  collapsed: ReadonlySet<ScreenId>;
+  /** The active section the state was last reconciled with. */
+  active: ScreenId;
+}
+
 /**
- * Right column: the renderer's 18 Select-panel screens, grouped into three tab
- * families (port-plan §6).
+ * Right column: the renderer's 18 Select-panel screens, grouped into three
+ * page tabs (port-plan §6). Within a page every screen is an accordion section,
+ * all open by default, so Tree, Texture, Light, Sky and Objects read as one
+ * stacked page rather than five sub-tabs.
  */
-export function RightColumn({ group, screenId, onGroupChange, onScreenChange }: RightColumnProps) {
-  const Active = screenDefinitions[screenId]?.component;
+export function RightColumn({
+  group,
+  activeScreenId,
+  onGroupChange,
+  onScreenChange,
+}: RightColumnProps) {
+  // All sections start open; closing one leaves the rest in place.
+  const [sections, setSections] = useState<SectionsState>(() => ({
+    collapsed: new Set<ScreenId>(),
+    active: activeScreenId,
+  }));
+
+  // Window ▸ Next / Previous and cross-screen links move the active section.
+  // Revealing a collapsed one is derived state, so it is adjusted during
+  // render (React's prop-change pattern) rather than in a setState effect.
+  if (sections.active !== activeScreenId) {
+    const collapsed = new Set(sections.collapsed);
+    collapsed.delete(activeScreenId);
+    setSections({ collapsed, active: activeScreenId });
+  }
+
+  const setOpen = useCallback(
+    (id: ScreenId, open: boolean) => {
+      setSections((current) => {
+        const collapsed = new Set(current.collapsed);
+        if (open) collapsed.delete(id);
+        else collapsed.add(id);
+        return { collapsed, active: open ? id : current.active };
+      });
+      // Interacting with a section makes it the current one. Collapsing one
+      // keeps the current target as it is, so it cannot immediately reopen.
+      if (open) onScreenChange(id);
+    },
+    [onScreenChange],
+  );
+
+  // Bring the active section into view after a page switch or a Window command.
+  useEffect(() => {
+    const section = globalThis.document.getElementById(`screen-section-${activeScreenId}`);
+    section?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeScreenId, group.id]);
 
   return (
-    <Stack gap={4} data-testid="right-column" data-panel-focus="screens" tabIndex={-1}>
+    <Stack gap={0} data-testid="right-column" data-panel-focus="screens" tabIndex={-1}>
       <GroupTabs value={group.id} onChange={(value) => onGroupChange(String(value))}>
         {screenGroups.map((entry) => (
           <Tab key={entry.id} value={entry.id}>
@@ -48,15 +104,29 @@ export function RightColumn({ group, screenId, onGroupChange, onScreenChange }: 
         ))}
       </GroupTabs>
 
-      <ScreenTabs value={screenId} onChange={(value) => onScreenChange(value as ScreenId)}>
-        {group.screens.map((id) => (
-          <Tab key={id} value={id}>
-            {screenDefinitions[id].label}
-          </Tab>
-        ))}
-      </ScreenTabs>
-
-      <Body>{Active ? <Active /> : <Empty>No screen selected.</Empty>}</Body>
+      <Scroller data-testid="screen-sections">
+        {group.screens.length === 0 ? (
+          <Empty>No screens in this group.</Empty>
+        ) : (
+          group.screens.map((id) => {
+            const Screen = screenDefinitions[id].component;
+            return (
+              <Accordion
+                key={id}
+                id={`screen-section-${id}`}
+                title={screenDefinitions[id].label}
+                open={!sections.collapsed.has(id)}
+                active={id === activeScreenId}
+                flush
+                data-screen-id={id}
+                onOpenChange={(open) => setOpen(id, open)}
+              >
+                <Screen />
+              </Accordion>
+            );
+          })
+        )}
+      </Scroller>
     </Stack>
   );
 }

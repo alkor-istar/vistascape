@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  Accordion,
   ColorSlot,
   Dialog,
   Field,
@@ -387,5 +388,69 @@ describe('Panel', () => {
     expect(screen.getByRole('heading', { name: 'Camera' })).toBeInTheDocument();
     expect(screen.getByText('M3')).toBeInTheDocument();
     expect(screen.getByText('panel body')).toBeInTheDocument();
+  });
+});
+
+describe('Accordion', () => {
+  it('starts closed, then expands and collapses from its header', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(
+      <Accordion title="Tree" actions={<span>4 species</span>}>
+        tree body
+      </Accordion>,
+    );
+
+    const header = screen.getByRole('button', { name: 'Tree' });
+    expect(header).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('tree body')).not.toBeVisible();
+    expect(screen.getByText('4 species')).toBeInTheDocument();
+
+    await user.click(header);
+    expect(header).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('tree body')).toBeVisible();
+
+    await user.click(header);
+    expect(header).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('tree body')).not.toBeVisible();
+  });
+
+  it('honours defaultOpen and leaves controlled state to its owner', async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    renderWithTheme(
+      <Accordion title="Sky" defaultOpen onOpenChange={onOpenChange}>
+        sky body
+      </Accordion>,
+    );
+    expect(screen.getByRole('button', { name: 'Sky' })).toHaveAttribute('aria-expanded', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'Sky' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('does not change a controlled section on its own', async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    renderWithTheme(
+      <Accordion title="Sky" open={false} onOpenChange={onOpenChange}>
+        sky body
+      </Accordion>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Sky' }));
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+    expect(screen.getByRole('button', { name: 'Sky' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('marks the active section as current', () => {
+    renderWithTheme(
+      <Accordion title="Texture" active>
+        texture body
+      </Accordion>,
+    );
+    expect(screen.getByRole('button', { name: 'Texture' }).closest('section')).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
   });
 });

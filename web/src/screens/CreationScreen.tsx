@@ -1,6 +1,6 @@
 import styled from 'styled-components';
 
-import { Button, Field, Panel, SelectField, Stack, Toggle } from '@/app/ui';
+import { Button, Field, SelectField, Stack, Toggle } from '@/app/ui';
 import {
   LANDSCAPE_SIZE_AUTOMATIC,
   LANDSCAPE_SIZE_FIXED,
@@ -21,7 +21,7 @@ import {
   useTerrainRuntime,
 } from '@/scene/terrainRuntime';
 
-import { Note } from './shared';
+import { Note, Pending } from './shared';
 import { FeatureSizeButtons, GridHash, RoughnessField, SeedField } from './terrain/fields';
 
 const Row = styled.div`
@@ -101,12 +101,10 @@ export function CreationScreen() {
   const stretch = (): void => previewStretch(session.draft.featureSize);
 
   return (
-    <Panel
-      title="Creation"
-      actions={session.status === 'generating' ? <span>generating…</span> : undefined}
-    >
+    <>
       <Stack gap={8}>
         <Note>Fractal landscape creation — deterministic output from the seed.</Note>
+        {session.status === 'generating' ? <Pending>generating…</Pending> : null}
 
         <Field label="Landscape size" help="Working samples per side; the buffer is two larger.">
           <SelectField<GridSize>
@@ -240,6 +238,6 @@ export function CreationScreen() {
           </Note>
         ) : null}
       </Stack>
-    </Panel>
+    </>
   );
 }

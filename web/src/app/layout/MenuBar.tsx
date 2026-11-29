@@ -205,8 +205,8 @@ export const menuDefinitions: readonly MenuDefinition[] = [
     items: [
       // VistaScape has one window and no MDI children, so Cascade/Tile/Arrange
       // Icons are not menu items at all (docs/user-guide.md § Window
-      // and Help menus). Next/Previous walk the visible screen tabs; the rest
-      // raise the shell's panels.
+      // and Help menus). Next/Previous walk the stacked screen sections; the
+      // rest raise the shell's panels.
       action('Next', 'window-next'),
       action('Previous', 'window-previous'),
       separator,

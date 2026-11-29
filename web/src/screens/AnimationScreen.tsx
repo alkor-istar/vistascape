@@ -36,7 +36,7 @@ import {
   useAnimationRun,
 } from '@/app/animationRun';
 import { useFinalRenderBusy } from '@/app/renderHook';
-import { Button, Field, NumberField, Panel, SelectField, Stack, TextField } from '@/app/ui';
+import { Button, Field, NumberField, SelectField, Stack, TextField } from '@/app/ui';
 import {
   ANIMATION_EXTENSION,
   animationMp4SizeError,
@@ -250,7 +250,7 @@ export function AnimationScreen() {
         : formatAnimationEta(progress.etaMs);
 
   return (
-    <Panel title="Animation">
+    <>
       <Stack gap={8}>
         <Note>
           Render the expanded camera path as a numbered PNG sequence (zip) or a WebM/MP4 video. The
@@ -496,6 +496,6 @@ export function AnimationScreen() {
           ) : null}
         </Group>
       </Stack>
-    </Panel>
+    </>
   );
 }

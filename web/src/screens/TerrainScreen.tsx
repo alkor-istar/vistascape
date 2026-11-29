@@ -9,7 +9,7 @@
  */
 import { useState } from 'react';
 
-import { Button, Field, NumberField, Panel, PolarPicker, Stack, Toggle } from '@/app/ui';
+import { Button, Field, NumberField, PolarPicker, Stack, Toggle } from '@/app/ui';
 import { selectSettings, useSceneStore } from '@/scene/store';
 import { useUiStore } from '@/scene/uiState';
 
@@ -31,7 +31,7 @@ export function TerrainScreen() {
   };
 
   return (
-    <Panel title="Terrain">
+    <>
       <Stack gap={8}>
         <Note>
           Colours by altitude and slope. The tree and snow lines are noisy bands: boundary roughness
@@ -194,6 +194,6 @@ export function TerrainScreen() {
         initialPage={colourPage}
         onClose={() => setColoursOpen(false)}
       />
-    </Panel>
+    </>
   );
 }

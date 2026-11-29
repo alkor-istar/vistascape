@@ -9,7 +9,7 @@
  * move of the camera or the target (`./camera/edits.ts`, camera.md "Port
  * notes"). Every edit goes through `useSceneStore.update`, so it is undoable.
  */
-import { Field, NumberField, Panel, Stack, Toggle } from '@/app/ui';
+import { Field, NumberField, Stack, Toggle } from '@/app/ui';
 import { useSceneStore, selectSettings } from '@/scene/store';
 import { useTerrainRuntime } from '@/scene/terrainRuntime';
 import { useUiStore } from '@/scene/uiState';
@@ -43,7 +43,7 @@ import {
   Row,
   ViewSummary,
 } from './camera/fields';
-import { Note } from './shared';
+import { Note, Pending } from './shared';
 import { BoundingBoxFields } from './topo/BoundingBoxFields';
 
 const AXIS_NAMES = ['X', 'Y', 'Z'] as const;
@@ -76,15 +76,13 @@ export function CameraScreen() {
   };
 
   return (
-    <Panel
-      title="Camera"
-      actions={placement === 'none' ? undefined : <span>{`place ${placement}`}</span>}
-    >
+    <>
       <Stack gap={8}>
         <Note>
           Camera and target in world metres (X east, Y north, Z up). Heading, pitch and distance are
           derived from the two points.
         </Note>
+        {placement === 'none' ? null : <Pending>{`place ${placement}`}</Pending>}
 
         <PlaceButtons placement={placement} onToggle={togglePlacement} />
 
@@ -250,6 +248,6 @@ export function CameraScreen() {
 
         <BoundingBoxFields />
       </Stack>
-    </Panel>
+    </>
   );
 }

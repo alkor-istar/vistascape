@@ -20,16 +20,7 @@
 import { useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 
-import {
-  Button,
-  Field,
-  NumberField,
-  Panel,
-  SelectField,
-  SliderField,
-  Stack,
-  Toggle,
-} from '@/app/ui';
+import { Button, Field, NumberField, SelectField, SliderField, Stack, Toggle } from '@/app/ui';
 import { openFile, saveFile, withExtension } from '@/io/fileAccess';
 import { setPreviewCameraOverride } from '@/render/previewCamera';
 import type { PathNode, PathState } from '@/scene/document';
@@ -370,7 +361,7 @@ export function PathScreen() {
     ) : null;
 
   return (
-    <Panel title="Path">
+    <>
       <Stack gap={8}>
         <Status data-testid="path-status">
           <strong>
@@ -891,6 +882,6 @@ export function PathScreen() {
           </Note>
         </Group>
       </Stack>
-    </Panel>
+    </>
   );
 }

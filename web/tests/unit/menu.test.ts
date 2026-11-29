@@ -166,7 +166,7 @@ describe('menu bar', () => {
 describe('Window menu (S1)', () => {
   const windowMenu = menuDefinitions.find((menu) => menu.id === 'window');
 
-  it('cycles the screen tabs with Next and Previous', () => {
+  it('cycles the screen sections with Next and Previous', () => {
     const items = (windowMenu?.items ?? []).filter((entry) => entry.kind === 'item');
     expect(items.map((entry) => (entry.kind === 'item' ? entry.action : undefined))).toEqual([
       'window-next',
@@ -191,12 +191,12 @@ describe('Window menu (S1)', () => {
     }
   });
 
-  it('walks every tab in order and wraps at the ends', () => {
-    expect(cycleScreenId('camera', 1)).toBe('light');
-    expect(cycleScreenId('image', 1)).toBe('terrain');
-    expect(cycleScreenId('animation', 1)).toBe('camera');
-    expect(cycleScreenId('camera', -1)).toBe('animation');
-    expect(cycleScreenId('path', -1)).toBe('placement');
+  it('walks every section in page order and wraps at the ends', () => {
+    expect(cycleScreenId('camera', 1)).toBe('image');
+    expect(cycleScreenId('image', 1)).toBe('path');
+    expect(cycleScreenId('animation', 1)).toBe('creation');
+    expect(cycleScreenId('camera', -1)).toBe('placement');
+    expect(cycleScreenId('path', -1)).toBe('image');
   });
 });
 

@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   defaultScreenId,
-  isTabbedScreen,
+  isGroupedScreen,
   screenDefinitions,
   screenGroups,
-  tabbedScreenIds,
+  groupedScreenIds,
   type ScreenId,
 } from '@/screens';
 
@@ -47,11 +47,11 @@ describe('screen registry', () => {
     }
   });
 
-  it('groups the 13 tabbed screens into three tab families', () => {
+  it('groups the 13 screen sections into three page groups', () => {
     expect(screenGroups.map((group) => group.label)).toEqual(['Terrain', 'Landscape', 'Render']);
-    expect(tabbedScreenIds).toHaveLength(13);
-    expect(new Set(tabbedScreenIds).size).toBe(13);
-    expect(tabbedScreenIds).toEqual([
+    expect(groupedScreenIds).toHaveLength(13);
+    expect(new Set(groupedScreenIds).size).toBe(13);
+    expect(groupedScreenIds).toEqual([
       'creation',
       'manipulation',
       'terrain',
@@ -68,14 +68,14 @@ describe('screen registry', () => {
     ]);
   });
 
-  it('keeps the Topo, Preview, Display, VR Control and Render screens out of the tabs', () => {
+  it('keeps the Topo, Preview, Display, VR Control and Render screens out of the groups', () => {
     for (const id of ['topo', 'preview', 'display', 'vr-control', 'render'] as const) {
-      expect(isTabbedScreen(id)).toBe(false);
+      expect(isGroupedScreen(id)).toBe(false);
     }
   });
 
-  it('starts on a tabbed screen', () => {
-    expect(isTabbedScreen(defaultScreenId)).toBe(true);
+  it('starts on a grouped screen', () => {
+    expect(isGroupedScreen(defaultScreenId)).toBe(true);
     expect(screenGroups.some((group) => group.screens.includes(defaultScreenId))).toBe(true);
   });
 });

@@ -122,10 +122,10 @@ describe('File ▸ Exit (F4)', { timeout: 20000 }, () => {
 
     await chooseExit();
 
-    expect(await screen.findByText('Exit VistaScape')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save and exit' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Exit without saving' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: 'Exit VistaScape' });
+    expect(within(dialog).getByRole('button', { name: 'Save and exit' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Exit without saving' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
     // Asking does not close anything yet.
     expect(screen.queryByTestId('session-closed')).toBeNull();
   });
@@ -136,8 +136,8 @@ describe('File ▸ Exit (F4)', { timeout: 20000 }, () => {
     await screen.findByRole('menubar');
 
     await chooseExit();
-    await screen.findByText('Exit VistaScape');
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Exit VistaScape' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 
     await waitFor(() => expect(screen.queryByText('Exit VistaScape')).toBeNull());
     expect(screen.queryByTestId('session-closed')).toBeNull();
@@ -218,9 +218,10 @@ describe('File ▸ Exit (F4)', { timeout: 20000 }, () => {
     const menu = await screen.findByRole('menu', { name: 'File' });
     await user.click(within(menu).getByText('Open Landscape…'));
 
-    expect(await screen.findByRole('button', { name: 'Save and open' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open without saving' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: 'Save and open' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Open without saving' })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save and open' })).toBeNull());
     expect(useSceneStore.getState().document.settings.heading).toBe(heading);

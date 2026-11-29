@@ -21,9 +21,10 @@ import { WaterScreen } from './WaterScreen';
 
 /**
  * The renderer's 18 Select-panel screens (docs/user-guide.md).
- * Five of them are not tabs: Topo/Preview are the workspace panels, Render is a
- * toolbar button, Display and VR Control are dropped (port-plan §6). The Render
- * tab family is named after that button; it does not contain the Render screen.
+ * Five of them are not in the right column: Topo/Preview are the workspace
+ * panels, Render is a toolbar button, Display and VR Control are dropped
+ * (port-plan §6). The Render page group is named after that button; it does
+ * not contain the Render screen.
  */
 export type ScreenId =
   | 'topo'
@@ -78,7 +79,7 @@ export interface ScreenGroup {
   screens: readonly ScreenId[];
 }
 
-/** Right-column tab groups (port-plan §6 "Screens → panels"). */
+/** Right-column page groups (port-plan §6 "Screens → panels"). */
 export const screenGroups: readonly ScreenGroup[] = [
   { id: 'terrain', label: 'Terrain', screens: ['creation', 'manipulation', 'terrain', 'water'] },
   {
@@ -89,11 +90,11 @@ export const screenGroups: readonly ScreenGroup[] = [
   { id: 'render', label: 'Render', screens: ['camera', 'image', 'path', 'animation'] },
 ];
 
-/** Every screen that appears as a tab, in tab order. */
-export const tabbedScreenIds: readonly ScreenId[] = screenGroups.flatMap((group) => group.screens);
+/** Every screen that appears as an accordion section, in page order. */
+export const groupedScreenIds: readonly ScreenId[] = screenGroups.flatMap((group) => group.screens);
 
 export const defaultScreenId: ScreenId = 'camera';
 
-export function isTabbedScreen(id: ScreenId): boolean {
-  return tabbedScreenIds.includes(id);
+export function isGroupedScreen(id: ScreenId): boolean {
+  return groupedScreenIds.includes(id);
 }

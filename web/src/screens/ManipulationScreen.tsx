@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import styled from 'styled-components';
 
-import { Button, Field, NumberField, Panel, SelectField, Stack, Toggle } from '@/app/ui';
+import { Button, Field, NumberField, SelectField, Stack, Toggle } from '@/app/ui';
 import { editLabel, type Cell, type TerrainEdit } from '@/scene/terrain';
 import { addBrushCell, endBrushStroke } from '@/scene/terrainBrush';
 import { useSceneStore } from '@/scene/store';
@@ -21,7 +21,7 @@ import {
   useTerrainRuntime,
 } from '@/scene/terrainRuntime';
 
-import { Note } from './shared';
+import { Note, Pending } from './shared';
 import { FeatureSizeButtons, GridHash, RoughnessField } from './terrain/fields';
 import { HeightmapPreview } from './terrain/HeightmapPreview';
 
@@ -103,15 +103,13 @@ export function ManipulationScreen() {
   };
 
   return (
-    <Panel
-      title="Manipulation"
-      actions={session.status === 'idle' ? undefined : <span>{session.status}</span>}
-    >
+    <>
       <Stack gap={8}>
         <Note>
           Landscape manipulations — each action is one entry in the edit log (the vertical scale is
           a scene setting, and Stretch previews before it commits).
         </Note>
+        {session.status === 'idle' ? null : <Pending>{session.status}</Pending>}
 
         <Field
           label="Vertical scale"
@@ -371,6 +369,6 @@ export function ManipulationScreen() {
           </EditList>
         ) : null}
       </Stack>
-    </Panel>
+    </>
   );
 }

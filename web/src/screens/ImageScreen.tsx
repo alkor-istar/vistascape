@@ -18,7 +18,7 @@
 import { useRef, useState } from 'react';
 import styled from 'styled-components';
 
-import { Button, Field, NumberField, Panel, SelectField, Stack, Toggle } from '@/app/ui';
+import { Button, Field, NumberField, SelectField, Stack, Toggle } from '@/app/ui';
 import { openFile } from '@/io/fileAccess';
 import {
   IMAGE_FILE_ACCEPT,
@@ -210,7 +210,7 @@ export function ImageScreen() {
   };
 
   return (
-    <Panel title="Image">
+    <>
       <Stack gap={8}>
         <Note>
           Render quality, the overlay images and the size the final render is produced at. Every
@@ -401,6 +401,6 @@ export function ImageScreen() {
           </Note>
         </Group>
       </Stack>
-    </Panel>
+    </>
   );
 }

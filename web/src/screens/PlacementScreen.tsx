@@ -19,7 +19,7 @@
 import { useEffect, useState } from 'react';
 import styled from 'styled-components';
 
-import { Button, NumberField, Panel, PolarPicker, Stack } from '@/app/ui';
+import { Button, NumberField, PolarPicker, Stack } from '@/app/ui';
 import { sameCell, type SceneObject } from '@/scene/document';
 import { houseCode, normalizeRotation } from '@/scene/houseLayer';
 import { selectSettings, useSceneStore } from '@/scene/store';
@@ -184,7 +184,7 @@ export function PlacementScreen() {
   }, []);
 
   return (
-    <Panel title="Placement">
+    <>
       <Stack gap={8}>
         <Note>
           Arm a tool, then click the topographic map. A house or tree places one object per click on
@@ -371,6 +371,6 @@ export function PlacementScreen() {
         initialPage={colourPage}
         onClose={() => setColoursOpen(false)}
       />
-    </Panel>
+    </>
   );
 }

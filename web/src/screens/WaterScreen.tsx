@@ -21,7 +21,7 @@
 import { useState } from 'react';
 import styled from 'styled-components';
 
-import { Button, Field, NumberField, Panel, Stack } from '@/app/ui';
+import { Button, Field, NumberField, Stack } from '@/app/ui';
 import { selectSettings, useSceneStore } from '@/scene/store';
 import { setSeaLevel } from '@/scene/terrainRuntime';
 import { useUiStore } from '@/scene/uiState';
@@ -74,7 +74,7 @@ export function WaterScreen() {
   const phase = field.field ? (field.field.phi * 100) / (Math.PI * 2) : wavePhasePercent();
 
   return (
-    <Panel title="Water">
+    <>
       <Stack gap={8}>
         <Note>
           Sea level sinks the landscape and fills everything below it with water; the wave block
@@ -243,6 +243,6 @@ export function WaterScreen() {
 
       {/* The sea-level field asks the same confirmations the topo map does. */}
       <WaterToolPrompts />
-    </Panel>
+    </>
   );
 }

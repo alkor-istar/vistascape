@@ -18,7 +18,7 @@
  */
 import { useState } from 'react';
 
-import { Button, Field, NumberField, Panel, SelectField, Stack, Toggle } from '@/app/ui';
+import { Button, Field, NumberField, SelectField, Stack, Toggle } from '@/app/ui';
 import { textureDetail } from '@/scene/derived';
 import { selectSettings, useSceneStore } from '@/scene/store';
 import { useUiStore } from '@/scene/uiState';
@@ -55,7 +55,7 @@ export function TextureScreen() {
   const openGroupDefinition = TEXTURE_GROUPS.find((group) => group.id === openGroup) ?? null;
 
   return (
-    <Panel title="Texture">
+    <>
       <Stack gap={8}>
         <Note>
           3D surface detail subdivides the terrain and adds the surface-detail noise; the texture
@@ -156,6 +156,6 @@ export function TextureScreen() {
       {openGroupDefinition ? (
         <TexturePickerDialog open group={openGroupDefinition} onClose={() => setOpenGroup(null)} />
       ) : null}
-    </Panel>
+    </>
   );
 }
