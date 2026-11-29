@@ -1,11 +1,21 @@
 import { styleReset } from 'react95';
 import { createGlobalStyle } from 'styled-components';
 
+import vgaFontUrl from '../../assets/WebPlus_IBM_VGA_8x16.woff';
+
 /**
- * react95's reset plus the app's own base rules: system UI font, compact
+ * react95's reset plus the app's own base rules: IBM VGA 8x16, compact
  * density, tabular figures for every number (port-plan §6).
  */
 export const GlobalStyle = createGlobalStyle`
+  @font-face {
+    font-family: 'WebPlus IBM VGA 8x16';
+    src: url('${vgaFontUrl}') format('woff');
+    font-weight: normal;
+    font-style: normal;
+    font-display: swap;
+  }
+
   ${styleReset}
 
   :root {
@@ -23,7 +33,7 @@ export const GlobalStyle = createGlobalStyle`
     overflow: hidden;
     background: ${({ theme }) => theme.desktopBackground};
     color: ${({ theme }) => theme.canvasText};
-    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    font-family: 'WebPlus IBM VGA 8x16', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
     font-size: 13px;
     line-height: 1.35;
     -webkit-font-smoothing: antialiased;

@@ -51,6 +51,14 @@ depends on:
 | Python (format tools) and numpy | PSF-2.0 / BSD-3-Clause |
 | Pillow (texture manifest) | HPND |
 
+## Bundled fonts
+
+`web/assets/WebPlus_IBM_VGA_8x16.woff` is part of "The Ultimate Oldschool PC Font
+Pack" v2.2 by VileR (https://int10h.org/oldschool-pc-fonts/), used unmodified under
+the Creative Commons Attribution-ShareAlike 4.0 International licence
+(https://creativecommons.org/licenses/by-sa/4.0/). Attribution and provenance are
+recorded in [`web/assets/WebPlus_IBM_VGA_8x16.LICENSE.txt`](web/assets/WebPlus_IBM_VGA_8x16.LICENSE.txt).
+
 ## Bundled textures
 
 The image files under [`web/public/textures/`](web/public/textures/) are original,

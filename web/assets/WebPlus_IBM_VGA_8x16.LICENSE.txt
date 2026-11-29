@@ -1,0 +1,20 @@
+IBM VGA 8x16 web font
+=====================
+
+File: WebPlus_IBM_VGA_8x16.woff
+SHA-256: 4823e093c7f2f69641eaafb6f3465185afa63877cda58d341b6b317fd53dfd1f
+
+Part of "The Ultimate Oldschool PC Font Pack" v2.2 by VileR.
+Project: https://int10h.org/oldschool-pc-fonts/
+Licence: Creative Commons Attribution-ShareAlike 4.0 International
+         https://creativecommons.org/licenses/by-sa/4.0/
+
+The font is a remake of IBM's original VGA character set; the raster glyph
+designs are credited to their original designers. The WOFF file is used
+unmodified. See the project's readme for the full attribution guidance and
+licence text:
+
+  https://int10h.org/oldschool-pc-fonts/readme/
+
+The font is distributed alongside VistaScape without modification. It remains
+under CC BY-SA 4.0; the rest of VistaScape is GPL-3.0-only.
