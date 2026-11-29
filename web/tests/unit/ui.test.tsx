@@ -70,7 +70,7 @@ describe('NumberField', () => {
     await userEvent.type(input, '7{Enter}');
 
     expect(onChange).toHaveBeenCalledWith(7);
-    expect(input).toHaveValue('7');
+    expect(input).toHaveValue(7);
   });
 
   it('commits the rounded value on an integer step (what the field shows)', async () => {
@@ -82,7 +82,7 @@ describe('NumberField', () => {
     await userEvent.type(input, '2.6{Enter}');
 
     expect(onChange).toHaveBeenCalledWith(3);
-    expect(input).toHaveValue('3');
+    expect(input).toHaveValue(3);
   });
 
   it('commits on blur', async () => {
@@ -95,7 +95,7 @@ describe('NumberField', () => {
     await userEvent.tab();
 
     expect(onChange).toHaveBeenCalledWith(3);
-    expect(input).toHaveValue('3');
+    expect(input).toHaveValue(3);
   });
 
   it('clamps out-of-range drafts on commit', async () => {
@@ -107,7 +107,7 @@ describe('NumberField', () => {
     await userEvent.type(input, '42{Enter}');
 
     expect(onChange).toHaveBeenCalledWith(10);
-    expect(input).toHaveValue('10');
+    expect(input).toHaveValue(10);
   });
 
   it('reverts on Escape without committing', async () => {
@@ -119,7 +119,7 @@ describe('NumberField', () => {
     await userEvent.type(input, '9{Escape}');
 
     expect(onChange).not.toHaveBeenCalled();
-    expect(input).toHaveValue('5');
+    expect(input).toHaveValue(5);
   });
 
   it('steps with the arrow keys', async () => {
@@ -130,21 +130,86 @@ describe('NumberField', () => {
     await userEvent.click(input);
     await userEvent.keyboard('{ArrowUp}');
     expect(onChange).toHaveBeenCalledWith(5.5);
-    expect(input).toHaveValue('5.5');
+    expect(input).toHaveValue(5.5);
 
     await userEvent.keyboard('{Shift>}{ArrowDown}{/Shift}');
     expect(onChange).toHaveBeenLastCalledWith(0.5);
   });
 
+  it('steps with the react95 stepper buttons', async () => {
+    const onChange = vi.fn();
+    renderWithTheme(<NumberHarness initial={5} onChange={onChange} step={0.5} />);
+
+    await userEvent.click(screen.getByTestId('increment'));
+    expect(onChange).toHaveBeenLastCalledWith(5.5);
+
+    await userEvent.click(screen.getByTestId('decrement'));
+    expect(onChange).toHaveBeenLastCalledWith(5);
+  });
+
+  it('steps with the mouse wheel while hovering the field', () => {
+    const onChange = vi.fn();
+    renderWithTheme(<NumberHarness initial={5} onChange={onChange} step={0.5} />);
+
+    const input = screen.getByRole('spinbutton');
+    fireEvent.wheel(input, { deltaY: -100 });
+    expect(onChange).toHaveBeenLastCalledWith(5.5);
+    expect(input).toHaveValue(5.5);
+
+    fireEvent.wheel(input, { deltaY: 100 });
+    expect(onChange).toHaveBeenLastCalledWith(5);
+    expect(input).toHaveValue(5);
+  });
+
+  it('ignores the mouse wheel when disabled', () => {
+    const onChange = vi.fn();
+    renderWithTheme(<NumberHarness initial={5} onChange={onChange} step={0.5} disabled />);
+
+    fireEvent.wheel(screen.getByRole('spinbutton'), { deltaY: -100 });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('puts the id and accessible name on the control', () => {
+    renderWithTheme(
+      <NumberField id="probe" ariaLabel="Haze" value={5} onChange={() => undefined} />,
+    );
+    const input = screen.getByRole('spinbutton');
+    expect(input).toHaveAttribute('id', 'probe');
+    expect(screen.getByLabelText('Haze')).toBe(input);
+  });
+
+  it('reserves room for the step buttons and accepts size overrides', () => {
+    renderWithTheme(
+      <NumberField
+        value={5}
+        onChange={() => undefined}
+        width={50}
+        height={28}
+        fontSize={12}
+        stepperWidth={24}
+        inputPadding={4}
+      />,
+    );
+
+    const input = screen.getByRole('spinbutton');
+    const numberInput = input.parentElement?.parentElement as HTMLElement;
+    expect(numberInput.style.width).toBe('76px'); // 50 text + 24 steppers + 2 gutter
+    const wrap = numberInput.parentElement as HTMLElement;
+    expect(wrap.style.getPropertyValue('--nf-height')).toBe('28px');
+    expect(wrap.style.getPropertyValue('--nf-font-size')).toBe('12px');
+    expect(wrap.style.getPropertyValue('--nf-stepper-width')).toBe('24px');
+    expect(wrap.style.getPropertyValue('--nf-padding-x')).toBe('4px');
+  });
+
   it('shows the unit and formats to the step precision', () => {
     renderWithTheme(<NumberField value={12.5} onChange={() => undefined} step={0.01} unit="m" />);
-    expect(screen.getByRole('spinbutton')).toHaveValue('12.5');
+    expect(screen.getByRole('spinbutton')).toHaveValue(12.5);
     expect(screen.getByText('m')).toBeInTheDocument();
   });
 
   it('formats integers without decimals', () => {
     renderWithTheme(<NumberField value={1250} onChange={() => undefined} step={1} unit="m" />);
-    expect(screen.getByRole('spinbutton')).toHaveValue('1250');
+    expect(screen.getByRole('spinbutton')).toHaveValue(1250);
   });
 });
 
@@ -175,7 +240,7 @@ describe('Vec3Field', () => {
 
     const inputs = screen.getAllByRole('spinbutton');
     expect(inputs).toHaveLength(3);
-    expect(inputs[1]).toHaveValue('1');
+    expect(inputs[1]).toHaveValue(1);
 
     const y = screen.getByLabelText('y');
     await userEvent.clear(y);

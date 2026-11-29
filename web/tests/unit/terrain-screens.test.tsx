@@ -118,7 +118,7 @@ describe('Creation screen', () => {
     ] as const) {
       await user.clear(roughness);
       await user.type(roughness, `${typed}{Enter}`);
-      expect(roughness).toHaveValue(stored);
+      expect(roughness).toHaveValue(Number(stored));
     }
 
     await user.click(screen.getByTestId('generate'));
@@ -141,18 +141,18 @@ describe('Creation screen', () => {
     // Enter commits at once.
     await user.clear(roughness);
     await user.type(roughness, '77{Enter}');
-    expect(roughness).toHaveValue('77');
+    expect(roughness).toHaveValue(77);
 
     // Focus loss (clicking another field) commits too.
     await user.clear(roughness);
     await user.type(roughness, '88');
     await user.click(screen.getByLabelText('Seed value'));
-    expect(roughness).toHaveValue('88');
+    expect(roughness).toHaveValue(88);
 
     // Escape cancels the edit and restores the last committed value.
     await user.clear(roughness);
     await user.type(roughness, '99{Escape}');
-    expect(roughness).toHaveValue('88');
+    expect(roughness).toHaveValue(88);
 
     // Every edit only updates the draft: the landscape is not regenerated.
     expect(kernel.sources).toHaveLength(1);
@@ -258,7 +258,7 @@ describe('Manipulation screen', () => {
     });
     renderWithTheme(<ManipulationScreen />);
     const field = screen.getByLabelText('Vertical scale');
-    expect(field).toHaveValue('2');
+    expect(field).toHaveValue(2);
 
     await user.clear(field);
     await user.type(field, '3{Enter}');
@@ -267,7 +267,7 @@ describe('Manipulation screen', () => {
     expect(useSceneStore.getState().document.settings.vertical_scale).toBe(1.5);
     expect(getTerrainRuntime().edits).toHaveLength(0);
     expect(kernel.edits).toHaveLength(0);
-    expect(screen.getByLabelText('Vertical scale')).toHaveValue('3');
+    expect(screen.getByLabelText('Vertical scale')).toHaveValue(3);
   });
 
   it('arms the brush as a topo-map mode and disarms when the screen closes', async () => {

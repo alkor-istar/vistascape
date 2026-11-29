@@ -61,10 +61,10 @@ describe('Tree screen', () => {
     renderWithTheme(<TreeScreen />);
     expect(screen.getByText('Types, sizes and leaves')).toBeInTheDocument();
     expect(screen.getByText('Tree colours')).toBeInTheDocument();
-    expect(screen.getByLabelText('Average tree size')).toHaveValue('35');
-    expect(screen.getByLabelText('Average tree density')).toHaveValue('50');
-    expect(screen.getByLabelText('3D branch bending')).toHaveValue('50');
-    expect(screen.getByLabelText('Tree line')).toHaveValue('908');
+    expect(screen.getByLabelText('Average tree size')).toHaveValue(35);
+    expect(screen.getByLabelText('Average tree density')).toHaveValue(50);
+    expect(screen.getByLabelText('3D branch bending')).toHaveValue(50);
+    expect(screen.getByLabelText('Tree line')).toHaveValue(908);
   });
 
   it('writes only the trees flag, keeping the zone type lists', async () => {
@@ -157,8 +157,8 @@ describe('Tree screen', () => {
       'aria-pressed',
       'false',
     );
-    expect(within(dialog).getByLabelText('Mean size')).toHaveValue('35');
-    expect(within(dialog).getByLabelText('Mean density')).toHaveValue('50');
+    expect(within(dialog).getByLabelText('Mean size')).toHaveValue(35);
+    expect(within(dialog).getByLabelText('Mean density')).toHaveValue(50);
   });
 
   it('rescales the sizes and densities from the dialog means on OK (TR14)', async () => {
@@ -173,17 +173,17 @@ describe('Tree screen', () => {
     const meanSize = within(dialog).getByLabelText('Mean size');
     await user.clear(meanSize);
     await user.type(meanSize, '50{Enter}');
-    expect(within(dialog).getByLabelText('Palm size')).toHaveValue('50');
-    expect(within(dialog).getByLabelText('Oak size')).toHaveValue('36');
-    expect(within(dialog).getByLabelText('Cactus size')).toHaveValue('29');
-    expect(within(dialog).getByLabelText('Pine size')).toHaveValue('86');
+    expect(within(dialog).getByLabelText('Palm size')).toHaveValue(50);
+    expect(within(dialog).getByLabelText('Oak size')).toHaveValue(36);
+    expect(within(dialog).getByLabelText('Cactus size')).toHaveValue(29);
+    expect(within(dialog).getByLabelText('Pine size')).toHaveValue(86);
     expect(settings().tree_size).toEqual([35, 25, 20, 60]);
 
     // The density mean is independent: 50 -> 80 gives four 80s.
     const meanDensity = within(dialog).getByLabelText('Mean density');
     await user.clear(meanDensity);
     await user.type(meanDensity, '80{Enter}');
-    expect(within(dialog).getByLabelText('Zone 1 density')).toHaveValue('80');
+    expect(within(dialog).getByLabelText('Zone 1 density')).toHaveValue(80);
     expect(settings().tree_density).toEqual([50, 50, 50, 50]);
 
     await user.click(within(dialog).getByRole('button', { name: 'OK' }));

@@ -1,5 +1,13 @@
-import { useId, useRef, useState } from 'react';
-import { TextInput } from 'react95';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+} from 'react';
+import { NumberInput } from 'react95';
 import styled from 'styled-components';
 
 const Wrap = styled.div`
@@ -7,6 +15,37 @@ const Wrap = styled.div`
   align-items: center;
   gap: 4px;
   min-width: 0;
+`;
+
+/**
+ * react95 hard-codes these sizes. The CSS variables let `NumberField` resize
+ * the control without passing extra props through `NumberInput`'s wrapper.
+ */
+const DEFAULT_HEIGHT = 26;
+const DEFAULT_FONT_SIZE = 12;
+const DEFAULT_STEPPER_WIDTH = 18;
+const DEFAULT_INPUT_PADDING = 4;
+const STEPPER_GAP = 2;
+const WHEEL_STEP_PX = 100;
+
+const StyledNumberInput = styled(NumberInput)`
+  input {
+    font-size: var(--nf-font-size, 1rem);
+    min-height: calc(var(--nf-height, 36px) - 9px);
+    padding: 0 var(--nf-padding-x, 8px);
+  }
+
+  > div:first-child {
+    min-height: var(--nf-height, 36px);
+  }
+
+  > div:last-child {
+    height: var(--nf-height, 36px);
+  }
+
+  button {
+    width: var(--nf-stepper-width, 30px);
+  }
 `;
 
 const Unit = styled.span`
@@ -65,7 +104,16 @@ export interface NumberFieldProps {
   disabled?: boolean;
   id?: string;
   ariaLabel?: string;
+  /** Width of the editable text area, excluding the step buttons. */
   width?: number | string;
+  /** Overall control height in pixels; defaults to react95's 36. */
+  height?: number;
+  /** Text font size in pixels; defaults to react95's 16. */
+  fontSize?: number;
+  /** Width of each ▼/▲ step button in pixels; defaults to react95's 30. */
+  stepperWidth?: number;
+  /** Horizontal padding inside the text area in pixels; defaults to 8. */
+  inputPadding?: number;
   className?: string;
 }
 
@@ -73,6 +121,14 @@ export interface NumberFieldProps {
  * Numeric input that commits on Enter/blur (port-plan §6). Typing is never
  * destructive: an invalid or out-of-range draft is clamped on commit and
  * reverted on Escape.
+ *
+ * Built on react95's `NumberInput` so the field has its own step buttons.
+ * The mouse wheel steps the value while the pointer is over the field; its
+ * listener is non-passive so hovering the field does not scroll the panel.
+ *
+ * `width` sizes the text area itself; `height`, `fontSize`, `stepperWidth`
+ * and `inputPadding` resize the rest of the control. For a compact field:
+ * `<NumberField height={28} fontSize={12} stepperWidth={22} width={56} />`.
  *
  * The displayed text is derived from `value` whenever the field is not being
  * edited, so an external change (undo, another panel) is always reflected
@@ -90,6 +146,10 @@ export function NumberField({
   id,
   ariaLabel,
   width = 72,
+  height = DEFAULT_HEIGHT,
+  fontSize = DEFAULT_FONT_SIZE,
+  stepperWidth = DEFAULT_STEPPER_WIDTH,
+  inputPadding = DEFAULT_INPUT_PADDING,
   className,
 }: NumberFieldProps) {
   const autoId = useId();
@@ -97,9 +157,12 @@ export function NumberField({
   const digits = precision ?? precisionForStep(step);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
-  const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   /** Set by Escape so the blur that follows does not commit the draft. */
   const cancelBlurRef = useRef(false);
+  /** Set by Enter so the blur commit that follows is not a second commit. */
+  const skipBlurCommitRef = useRef(false);
 
   const shown = editing ? draft : formatNumber(value, digits);
 
@@ -110,55 +173,182 @@ export function NumberField({
     if (next !== value) onChange(next);
   };
 
-  const nudge = (direction: 1 | -1, multiplier: number) => {
-    const delta = (step ?? 1) * multiplier * direction;
-    const next = clamp(roundToPrecision(value + delta, digits), min, max);
-    if (editing) setDraft(formatNumber(next, digits));
-    if (next !== value) onChange(next);
+  /**
+   * react95 keeps `min`/`max`/`id`/ARIA props on its wrapper. Put the ones that
+   * belong on the control itself there, where labels and assistive tech find
+   * them.
+   */
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    input.id = inputId;
+    input.setAttribute('role', 'spinbutton');
+    input.setAttribute('inputmode', 'decimal');
+    if (ariaLabel) input.setAttribute('aria-label', ariaLabel);
+    else input.removeAttribute('aria-label');
+    input.setAttribute('aria-valuenow', String(value));
+    if (min !== undefined) input.setAttribute('aria-valuemin', String(min));
+    else input.removeAttribute('aria-valuemin');
+    if (max !== undefined) input.setAttribute('aria-valuemax', String(max));
+    else input.removeAttribute('aria-valuemax');
+    if (min !== undefined) input.setAttribute('min', String(min));
+    else input.removeAttribute('min');
+    if (max !== undefined) input.setAttribute('max', String(max));
+    else input.removeAttribute('max');
+    input.setAttribute('step', String(step ?? 1));
+
+    // react95's two step buttons are unnamed, and the accessibility audit
+    // treats every button as a control. Name them from the field's label.
+    const labelledBy = Array.from(input.labels ?? [])
+      .map((label) => label.textContent?.trim() ?? '')
+      .filter(Boolean)
+      .join(' ');
+    const fieldLabel = ariaLabel?.trim() || labelledBy;
+    const prefix = fieldLabel ? `${fieldLabel}: ` : '';
+    const increment = wrapRef.current?.querySelector('button[data-testid="increment"]');
+    const decrement = wrapRef.current?.querySelector('button[data-testid="decrement"]');
+    increment?.setAttribute('aria-label', `${prefix}Increase`);
+    decrement?.setAttribute('aria-label', `${prefix}Decrease`);
+  }, [ariaLabel, inputId, max, min, step, value]);
+
+  const nudge = useCallback(
+    (direction: 1 | -1, multiplier: number) => {
+      const parsedDraft = Number.parseFloat(draft.replace(',', '.'));
+      const base = editing && Number.isFinite(parsedDraft) ? parsedDraft : value;
+      const delta = (step ?? 1) * multiplier * direction;
+      const next = clamp(roundToPrecision(base + delta, digits), min, max);
+      if (editing) setDraft(formatNumber(next, digits));
+      if (next !== value) onChange(next);
+    },
+    [digits, draft, editing, max, min, onChange, step, value],
+  );
+
+  // Keep the wheel handler stable while using the latest value/step props.
+  const nudgeRef = useRef(nudge);
+  useEffect(() => {
+    nudgeRef.current = nudge;
+  }, [nudge]);
+
+  useEffect(() => {
+    const element = wrapRef.current;
+    if (!element || disabled) return undefined;
+
+    let accumulated = 0;
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY === 0) return;
+      event.preventDefault();
+
+      const multiplier = event.shiftKey ? 10 : event.altKey ? 0.1 : 1;
+      // Firefox reports lines/pages instead of pixels; one event is one step.
+      if (event.deltaMode !== 0) {
+        nudgeRef.current(event.deltaY < 0 ? 1 : -1, multiplier);
+        return;
+      }
+
+      accumulated += event.deltaY;
+      while (Math.abs(accumulated) >= WHEEL_STEP_PX) {
+        const direction = accumulated < 0 ? 1 : -1;
+        nudgeRef.current(direction, multiplier);
+        accumulated += direction * WHEEL_STEP_PX;
+      }
+    };
+
+    element.addEventListener('wheel', onWheel, { passive: false });
+    return () => element.removeEventListener('wheel', onWheel);
+  }, [disabled]);
+
+  // react95's step buttons calculate from its `value` prop, which is a
+  // formatted string while editing. Route them through `nudge` instead, so
+  // they honour this field's step, precision, clamping and draft.
+  const handleStepperClick = (event: MouseEvent<HTMLDivElement>) => {
+    const button = (event.target as HTMLElement).closest('button[data-testid]');
+    const purpose = button?.getAttribute('data-testid');
+    if (purpose !== 'increment' && purpose !== 'decrement') return;
+    event.preventDefault();
+    event.stopPropagation();
+    nudge(purpose === 'increment' ? 1 : -1, 1);
   };
 
+  // Listen natively so both real typing and programmatic `change` events
+  // (used by callers/tests) update the draft. React's synthetic change does
+  // not bubble reliably to a wrapper around react95's input.
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return undefined;
+    const updateDraft = () => {
+      setEditing(true);
+      setDraft(input.value);
+    };
+    input.addEventListener('input', updateDraft);
+    input.addEventListener('change', updateDraft);
+    return () => {
+      input.removeEventListener('input', updateDraft);
+      input.removeEventListener('change', updateDraft);
+    };
+  }, []);
+
   return (
-    <Wrap className={className}>
-      <TextInput
-        ref={inputRef}
-        id={inputId}
-        aria-label={ariaLabel}
-        role="spinbutton"
-        aria-valuenow={value}
-        aria-valuemin={min}
-        aria-valuemax={max}
-        inputMode="decimal"
-        disabled={disabled}
-        value={shown}
-        style={{ width, fontVariantNumeric: 'tabular-nums' }}
-        onFocus={() => {
-          setDraft(formatNumber(value, digits));
-          setEditing(true);
-        }}
-        onChange={(event) => setDraft(event.currentTarget.value)}
-        onBlur={(event) => {
-          const cancelled = cancelBlurRef.current;
-          cancelBlurRef.current = false;
+    <Wrap
+      ref={wrapRef}
+      className={className}
+      style={
+        {
+          '--nf-height': `${height}px`,
+          '--nf-font-size': `${fontSize}px`,
+          '--nf-stepper-width': `${stepperWidth}px`,
+          '--nf-padding-x': `${inputPadding}px`,
+        } as CSSProperties
+      }
+      onFocus={(event) => {
+        if (event.target !== inputRef.current) return;
+        cancelBlurRef.current = false;
+        skipBlurCommitRef.current = false;
+        setDraft(formatNumber(value, digits));
+        setEditing(true);
+      }}
+      onBlur={(event) => {
+        if (event.target !== inputRef.current) return;
+        cancelBlurRef.current = false;
+        skipBlurCommitRef.current = false;
+        setEditing(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.target !== inputRef.current) return;
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          skipBlurCommitRef.current = true;
+          if (inputRef.current) commit(inputRef.current.value);
           setEditing(false);
-          if (!cancelled) commit(event.currentTarget.value);
+          inputRef.current?.blur();
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          cancelBlurRef.current = true;
+          setEditing(false);
+          inputRef.current?.blur();
+        } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+          event.preventDefault();
+          const direction = event.key === 'ArrowUp' ? 1 : -1;
+          const multiplier = event.shiftKey ? 10 : event.altKey ? 0.1 : 1;
+          nudge(direction, multiplier);
+        }
+      }}
+      onClickCapture={handleStepperClick}
+    >
+      <StyledNumberInput
+        ref={inputRef}
+        /* react95 types this as a number, but the formatted text keeps drafts
+           such as "2." intact while typing. It is only ever read back as text. */
+        value={shown as unknown as number}
+        onChange={(next) => {
+          if (cancelBlurRef.current || skipBlurCommitRef.current) return;
+          commit(String(next));
         }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            commit(event.currentTarget.value);
-            inputRef.current?.blur();
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            cancelBlurRef.current = true;
-            setEditing(false);
-            inputRef.current?.blur();
-          } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-            event.preventDefault();
-            const direction = event.key === 'ArrowUp' ? 1 : -1;
-            const multiplier = event.shiftKey ? 10 : event.altKey ? 0.1 : 1;
-            nudge(direction, multiplier);
-          }
-        }}
+        min={min}
+        max={max}
+        step={step}
+        disabled={disabled}
+        width={typeof width === 'number' ? width + stepperWidth + STEPPER_GAP : width}
+        style={{ fontVariantNumeric: 'tabular-nums' }}
       />
       {unit ? <Unit aria-hidden>{unit}</Unit> : null}
     </Wrap>

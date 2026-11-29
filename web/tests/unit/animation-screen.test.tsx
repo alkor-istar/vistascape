@@ -164,8 +164,8 @@ describe('frame source and range', () => {
 
     const start = screen.getByLabelText('Start frame');
     const end = screen.getByLabelText('End frame');
-    expect(start).toHaveValue('0');
-    expect(end).toHaveValue('4');
+    expect(start).toHaveValue(0);
+    expect(end).toHaveValue(4);
 
     await user.clear(start);
     await user.type(start, '2{Enter}');
@@ -174,7 +174,7 @@ describe('frame source and range', () => {
     // An end past the last point is clamped to M−1.
     await user.clear(end);
     await user.type(end, '9{Enter}');
-    expect(end).toHaveValue('4');
+    expect(end).toHaveValue(4);
 
     // Start after end: validation, not a silent clamp.
     await user.clear(end);

@@ -111,7 +111,7 @@ describe('Sky screen', () => {
     document.settings.haze = 2300;
     useSceneStore.getState().replaceDocument(document);
     renderWithTheme(<SkyScreen />);
-    expect(screen.getByLabelText('Haze density')).toHaveValue('2300');
+    expect(screen.getByLabelText('Haze density')).toHaveValue(2300);
     expect(settings().haze).toBe(2300);
   });
 

@@ -307,7 +307,7 @@ describe('path settings', () => {
     expect(screen.getByTestId('path-speed-mps')).toHaveTextContent('450.0 m/s at 15 fps');
 
     const speed = screen.getByLabelText('Speed');
-    expect(speed).toHaveValue('3000');
+    expect(speed).toHaveValue(3000);
     await user.clear(speed);
     await user.type(speed, '1500{Enter}');
     expect(pathSetting(path(), 'speed')).toBe(1500);

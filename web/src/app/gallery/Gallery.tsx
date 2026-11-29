@@ -94,7 +94,27 @@ export function Gallery() {
               unit="mm"
             />
           </Field>
-          <Caption>NumberField commits on Enter/blur; arrows step, Shift ×10, Alt ×0.1.</Caption>
+          <Field label="Compact" inline htmlFor="g-compact">
+            <NumberField
+              id="g-compact"
+              value={haze}
+              onChange={setHaze}
+              min={0}
+              max={100}
+              step={1}
+              unit="%"
+              width={56}
+              height={28}
+              fontSize={12}
+              stepperWidth={22}
+              inputPadding={5}
+            />
+          </Field>
+          <Caption>
+            NumberField commits on Enter/blur; arrows or the step buttons step, the mouse wheel
+            steps while hovering, Shift ×10, Alt ×0.1. Compact uses height 28, font 12, steppers 22,
+            text 56.
+          </Caption>
         </Stack>
       </Panel>
 

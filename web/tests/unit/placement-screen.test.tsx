@@ -236,7 +236,7 @@ describe('the selected object rotation (O8)', () => {
     renderWithTheme(<PlacementScreen />);
 
     const field = screen.getByLabelText('Object rotation');
-    expect(field).toHaveValue('0');
+    expect(field).toHaveValue(0);
 
     fireEvent.focus(field);
     fireEvent.change(field, { target: { value: '45' } });

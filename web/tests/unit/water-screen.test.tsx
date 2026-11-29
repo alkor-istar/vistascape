@@ -226,7 +226,7 @@ describe('water tool prompts (D7 §6.1)', () => {
     expect(useUiStore.getState().placement).toBe('none');
     const input = await screen.findByLabelText('Desired lake level');
     // The sunk height at the click: 300 - 100.
-    expect(input).toHaveValue('200');
+    expect(input).toHaveValue(200);
     await user.clear(input);
     await user.type(input, '250{Enter}');
     await user.click(screen.getByRole('button', { name: 'OK' }));

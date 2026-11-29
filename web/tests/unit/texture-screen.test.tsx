@@ -166,12 +166,12 @@ describe('Texture screen controls (features/texture.md)', () => {
     renderWithTheme(<TextureScreen />);
 
     const large = screen.getByLabelText('Large scale roughness');
-    expect(large).toHaveValue('100');
+    expect(large).toHaveValue(100);
     await user.clear(large);
     await user.type(large, '120{Enter}');
 
     const small = screen.getByLabelText('Small scale roughness');
-    expect(small).toHaveValue('50');
+    expect(small).toHaveValue(50);
     await user.clear(small);
     await user.type(small, '70{Enter}');
 
@@ -387,7 +387,7 @@ describe('texture picker (features/texture.md dialogs)', () => {
     await user.click(screen.getByRole('button', { name: 'Ground texture maps' }));
     let dialog = screen.getByRole('dialog');
     const deformation = within(dialog).getByLabelText('Snow 4 deformation');
-    expect(deformation).toHaveValue('100');
+    expect(deformation).toHaveValue(100);
     await user.clear(deformation);
     await user.type(deformation, '40{Enter}');
     expect(textureRefOf(textures(), 0x2d)?.deformation).toBe(40);

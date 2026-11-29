@@ -75,7 +75,7 @@ export function AxisFields({
             min={-POSITION_LIMIT}
             max={POSITION_LIMIT}
             step={1}
-            precision={2}
+            precision={0}
             disabled={disabledAxes[index] ?? false}
             ariaLabel={`${ariaLabel} ${label}`}
             width="100%"

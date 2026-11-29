@@ -213,7 +213,7 @@ describe('Image screen size and output (features/image.md)', () => {
     expect(settings().image_supersample).toBe(4);
 
     const quality = screen.getByLabelText('JPEG quality');
-    expect(quality).toHaveValue('90');
+    expect(quality).toHaveValue(90);
     await user.clear(quality);
     await user.type(quality, '75{Enter}');
     expect(settings().jpeg_quality).toBe(75);
@@ -225,7 +225,7 @@ describe('Image screen size and output (features/image.md)', () => {
 
     expect(settings().pixel_dither).toEqual([100, 2]);
     const amount = screen.getByLabelText('Pixel dithering');
-    expect(amount).toHaveValue('100');
+    expect(amount).toHaveValue(100);
     await user.clear(amount);
     await user.type(amount, '40{Enter}');
     expect(settings().pixel_dither).toEqual([40, 2]);
@@ -245,7 +245,7 @@ describe('Image screen size and output (features/image.md)', () => {
     expect(settings().screen_redraw).toBe(0);
 
     const rate = screen.getByLabelText('Redraw interval');
-    expect(rate).toHaveValue('5');
+    expect(rate).toHaveValue(5);
     await user.clear(rate);
     await user.type(rate, '12{Enter}');
     expect(settings().redraw_rate).toBe(12);

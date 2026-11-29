@@ -245,6 +245,10 @@ syntax and the command groups.
 | Right-click / `Escape` | Topo map | Finish node placement or end the active map tool. |
 | `Shift`+click | Save Targa | Ask whether to use run-length compression. |
 
+Over a number field, the mouse wheel steps the value while the pointer is over
+it (`Shift` ×10, `Alt` ×0.1). The field's ▲/▼ buttons do the same, and both
+honour the field's step and range.
+
 Help ▸ Keyboard Shortcuts shows the same list, generated from the app's
 shortcut registry.
 
