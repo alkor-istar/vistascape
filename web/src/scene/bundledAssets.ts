@@ -65,9 +65,9 @@ export async function fetchBundledTexture(file: string): Promise<Uint8Array> {
 }
 
 /**
- * The default map for each textured colour slot, so a new scene renders with
- * the bundled library instead of flat colour. Slots follow
- * `screens/texture/textureSlots.ts`.
+ * A suggested bundled map for each textured colour slot. New scenes are left
+ * untextured (flat colour, like the reference port); this table is the set a
+ * user can pick from, and slots follow `screens/texture/textureSlots.ts`.
  */
 export const DEFAULT_TEXTURE_SLOTS: readonly { slot: number; name: string }[] = [
   // Ground: snow, bare, under-tree and cliff bands.

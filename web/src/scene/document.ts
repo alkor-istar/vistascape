@@ -24,7 +24,6 @@ import {
   type ColorAttributes,
   type SceneSettings,
 } from './schema.gen';
-import { DEFAULT_TEXTURE_SLOTS, bundledTexture } from './bundledAssets';
 import {
   GRID_SIZES,
   gridSizeFor,
@@ -409,24 +408,6 @@ export function defaultSettings(): SceneSettings {
   return structuredClone(SCENE_DEFAULTS);
 }
 
-/** The bundled maps every new scene starts with. */
-export function defaultTextures(): TextureRef[] {
-  return DEFAULT_TEXTURE_SLOTS.flatMap(({ slot, name }) => {
-    const asset = bundledTexture(name);
-    if (!asset) return [];
-    return [
-      {
-        slot,
-        name,
-        blobId: null,
-        width: asset.width,
-        height: asset.height,
-        deformation: 100,
-      },
-    ];
-  });
-}
-
 /**
  * The compiled-in default document: catalog defaults plus a generated fractal
  * landscape whose parameters come from the settings. The grid itself is
@@ -449,7 +430,9 @@ export function createDefaultDocument(): SceneDocument {
     paints: [],
     trees: { zoneLists: zoneListsFor(settings.tree_zone_types) },
     path: { settingsWords: [...DEFAULT_PATH_SETTINGS_WORDS], nodes: [] },
-    textures: defaultTextures(),
+    // A new scene starts untextured: the renderer falls back to the colour
+    // slots, exactly like the reference port (bundled maps are opt-in).
+    textures: [],
     cloudPatternBlobId: null,
     images: { background: null, foreground: null },
     importV4s: null,
