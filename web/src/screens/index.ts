@@ -22,7 +22,8 @@ import { WaterScreen } from './WaterScreen';
 /**
  * The renderer's 18 Select-panel screens (docs/user-guide.md).
  * Five of them are not tabs: Topo/Preview are the workspace panels, Render is a
- * toolbar button, Display and VR Control are dropped (port-plan §6).
+ * toolbar button, Display and VR Control are dropped (port-plan §6). The Render
+ * tab family is named after that button; it does not contain the Render screen.
  */
 export type ScreenId =
   | 'topo'
@@ -56,13 +57,13 @@ export const screenDefinitions: Record<ScreenId, ScreenDefinition> = {
   camera: { id: 'camera', label: 'Camera', component: CameraScreen },
   light: { id: 'light', label: 'Light', component: LightScreen },
   sky: { id: 'sky', label: 'Sky', component: SkyScreen },
-  terrain: { id: 'terrain', label: 'Terrain', component: TerrainScreen },
+  terrain: { id: 'terrain', label: 'Mountains', component: TerrainScreen },
   water: { id: 'water', label: 'Water', component: WaterScreen },
   tree: { id: 'tree', label: 'Tree', component: TreeScreen },
   texture: { id: 'texture', label: 'Texture', component: TextureScreen },
   manipulation: { id: 'manipulation', label: 'Manipulation', component: ManipulationScreen },
   creation: { id: 'creation', label: 'Creation', component: CreationScreen },
-  placement: { id: 'placement', label: 'Placement', component: PlacementScreen },
+  placement: { id: 'placement', label: 'Objects', component: PlacementScreen },
   image: { id: 'image', label: 'Image', component: ImageScreen },
   'vr-control': { id: 'vr-control', label: 'VR Control', component: VrControlScreen },
   path: { id: 'path', label: 'Path', component: PathScreen },
@@ -79,10 +80,13 @@ export interface ScreenGroup {
 
 /** Right-column tab groups (port-plan §6 "Screens → panels"). */
 export const screenGroups: readonly ScreenGroup[] = [
-  { id: 'view', label: 'View', screens: ['camera', 'light', 'sky', 'image'] },
-  { id: 'landscape', label: 'Landscape', screens: ['terrain', 'water', 'tree', 'texture'] },
-  { id: 'edit', label: 'Edit', screens: ['creation', 'manipulation', 'placement'] },
-  { id: 'animate', label: 'Animate', screens: ['path', 'animation'] },
+  { id: 'terrain', label: 'Terrain', screens: ['creation', 'manipulation', 'terrain', 'water'] },
+  {
+    id: 'landscape',
+    label: 'Landscape',
+    screens: ['tree', 'texture', 'light', 'sky', 'placement'],
+  },
+  { id: 'render', label: 'Render', screens: ['camera', 'image', 'path', 'animation'] },
 ];
 
 /** Every screen that appears as a tab, in tab order. */

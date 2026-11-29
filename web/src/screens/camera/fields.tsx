@@ -31,6 +31,19 @@ const AxisRow = styled.div`
   min-width: 0;
 `;
 
+/**
+ * A numeric control with a readout under it. Stacked rather than placed beside
+ * the field so the readout cannot widen the inline field's control column and
+ * steal room from the label.
+ */
+export const FieldStack = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+`;
+
 const AxisCell = styled.div`
   display: flex;
   align-items: center;
@@ -78,7 +91,8 @@ export function AxisFields({
             precision={0}
             disabled={disabledAxes[index] ?? false}
             ariaLabel={`${ariaLabel} ${label}`}
-            width="100%"
+            width="90%"
+            unitWidth={0}
           />
         </AxisCell>
       ))}

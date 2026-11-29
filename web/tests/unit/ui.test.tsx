@@ -201,6 +201,22 @@ describe('NumberField', () => {
     expect(wrap.style.getPropertyValue('--nf-padding-x')).toBe('4px');
   });
 
+  it('always reserves a fixed unit slot, even with no unit', () => {
+    const { container } = renderWithTheme(<NumberField value={5} onChange={() => undefined} />);
+    const wrap = container.firstElementChild as HTMLElement;
+    expect(wrap.style.getPropertyValue('--nf-unit-width')).toBe('2em');
+    const slot = wrap.lastElementChild as HTMLElement;
+    expect(slot.tagName).toBe('SPAN');
+    expect(slot).toBeEmptyDOMElement();
+    expect(slot).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('lets a field override the reserved unit width', () => {
+    renderWithTheme(<NumberField value={5} onChange={() => undefined} unit="mm" unitWidth={28} />);
+    const slot = screen.getByText('mm');
+    expect(slot.parentElement?.style.getPropertyValue('--nf-unit-width')).toBe('28px');
+  });
+
   it('shows the unit and formats to the step precision', () => {
     renderWithTheme(<NumberField value={12.5} onChange={() => undefined} step={0.01} unit="m" />);
     expect(screen.getByRole('spinbutton')).toHaveValue(12.5);

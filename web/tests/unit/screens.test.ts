@@ -47,33 +47,28 @@ describe('screen registry', () => {
     }
   });
 
-  it('groups the 13 tabbed screens into four tab families', () => {
-    expect(screenGroups.map((group) => group.label)).toEqual([
-      'View',
-      'Landscape',
-      'Edit',
-      'Animate',
-    ]);
+  it('groups the 13 tabbed screens into three tab families', () => {
+    expect(screenGroups.map((group) => group.label)).toEqual(['Terrain', 'Landscape', 'Render']);
     expect(tabbedScreenIds).toHaveLength(13);
     expect(new Set(tabbedScreenIds).size).toBe(13);
     expect(tabbedScreenIds).toEqual([
-      'camera',
-      'light',
-      'sky',
-      'image',
+      'creation',
+      'manipulation',
       'terrain',
       'water',
       'tree',
       'texture',
-      'creation',
-      'manipulation',
+      'light',
+      'sky',
       'placement',
+      'camera',
+      'image',
       'path',
       'animation',
     ]);
   });
 
-  it('keeps Topo, Preview, Display, VR Control and Render out of the tabs', () => {
+  it('keeps the Topo, Preview, Display, VR Control and Render screens out of the tabs', () => {
     for (const id of ['topo', 'preview', 'display', 'vr-control', 'render'] as const) {
       expect(isTabbedScreen(id)).toBe(false);
     }

@@ -32,7 +32,7 @@ export interface RightColumnProps {
 }
 
 /**
- * Right column: the renderer's 18 Select-panel screens, grouped into four tab
+ * Right column: the renderer's 18 Select-panel screens, grouped into three tab
  * families (port-plan §6).
  */
 export function RightColumn({ group, screenId, onGroupChange, onScreenChange }: RightColumnProps) {

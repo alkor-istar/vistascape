@@ -4,9 +4,12 @@ import styled from 'styled-components';
 
 const Row = styled.div<{ $inline: boolean }>`
   display: grid;
-  grid-template-columns: ${({ $inline }) => ($inline ? 'minmax(0, 1fr) minmax(0, 1.2fr)' : '1fr')};
+  /* Inline: the label takes every pixel the control does not need, and the
+     control sits flush right, so a long label is not clipped by a fixed
+     control column. */
+  grid-template-columns: ${({ $inline }) => ($inline ? 'minmax(0, 1fr) auto' : '1fr')};
   align-items: center;
-  gap: ${({ $inline }) => ($inline ? '8px' : '2px')};
+  gap: ${({ $inline }) => ($inline ? '4px' : '2px')};
   min-width: 0;
 `;
 
@@ -40,8 +43,9 @@ const Help = styled.span`
   flex: none;
 `;
 
-const Control = styled.div`
+const Control = styled.div<{ $inline: boolean }>`
   min-width: 0;
+  ${({ $inline }) => ($inline ? 'justify-self: end;' : '')}
 `;
 
 export interface FieldProps {
@@ -74,7 +78,7 @@ export function Field({ label, help, htmlFor, inline = false, className, childre
           </Tooltip>
         ) : null}
       </LabelRow>
-      <Control>{children}</Control>
+      <Control $inline={inline}>{children}</Control>
     </Row>
   );
 }

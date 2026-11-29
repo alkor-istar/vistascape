@@ -15,10 +15,9 @@ quality, window and help commands.
    landscape). If the current scene has unsaved edits, the app asks first.
 2. The **Topo** panel shows the elevation grid from above, with the camera
    marker and the view wedge. The **3D view** shows the current camera.
-3. Open a screen tab to edit a group of settings. The groups are **View**
-   (Camera, Light, Sky, Image), **Landscape** (Terrain, Water, Tree, Texture),
-   **Edit** (Creation, Manipulation, Placement) and **Animate** (Path,
-   Animation).
+3. Open a screen tab to edit a group of settings. The groups are **Terrain**
+   (Creation, Manipulation, Mountains, Water), **Landscape** (Tree, Texture,
+   Light, Sky, Objects) and **Render** (Camera, Image, Path, Animation).
 4. Press **Render** (bottom of the topo panel or the Render screen) to produce
    a full-size image. The result opens in the image window, where it can be
    saved.

@@ -25,6 +25,7 @@ const DEFAULT_HEIGHT = 26;
 const DEFAULT_FONT_SIZE = 12;
 const DEFAULT_STEPPER_WIDTH = 18;
 const DEFAULT_INPUT_PADDING = 4;
+const DEFAULT_UNIT_WIDTH = '2em';
 const STEPPER_GAP = 2;
 const WHEEL_STEP_PX = 100;
 
@@ -53,6 +54,7 @@ const Unit = styled.span`
   font-size: 11px;
   white-space: nowrap;
   flex: none;
+  min-width: var(--nf-unit-width, 2em);
 `;
 
 /** Decimals implied by a step: 1 → 0, 0.5 → 1, 0.01 → 2. */
@@ -114,6 +116,8 @@ export interface NumberFieldProps {
   stepperWidth?: number;
   /** Horizontal padding inside the text area in pixels; defaults to 8. */
   inputPadding?: number;
+  /** Minimum width reserved for the unit suffix; defaults to `2em`. */
+  unitWidth?: number | string;
   className?: string;
 }
 
@@ -150,6 +154,7 @@ export function NumberField({
   fontSize = DEFAULT_FONT_SIZE,
   stepperWidth = DEFAULT_STEPPER_WIDTH,
   inputPadding = DEFAULT_INPUT_PADDING,
+  unitWidth = DEFAULT_UNIT_WIDTH,
   className,
 }: NumberFieldProps) {
   const autoId = useId();
@@ -297,6 +302,7 @@ export function NumberField({
           '--nf-font-size': `${fontSize}px`,
           '--nf-stepper-width': `${stepperWidth}px`,
           '--nf-padding-x': `${inputPadding}px`,
+          '--nf-unit-width': typeof unitWidth === 'number' ? `${unitWidth}px` : unitWidth,
         } as CSSProperties
       }
       onFocus={(event) => {
@@ -350,7 +356,7 @@ export function NumberField({
         width={typeof width === 'number' ? width + stepperWidth + STEPPER_GAP : width}
         style={{ fontVariantNumeric: 'tabular-nums' }}
       />
-      {unit ? <Unit aria-hidden>{unit}</Unit> : null}
+      <Unit aria-hidden>{unit ?? ''}</Unit>
     </Wrap>
   );
 }

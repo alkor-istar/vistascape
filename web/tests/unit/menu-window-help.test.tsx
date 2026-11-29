@@ -79,11 +79,24 @@ describe('Window menu (S1)', { timeout: 20000 }, () => {
 
     await choose('Window', 'Next');
     await waitFor(() =>
-      expect(screen.getByRole('tab', { name: 'Light' })).toHaveAttribute('aria-selected', 'true'),
+      expect(screen.getByRole('tab', { name: 'Image' })).toHaveAttribute('aria-selected', 'true'),
     );
 
-    // Camera is first, so Previous wraps to the last tab (Animation).
     await choose('Window', 'Previous');
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Camera' })).toHaveAttribute('aria-selected', 'true'),
+    );
+
+    // Camera is tenth, so four Next commands wrap to the first tab (Creation).
+    for (let step = 0; step < 4; step += 1) await choose('Window', 'Next');
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Creation' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    );
+
+    // Previous wraps backwards to the last tab (Animation).
     await choose('Window', 'Previous');
     await waitFor(() =>
       expect(screen.getByRole('tab', { name: 'Animation' })).toHaveAttribute(

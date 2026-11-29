@@ -35,7 +35,14 @@ import {
   type CameraField,
   type SettingsPatch,
 } from './camera/edits';
-import { AxisFields, LensButtons, PlaceButtons, Row, ViewSummary } from './camera/fields';
+import {
+  AxisFields,
+  FieldStack,
+  LensButtons,
+  PlaceButtons,
+  Row,
+  ViewSummary,
+} from './camera/fields';
 import { Note } from './shared';
 import { BoundingBoxFields } from './topo/BoundingBoxFields';
 
@@ -131,7 +138,7 @@ export function CameraScreen() {
           inline
           help="Places the camera this many metres above the surface at its X/Y."
         >
-          <Row>
+          <FieldStack>
             <NumberField
               value={settings.camera_height}
               onChange={(value) => {
@@ -149,7 +156,7 @@ export function CameraScreen() {
               ariaLabel="Height above ground"
             />
             {terrain.grid === null ? <Note>needs a landscape</Note> : null}
-          </Row>
+          </FieldStack>
         </Field>
 
         <Field
@@ -216,7 +223,7 @@ export function CameraScreen() {
         </Field>
 
         <Field label="Focal length" inline help="Focal length of the lens.">
-          <Row>
+          <FieldStack>
             <NumberField
               value={readout.focalMm}
               onChange={(value) => apply(withFocalMm(value), 'focal')}
@@ -228,7 +235,7 @@ export function CameraScreen() {
               ariaLabel="Focal length"
             />
             <Note data-testid="focal-fov">FOV {formatFov(readout.fov)}</Note>
-          </Row>
+          </FieldStack>
         </Field>
 
         <LensButtons settings={settings} onSelect={(mm) => apply(withFocalMm(mm))} />
