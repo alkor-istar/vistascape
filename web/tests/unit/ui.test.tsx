@@ -13,6 +13,7 @@ import {
   SelectField,
   SliderField,
   Toggle,
+  Tooltip,
   Vec3Field,
 } from '@/app/ui';
 import { renderWithTheme } from './helpers';
@@ -58,6 +59,39 @@ describe('Field', () => {
       </Field>,
     );
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
+  });
+});
+
+describe('Tooltip', () => {
+  it('shows its text on hover and hides it on leave', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(
+      <Tooltip text="Working samples per side." enterDelay={0}>
+        <button type="button">Help</button>
+      </Tooltip>,
+    );
+
+    await user.hover(screen.getByRole('button', { name: 'Help' }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Working samples per side.');
+    // The tip lives in a body portal, outside the trigger's clipped panel.
+    expect(screen.getByRole('tooltip').parentElement).toBe(document.body);
+
+    await user.unhover(screen.getByRole('button', { name: 'Help' }));
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
+  it('also opens from keyboard focus', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(
+      <Tooltip text="Focused help." enterDelay={0}>
+        <button type="button">Help</button>
+      </Tooltip>,
+    );
+
+    await user.tab();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Focused help.');
+    await user.tab();
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   });
 });
 

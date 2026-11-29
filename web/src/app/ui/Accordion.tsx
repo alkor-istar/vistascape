@@ -33,7 +33,7 @@ const Heading = styled.h2`
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
-  font-size: 12px;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;

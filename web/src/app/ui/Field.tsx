@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
-import { Tooltip } from 'react95';
 import styled from 'styled-components';
+
+import { Tooltip } from './Tooltip';
 
 const Row = styled.div<{ $inline: boolean }>`
   display: grid;
@@ -22,7 +23,7 @@ const LabelRow = styled.div`
 
 const Label = styled.label`
   color: ${({ theme }) => theme.canvasText};
-  font-size: 12px;
+  font-size: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -41,6 +42,10 @@ const Help = styled.span`
   line-height: 1;
   cursor: help;
   flex: none;
+  /* The pixel font's ink sits slightly above its line box; a 1px lift centres
+     the icon on the label's glyphs rather than on the leading. */
+  position: relative;
+  top: -1px;
 `;
 
 const Control = styled.div<{ $inline: boolean }>`
@@ -71,7 +76,7 @@ export function Field({ label, help, htmlFor, inline = false, className, childre
       <LabelRow>
         <Label htmlFor={htmlFor}>{label}</Label>
         {help ? (
-          <Tooltip text={help} position="right" enterDelay={400}>
+          <Tooltip text={help} enterDelay={400}>
             <Help role="img" aria-label={`Help: ${help}`} tabIndex={0}>
               ?
             </Help>

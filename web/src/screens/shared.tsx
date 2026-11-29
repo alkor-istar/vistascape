@@ -33,7 +33,7 @@ export const GroupTitle = styled.span`
 
 export const Note = styled.p`
   margin: 0;
-  font-size: 11px;
+  font-size: 16px;
   line-height: 1.45;
   color: ${({ theme }) => theme.app.textMuted};
 `;

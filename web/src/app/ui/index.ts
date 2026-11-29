@@ -11,6 +11,7 @@ export { SliderField, type SliderFieldProps } from './SliderField';
 export { Stack, stackCss, type StackProps } from './Stack';
 export { TextField, type TextFieldProps } from './TextField';
 export { Toaster, TOAST_DURATION_MS } from './Toaster';
+export { Tooltip, type TooltipProps } from './Tooltip';
 export {
   clearToasts,
   dismissToast,
