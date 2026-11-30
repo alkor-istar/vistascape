@@ -141,6 +141,16 @@ function createTemplate(gl: WebGL2RenderingContext, template: ParsedTemplate): G
 }
 
 /** What one frame's tree draw needs. */
+export interface TreeDrawOptions {
+  /**
+   * Cull and upload the instance buffers but issue no draw call. The shadow
+   * pass prepares the frame's instances this way, draws them into the depth
+   * map with its own program, and the lit pass then redraws the same buffers
+   * (`reused`) — one CPU cull per frame instead of two.
+   */
+  skipDraw?: boolean;
+}
+
 export interface TreeDrawParams {
   camera: Vec3;
   /** Unit forward vector (behind-camera culling when no planes are given). */
@@ -603,7 +613,13 @@ export class TreeRenderer {
   }
 
   /** Draw every visible tree; returns the counters the status bar reports. */
-  draw(program: Program, layer: TreeLayer | null, params: TreeDrawParams): TreeDrawStats {
+  draw(
+    program: Program,
+    layer: TreeLayer | null,
+    params: TreeDrawParams,
+    options: TreeDrawOptions = {},
+  ): TreeDrawStats {
+    const skipDraw = options.skipDraw === true;
     const stats: TreeDrawStats = {
       instances: 0,
       triangles: 0,
@@ -622,8 +638,11 @@ export class TreeRenderer {
     const started = performance.now();
     const gl = this.gl;
     if (this.programKey !== program.key) {
+      // The instance buffers do not depend on the program: only the VAO's
+      // attribute locations do, so rebinding them keeps the frame's cull (and
+      // the uploaded buffers) valid for the next program — the shadow pass's
+      // depth program and the lit program share one frame.
       this.programKey = program.key;
-      this.frameKey = '';
       this.bindAttributes(program);
     }
 
@@ -662,19 +681,7 @@ export class TreeRenderer {
     if (frameKey === this.frameKey && this.lastStats) {
       // Nothing that decides the buckets moved: the instance buffers on the
       // GPU are still this frame's.
-      for (const template of this.templates) {
-        if (template.drawCount === 0) continue;
-        this.bindTemplateUniforms(program, template, params);
-        gl.bindVertexArray(template.vao);
-        gl.drawElementsInstanced(
-          gl.TRIANGLES,
-          template.indexCount,
-          gl.UNSIGNED_INT,
-          0,
-          template.drawCount,
-        );
-      }
-      gl.bindVertexArray(null);
+      if (!skipDraw) this.drawUploaded(program, params);
       return {
         ...this.lastStats,
         reused: true,
@@ -929,8 +936,6 @@ export class TreeRenderer {
       const from = offsets[s]! * floatsPer;
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, scratch.subarray(from, from + n * floatsPer));
       uploaded += n * floatsPer * 4;
-      this.bindTemplateUniforms(program, template, params);
-      gl.drawElementsInstanced(gl.TRIANGLES, template.indexCount, gl.UNSIGNED_INT, 0, n);
       stats.buckets[s] = n;
       stats.instances += n;
       stats.triangles += (template.indexCount / 3) * n;
@@ -943,7 +948,31 @@ export class TreeRenderer {
     stats.cpuMs = finished - started;
     this.frameKey = frameKey;
     this.lastStats = { ...stats, buckets: { ...stats.buckets } };
+    if (!skipDraw) this.drawUploaded(program, params);
     return stats;
+  }
+
+  /**
+   * Draw the instance buffers the last `draw` uploaded, under `program` (the
+   * lit pass and the shadow depth pass both call it, so the frame's cull and
+   * upload are shared).
+   */
+  drawUploaded(program: Program, params: TreeDrawParams): void {
+    if (this.templates.length === 0) return;
+    const gl = this.gl;
+    for (const template of this.templates) {
+      if (template.drawCount === 0) continue;
+      this.bindTemplateUniforms(program, template, params);
+      gl.bindVertexArray(template.vao);
+      gl.drawElementsInstanced(
+        gl.TRIANGLES,
+        template.indexCount,
+        gl.UNSIGNED_INT,
+        0,
+        template.drawCount,
+      );
+    }
+    gl.bindVertexArray(null);
   }
 
   /** Bind the template and instance attributes to the program's locations. */

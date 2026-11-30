@@ -25,6 +25,14 @@ import {
   ATMOSPHERE_VERTEX,
 } from '@/render/shaders/atmosphere';
 import { IMAGE_FRAGMENT, IMAGE_VERTEX } from '@/render/shaders/image';
+import { HOUSE_FRAGMENT, HOUSE_VERTEX } from '@/render/shaders/houses';
+import {
+  HOUSE_SHADOW_VERTEX,
+  SHADOW_DEPTH_FRAGMENT,
+  SHADOW_SAMPLE_GLSL,
+  TERRAIN_SHADOW_VERTEX,
+  TREE_SHADOW_VERTEX,
+} from '@/render/shaders/shadow';
 import {
   SKY_FRAGMENT,
   SKY_VERTEX,
@@ -50,6 +58,13 @@ const SHADERS: Record<string, string> = {
   SKY_FRAGMENT,
   TREE_VERTEX,
   TREE_FRAGMENT,
+  HOUSE_VERTEX,
+  HOUSE_FRAGMENT,
+  SHADOW_SAMPLE_GLSL,
+  SHADOW_DEPTH_FRAGMENT,
+  TERRAIN_SHADOW_VERTEX,
+  TREE_SHADOW_VERTEX,
+  HOUSE_SHADOW_VERTEX,
 };
 
 describe('defineHeader', () => {

@@ -206,6 +206,15 @@ function createHouseTemplate(
 }
 
 /** What one frame's house draw needs. */
+export interface HouseDrawOptions {
+  /**
+   * Cull and upload the instance buffers but issue no draw call: the shadow
+   * depth pass prepares the frame this way and the lit pass redraws the same
+   * buffers (`reused`).
+   */
+  skipDraw?: boolean;
+}
+
 export interface HouseDrawParams {
   camera: Vec3;
   /** Unit forward vector (behind-camera culling when no planes are given). */
@@ -296,7 +305,13 @@ export class HouseRenderer {
   }
 
   /** Draw every visible house; returns the counters the status bar reports. */
-  draw(program: Program, layer: HouseLayer | null, params: HouseDrawParams): HouseDrawStats {
+  draw(
+    program: Program,
+    layer: HouseLayer | null,
+    params: HouseDrawParams,
+    options: HouseDrawOptions = {},
+  ): HouseDrawStats {
+    const skipDraw = options.skipDraw === true;
     const stats: HouseDrawStats = {
       instances: 0,
       triangles: 0,
@@ -307,8 +322,9 @@ export class HouseRenderer {
     if (!layer || layer.count === 0 || this.templates.length === 0) return stats;
     const gl = this.gl;
     if (this.programKey !== program.key) {
+      // Only the VAO's attribute locations are program-dependent: the instance
+      // buffers are shared with the shadow pass's depth program.
       this.programKey = program.key;
-      this.frameKey = '';
       this.bindAttributes(program);
     }
 
@@ -337,19 +353,7 @@ export class HouseRenderer {
     gl.disable(gl.BLEND);
 
     if (frameKey === this.frameKey && this.lastStats) {
-      for (const template of this.templates) {
-        if (template.drawCount === 0) continue;
-        this.bindTemplateUniforms(program, template);
-        gl.bindVertexArray(template.vao);
-        gl.drawElementsInstanced(
-          gl.TRIANGLES,
-          template.indexCount,
-          gl.UNSIGNED_INT,
-          0,
-          template.drawCount,
-        );
-      }
-      gl.bindVertexArray(null);
+      if (!skipDraw) this.drawUploaded(program);
       return { ...this.lastStats, reused: true };
     }
 
@@ -495,8 +499,6 @@ export class HouseRenderer {
         0,
         packedRotations.subarray(from * HOUSE_ROTATION_FLOATS, (from + n) * HOUSE_ROTATION_FLOATS),
       );
-      this.bindTemplateUniforms(program, template);
-      gl.drawElementsInstanced(gl.TRIANGLES, template.indexCount, gl.UNSIGNED_INT, 0, n);
       stats.codes[template.code] = n;
       stats.instances += n;
       stats.triangles += (template.indexCount / 3) * n;
@@ -505,7 +507,30 @@ export class HouseRenderer {
     gl.bindVertexArray(null);
     this.frameKey = frameKey;
     this.lastStats = { ...stats, codes: { ...stats.codes } };
+    if (!skipDraw) this.drawUploaded(program);
     return stats;
+  }
+
+  /**
+   * Draw the instance buffers the last `draw` uploaded, under `program` (the
+   * lit pass and the shadow depth pass both call it).
+   */
+  drawUploaded(program: Program): void {
+    if (this.templates.length === 0) return;
+    const gl = this.gl;
+    for (const template of this.templates) {
+      if (template.drawCount === 0) continue;
+      this.bindTemplateUniforms(program, template);
+      gl.bindVertexArray(template.vao);
+      gl.drawElementsInstanced(
+        gl.TRIANGLES,
+        template.indexCount,
+        gl.UNSIGNED_INT,
+        0,
+        template.drawCount,
+      );
+    }
+    gl.bindVertexArray(null);
   }
 
   /** The gable flag is the only per-template uniform (rule 6's face extents). */

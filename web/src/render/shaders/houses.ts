@@ -37,6 +37,7 @@
  * stamp stay at the cell: only the drawn box turns.
  */
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
+import { SHADOW_SAMPLE_GLSL } from './shadow';
 import { TEXEL_BLEND_GLSL } from './texelBlend';
 
 /**
@@ -286,6 +287,8 @@ uniform vec2 uTexClassSize[4];
 
 ${PER_FRAME_GLSL}
 
+${SHADOW_SAMPLE_GLSL}
+
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragSlot;
 
@@ -371,8 +374,11 @@ void main() {
 
   // The terrain's evaluator (docs/architecture.md rule 2), with rule 5's per-face shade.
   vec3 ambient = floor(m * uAmbient.rgb / 256.0);
-  vec3 diffuse = floor(m * vShade / 256.0) * uLight.rgb / 256.0;
-  vec3 specular = floor(uLight.rgb * spec / 65536.0);
+  // The shadow map (SHADOW_MAPS) attenuates the direct terms only: ambient
+  // stays, and the specular highlight is lost where the sun is blocked.
+  float shadow = shadowVisibility(vWorld);
+  vec3 diffuse = floor(m * vShade / 256.0) * uLight.rgb / 256.0 * shadow;
+  vec3 specular = floor(uLight.rgb * spec / 65536.0) * shadow;
   vec3 v = ambient + diffuse + specular;
 
   // Haze (docs/architecture.md rule 6) — identical to the terrain's.
