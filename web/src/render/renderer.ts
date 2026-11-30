@@ -832,6 +832,12 @@ export class Renderer {
   private minElevationGrid: TerrainGrid | null = null;
   /** The atmosphere geometry built for the last `setScene`. */
   private atmosphereGeometry: AtmosphereGeometry | null = null;
+  /**
+   * The geometry displaced by the last rebuild: a preview and a final render
+   * that pick different feature flags alternate between two variants, and
+   * this keeps the other one so the switch is an upload, not a rebuild.
+   */
+  private spareAtmosphereGeometry: AtmosphereGeometry | null = null;
   /** The non-input atmosphere switches, kept for a feature-flag rebuild. */
   private atmosphereParams: AtmosphereParams | null = null;
   /** The cloud cells built for the current camera position (CPU-only). */
@@ -956,6 +962,7 @@ export class Renderer {
     this.lastForeground = null;
     this.minElevationGrid = null;
     this.atmosphereGeometry = null;
+    this.spareAtmosphereGeometry = null;
     this.cloudAssets = null;
     this.tiledUploadKey = '';
     this.lastTemplateKey = '';
@@ -2394,7 +2401,15 @@ export class Renderer {
     // stars and discs are world-space): a heading/pitch/bank change rebuilds
     // just the clouds, from the cached cells.
     const viewKey = JSON.stringify(atmosphere.frame);
-    const previous = this.atmosphereGeometry;
+    let previous = this.atmosphereGeometry;
+    const spare = this.spareAtmosphereGeometry;
+    if (previous?.key !== key && spare?.key === key) {
+      // The other flag variant is still cached: swap it back in.
+      this.uploadAtmosphereGeometry(gpu, spare, slots, params);
+      this.spareAtmosphereGeometry = previous;
+      this.atmosphereGeometry = spare;
+      previous = spare;
+    }
     if (previous?.key === key) {
       if (previous.viewKey === viewKey) return;
       const clouds = this.buildClouds(atmosphere, params);
@@ -2472,9 +2487,29 @@ export class Renderer {
         : emptyDisc();
     const clouds = this.buildClouds(atmosphere, params);
     publishAtmosphereDebug(atmosphere, params, clouds);
-    // Upload the slot maps (or their 1×1 colour texel) when they change. Level
-    // 0 only — the renderer's disc record points at /, the
-    // full-size level — with the texel fetch's nearest filter and repeat wrap.
+    const built: AtmosphereGeometry = { key, viewKey, dome, horizon, stars, sun, moon, clouds };
+    this.uploadAtmosphereGeometry(gpu, built, slots, params);
+    this.spareAtmosphereGeometry = this.atmosphereGeometry;
+    this.atmosphereGeometry = built;
+  }
+
+  /** Upload one built atmosphere geometry (slot maps, meshes, discs). */
+  private uploadAtmosphereGeometry(
+    gpu: GpuResources,
+    geometry: AtmosphereGeometry,
+    slots: SceneSnapshot['slots'],
+    params: AtmosphereParams,
+  ): void {
+    const { dome, horizon, stars, sun, moon, clouds } = geometry;
+    const empty: ColourMesh = {
+      positions: new Float32Array(0),
+      colours: new Float32Array(0),
+      triangles: 0,
+    };
+    const sunAsset = params.textures?.textures.get(SLOT_SUN) ?? null;
+    const moonAsset = params.textures?.textures.get(SLOT_MOON) ?? null;
+    // Level 0 only: the disc record points at the full-size level, with the
+    // texel fetch's nearest filter and repeat wrap.
     this.uploadDiscTexture(gpu.sunTexture, sunAsset, slots.sun.rgb, 0);
     this.uploadDiscTexture(gpu.moonTexture, moonAsset, slots.moon.rgb, 1);
     gpu.dome.upload(dome);
@@ -2483,7 +2518,6 @@ export class Renderer {
     gpu.sun.upload(sun.visible ? sun : empty);
     gpu.moon.upload(moon.visible ? moon : empty);
     gpu.clouds.upload(clouds);
-    this.atmosphereGeometry = { key, viewKey, dome, horizon, stars, sun, moon, clouds };
   }
 
   /**

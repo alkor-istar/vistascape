@@ -272,10 +272,13 @@ export function skyDome(inputs: AtmosphereInputs, sky: SlotColour, horizonOn: bo
       // stays the renderer's distance proxy rather than the 600 km dome's
       // literal radius, which would saturate every ring to one haze colour.
       const ratio = (ring.r / 340000) ** 2;
+      // The proxy height is floored at the haze base: the lowest rings
+      // would otherwise sample far below it, where the exponential density
+      // grows without bound and washes the whole sky to the haze colour.
       const sample: Vec3 = [
         inputs.camera[0] + ratio ** 2 * 170000,
         inputs.camera[1],
-        (inputs.camera[2] + ring.z) / 10,
+        Math.max((inputs.camera[2] + ring.z) / 10, inputs.minElevation),
       ];
       const colour = evaluate(
         sky.rgb,

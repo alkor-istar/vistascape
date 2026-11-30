@@ -18,11 +18,13 @@ import {
   MAGNITUDE_FAINT,
   STAR_CATALOGUE,
   STAR_CATALOGUE_RADIUS,
+  STAR_OBSERVER_LATITUDE,
   STAR_SIZE_MAX,
   STAR_SIZE_MIN,
   bvToKelvin,
   bvToRgb,
   catalogueStarField,
+  celestialToHorizon,
   magnitudeBrightness,
   magnitudeSize,
   raDecToVector,
@@ -167,14 +169,55 @@ describe('RA/Dec → celestial direction', () => {
     }
   });
 
-  it('places Sirius south of the equator and Polaris on the pole', () => {
-    const sirius = starDirection(entry('Sirius'));
+  it('places Sirius south of the equator and Polaris on the pole (equatorial frame)', () => {
+    const sirius = raDecToVector(entry('Sirius').ra, entry('Sirius').dec);
     expect(sirius[2]).toBeCloseTo(Math.sin((-16.72 * Math.PI) / 180), 12);
     expect(sirius[2]).toBeLessThan(-0.28);
     expect(sirius[1]).toBeGreaterThan(0.9);
-    const polaris = starDirection(entry('Polaris'));
+    const polaris = raDecToVector(entry('Polaris').ra, entry('Polaris').dec);
     expect(polaris[2]).toBeGreaterThan(0.9998);
     expect(Math.hypot(polaris[0], polaris[1])).toBeLessThan(0.02);
+  });
+});
+
+describe('the observer horizon frame (M15)', () => {
+  it('tilts the pole to an elevation equal to the latitude, due north', () => {
+    for (const latitude of [0, 30, STAR_OBSERVER_LATITUDE, 60, 90]) {
+      const pole = celestialToHorizon(0, 90, latitude, 3.7);
+      expect(pole[0]).toBeCloseTo(0, 12);
+      expect(pole[1]).toBeCloseTo(Math.cos((latitude * Math.PI) / 180), 12);
+      expect(pole[2]).toBeCloseTo(Math.sin((latitude * Math.PI) / 180), 12);
+    }
+    const polaris = starDirection(entry('Polaris'));
+    expect(Math.abs(Math.asin(polaris[2]) * (180 / Math.PI) - STAR_OBSERVER_LATITUDE)).toBeLessThan(
+      1,
+    );
+  });
+
+  it('keeps unit length and puts the meridian star at the zenith', () => {
+    for (const star of STAR_CATALOGUE) {
+      const dir = starDirection(star, 45, 7.3);
+      expect(Math.hypot(dir[0], dir[1], dir[2])).toBeCloseTo(1, 12);
+    }
+    // A star with dec = latitude culminates at the zenith when LST = RA.
+    const zenith = celestialToHorizon(5, 45, 45, 5);
+    expect(zenith[2]).toBeCloseTo(1, 12);
+  });
+
+  it('rises in the east and sets in the west', () => {
+    const rising = celestialToHorizon(6, 0, 45, 0); // hour angle -6h
+    expect(rising[0]).toBeGreaterThan(0.99);
+    const setting = celestialToHorizon(18, 0, 45, 0); // hour angle +6h
+    expect(setting[0]).toBeLessThan(-0.99);
+  });
+
+  it('puts every southern pole-ward star below the horizon at 45N', () => {
+    // Crux/Acrux (dec -63°) never rises at 45°N.
+    const acrux = starDirection(entry('Acrux'));
+    for (const lst of [0, 6, 12, 18]) {
+      expect(starDirection(entry('Acrux'), 45, lst)[2]).toBeLessThan(0);
+    }
+    expect(acrux[2]).toBeLessThan(0);
   });
 });
 
@@ -206,6 +249,13 @@ describe('magnitude → brightness and size', () => {
     expect(sirius.mag).toBeLessThan(alcor.mag);
     expect(magnitudeBrightness(sirius.mag)).toBeGreaterThan(magnitudeBrightness(alcor.mag));
     expect(magnitudeSize(sirius.mag)).toBeGreaterThan(magnitudeSize(alcor.mag));
+  });
+});
+
+describe('the brightest star does not clip', () => {
+  it('keeps the brightness multiplier at or below 1', () => {
+    expect(magnitudeBrightness(MAGNITUDE_BRIGHT)).toBeLessThanOrEqual(1);
+    expect(magnitudeBrightness(MAGNITUDE_BRIGHT)).toBeGreaterThan(0.99);
   });
 });
 
@@ -243,8 +293,13 @@ describe('B−V → colour', () => {
 describe('the camera-relative catalogue field', () => {
   it('has one star per entry, laid on the fixed sphere around the camera', () => {
     const field = catalogueStarField(CAMERA);
-    expect(field.count).toBe(STAR_CATALOGUE.length);
+    // Stars below the observer's horizon are skipped, so the buffer is a
+    // proper subset (the old zenith-pole frame kept ~60%; now about half).
+    expect(field.count).toBeLessThan(STAR_CATALOGUE.length);
+    expect(field.count).toBeGreaterThan(STAR_CATALOGUE.length * 0.3);
     expect(field.positions.length).toBe(field.count * 3);
+    const shown = STAR_CATALOGUE.filter((star) => starDirection(star)[2] >= 0);
+    expect(shown.length).toBe(field.count);
     expect(field.colours.length).toBe(field.count * 3);
     expect(field.sizes.length).toBe(field.count);
     for (let i = 0; i < field.count; i += 1) {
@@ -252,7 +307,7 @@ describe('the camera-relative catalogue field', () => {
       const dy = field.positions[i * 3 + 1]! - CAMERA[1];
       const dz = field.positions[i * 3 + 2]! - CAMERA[2];
       expect(Math.hypot(dx, dy, dz)).toBeCloseTo(STAR_CATALOGUE_RADIUS, 2);
-      const dir = starDirection(STAR_CATALOGUE[i]!);
+      const dir = starDirection(shown[i]!);
       expect(dx / STAR_CATALOGUE_RADIUS).toBeCloseTo(dir[0], 4);
       expect(dy / STAR_CATALOGUE_RADIUS).toBeCloseTo(dir[1], 4);
       expect(dz / STAR_CATALOGUE_RADIUS).toBeCloseTo(dir[2], 4);
@@ -263,7 +318,8 @@ describe('the camera-relative catalogue field', () => {
         const colour = field.colours[i * 3 + channel]!;
         expect(Number.isFinite(colour)).toBe(true);
         expect(colour).toBeGreaterThanOrEqual(0);
-        expect(colour).toBeLessThanOrEqual(1.2);
+        // Never above white: a channel > 1 would clip and shift the hue.
+        expect(colour).toBeLessThanOrEqual(1);
       }
     }
   });
@@ -308,7 +364,7 @@ describe('starField: Classic stays procedural', () => {
 
   it('switches to the catalogue without reading the table when the flag is on', () => {
     const field = starField(inputs({ starCatalogue: true }), new Uint8Array(0));
-    expect(field.count).toBe(STAR_CATALOGUE.length);
+    expect(field.count).toBe(catalogueStarField(CAMERA).count);
     expect(field.sizes).toBeDefined();
     expect(field.positions).toEqual(catalogueStarField(CAMERA).positions);
     expect(field.colours).toEqual(catalogueStarField(CAMERA).colours);

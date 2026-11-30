@@ -12,12 +12,15 @@
  * Orientation
  * -----------
  * There is no date, time or observer-location control, so the sky uses one
- * fixed equatorial presentation: the north celestial pole (Dec +90°) points
- * along world +Z, right ascension 0h along world +X, and RA increasing toward
- * world +Y. World axes are the renderer's usual X east, Y north, Z up
- * (`render/camera.ts`), so declination reads directly as elevation and RA as
- * azimuth around the pole. The catalogue is not precessed from J2000 and does
- * not rotate with a sidereal clock: the stars are fixed in world space, the
+ * fixed presentation for a documented default observer: latitude
+ * `STAR_OBSERVER_LATITUDE` (45° N) and local sidereal time
+ * `STAR_LOCAL_SIDEREAL_HOURS` (0h). Equatorial coordinates (`raDecToVector`:
+ * pole along +Z, RA 0h along +X) are the catalogue's own frame; they are
+ * turned into the world frame (X east, Y north, Z up, `render/camera.ts`) by
+ * `starDirection`, which tilts the celestial pole to elevation = latitude (the
+ * pole lies due north) and rotates by the local sidereal angle. Stars below the
+ * horizon (world z < 0) are not emitted. The catalogue is not precessed from
+ * J2000 and does not follow a clock: the stars are fixed in world space, the
  * same way the procedural field is.
  */
 import type { Vec3 } from './camera';
@@ -175,9 +178,41 @@ export function raDecToVector(raHours: number, decDegrees: number): Vec3 {
   return [cosDec * Math.cos(ra), cosDec * Math.sin(ra), Math.sin(dec)];
 }
 
-/** One catalogue entry as a unit celestial direction. */
-export function starDirection(entry: StarEntry): Vec3 {
-  return raDecToVector(entry.ra, entry.dec);
+/** The default observer latitude (degrees north) of the Enhanced star field. */
+export const STAR_OBSERVER_LATITUDE = 45;
+/** The default local sidereal time (hours) of the Enhanced star field. */
+export const STAR_LOCAL_SIDEREAL_HOURS = 0;
+
+/**
+ * Equatorial (RA/Dec) → the observer's horizon frame (X east, Y north, Z up)
+ * for a latitude (degrees north) and a local sidereal time (hours). With the
+ * hour angle `H = LST − RA`: east = −cosδ·sinH, north = cosφ·sinδ − sinφ·cosδ·cosH,
+ * up = sinφ·sinδ + cosφ·cosδ·cosH. The pole therefore sits due north at an
+ * elevation equal to the latitude.
+ */
+export function celestialToHorizon(
+  raHours: number,
+  decDegrees: number,
+  latitudeDegrees = STAR_OBSERVER_LATITUDE,
+  siderealHours = STAR_LOCAL_SIDEREAL_HOURS,
+): Vec3 {
+  const hourAngle = (siderealHours - raHours) * 15 * DEG;
+  const dec = clamp(decDegrees, -90, 90) * DEG;
+  const lat = clamp(latitudeDegrees, -90, 90) * DEG;
+  const cosDec = Math.cos(dec);
+  const east = -cosDec * Math.sin(hourAngle);
+  const north = Math.cos(lat) * Math.sin(dec) - Math.sin(lat) * cosDec * Math.cos(hourAngle);
+  const up = Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * cosDec * Math.cos(hourAngle);
+  return [east, north, up];
+}
+
+/** One catalogue entry as a unit direction in the world (horizon) frame. */
+export function starDirection(
+  entry: StarEntry,
+  latitudeDegrees = STAR_OBSERVER_LATITUDE,
+  siderealHours = STAR_LOCAL_SIDEREAL_HOURS,
+): Vec3 {
+  return celestialToHorizon(entry.ra, entry.dec, latitudeDegrees, siderealHours);
 }
 
 /**
@@ -224,12 +259,14 @@ export function bvToRgb(bv: number): [number, number, number] {
  * The physical flux ratio is `10^(−0.4·(m − m_bright))`; a fourth-root
  * compression keeps the faint end of the catalogue visible instead of letting
  * Sirius swamp it, and a constant floor keeps every catalogue star above the
- * sky. The mapping is strictly decreasing in magnitude.
+ * sky. The result lies in (0.35, 1] so the brightest star never exceeds white
+ * (a colour above 1 would clip per channel and shift its hue). The mapping is
+ * strictly decreasing in magnitude.
  */
 export function magnitudeBrightness(magnitude: number): number {
   const m = clamp(magnitude, MAGNITUDE_BRIGHT, MAGNITUDE_FAINT);
   const flux = Math.pow(10, -0.4 * (m - MAGNITUDE_BRIGHT));
-  return 0.35 + 0.85 * Math.pow(flux, 0.4);
+  return 0.35 + 0.65 * Math.pow(flux, 0.4);
 }
 
 /**
@@ -253,21 +290,28 @@ export interface CatalogueStarField {
 }
 
 /**
- * Build the camera-relative catalogue field: one star per entry, placed on the
- * fixed celestial sphere around the camera, coloured by B−V and scaled by
- * magnitude. Pure and deterministic for a given camera and table.
+ * Build the camera-relative catalogue field: one star per entry above the
+ * horizon, placed on the celestial sphere around the camera for the given
+ * observer, coloured by B−V and scaled by magnitude. Pure and deterministic
+ * for a given camera, observer and table.
  */
 export function catalogueStarField(
   camera: Vec3,
   entries: readonly StarEntry[] = STAR_CATALOGUE,
+  latitudeDegrees = STAR_OBSERVER_LATITUDE,
+  siderealHours = STAR_LOCAL_SIDEREAL_HOURS,
 ): CatalogueStarField {
-  const count = entries.length;
+  const visible: { entry: StarEntry; dir: Vec3 }[] = [];
+  for (const entry of entries) {
+    const dir = starDirection(entry, latitudeDegrees, siderealHours);
+    if (dir[2] >= 0) visible.push({ entry, dir });
+  }
+  const count = visible.length;
   const positions = new Float32Array(count * 3);
   const colours = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
   for (let i = 0; i < count; i += 1) {
-    const entry = entries[i]!;
-    const dir = starDirection(entry);
+    const { entry, dir } = visible[i]!;
     positions[i * 3] = camera[0] + dir[0] * STAR_CATALOGUE_RADIUS;
     positions[i * 3 + 1] = camera[1] + dir[1] * STAR_CATALOGUE_RADIUS;
     positions[i * 3 + 2] = camera[2] + dir[2] * STAR_CATALOGUE_RADIUS;
