@@ -109,6 +109,7 @@ import {
 } from './terrainMesh';
 import { detailSubdivision, roughnessTable } from './detail';
 import { waveAt, waveConstantsForGrid } from './wave';
+import { edgeHeightDeviation, lodMorphBand, skirtDepthForEdge } from './terrainLod';
 import {
   buildDetailMeshes,
   detailMeshKey,
@@ -3144,6 +3145,10 @@ export class Renderer {
       gl.uniform3f(program.uniform('uColorMid'), ...scene.colours.groundMid);
       gl.uniform3f(program.uniform('uColorHigh'), ...scene.colours.groundHigh);
       gl.uniform1f(program.uniform('uSkirtDepth'), 0);
+      // Enhanced continuous LOD's geomorph band. A degenerate (0, 0) band
+      // disables the morph in the shader; the preview's LOD path replaces it
+      // with the real radii below.
+      gl.uniform2f(program.uniform('uLodMorph'), 0, 0);
       gl.uniform1f(program.uniform('uSubdiv'), 1);
 
       // RenderRange and the bounding box (terrain.md rule 4). The coarse
@@ -3207,17 +3212,38 @@ export class Renderer {
     // LOD (preview only): each chunk is drawn at exactly one step — fine in
     // the near field, coarse beyond — with skirts on the coarse side of every
     // coarse→fine edge to hide the T-junction cracks (terrainMesh.ts).
+    //
+    // Enhanced `continuousLod` keeps the step-1 topology through a band just
+    // inside that radius and geomorphs its vertices to the step-4 surface
+    // (`terrainLod.ts`): the switch to step 4 then happens where the band's
+    // vertices already lie on the coarse triangles. The band's outer bound is
+    // the original radius, so the refined set and its triangle cost are
+    // unchanged. Enhanced also closes the boundary from *both* sides: the
+    // coarse chord can be above or below the fine edge, and a one-sided skirt
+    // only hides one of those signs.
     const useLod = request.target === 'preview' && request.lod !== false;
+    const features =
+      request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced');
+    const continuousLod = useLod && features.continuousLod;
     const coarse: LodStep = 4;
     const fine = new Set<number>();
+    const lodRadius = Math.max(scene.dx, scene.dy) * CHUNK_QUADS * 6;
+    const morphBand = lodMorphBand(lodRadius);
     if (useLod) {
-      const radius = Math.max(scene.dx, scene.dy) * CHUNK_QUADS * 6;
+      const radius = continuousLod ? morphBand.outer : lodRadius;
       for (const index of visible) {
         const chunk = mesh.chunks[index]!;
         if (chunkDistance(camera, chunk.min, chunk.max) <= radius) fine.add(index);
       }
     }
     const settings = scene.document.settings;
+    // The peak wave displacement the wave field can add on top of the land
+    // heights (the same bound `depthRange.ts` uses for the near plane). Skirts
+    // have to clear it or a wave crest can open a crack again.
+    const waveMargin =
+      continuousLod && scene.wavesOn
+        ? (4 * Math.abs(settings.wave_amplitude) * Math.abs(settings.wave_length)) / 800
+        : 0;
 
     /**
      * Draw the chunk mesh for `chunks` (the coarse path below, and the detail
@@ -3247,6 +3273,30 @@ export class Renderer {
       program.use();
       const skirtDepth = program.uniform('uSkirtDepth');
       const subdivUniform = program.uniform('uSubdiv');
+      const morphUniform = program.uniform('uLodMorph');
+      if (continuousLod) gl.uniform2f(morphUniform, morphBand.inner, morphBand.outer);
+      /**
+       * The skirt drop for one LOD boundary edge. The coarse chord's exact
+       * deviation from the edge's fine samples bounds the gap; the wave margin
+       * covers the displacement the shader adds on top of the land heights.
+       */
+      const skirtDrop = (index: number, edge: number): number => {
+        const chunk = mesh.chunks[index]!;
+        const grid = this.grid;
+        const deviation = grid
+          ? edgeHeightDeviation(
+              grid,
+              chunk.col0,
+              chunk.row0,
+              Math.min(grid.width, chunk.col0 + CHUNK_QUADS),
+              Math.min(grid.height, chunk.row0 + CHUNK_QUADS),
+              edge,
+              coarse,
+              scene.verticalScale,
+            )
+          : 0;
+        return skirtDepthForEdge(deviation, waveMargin);
+      };
       mesh.bind(program);
       const origin = program.uniform('uChunkOrigin');
       let boundFine = false;
@@ -3274,12 +3324,33 @@ export class Renderer {
         if (!useLod || fine.has(index)) {
           mesh.drawChunk(1);
           stats.triangles += CHUNK_QUADS * CHUNK_QUADS * 2;
+          if (continuousLod) {
+            // The finer side's own skirt: it catches the case where the fine
+            // edge is above the coarse chord, which a coarse-side skirt
+            // (hanging from the lower edge) cannot cover.
+            for (let edge = 0; edge < CHUNK_EDGES.length; edge += 1) {
+              const neighbour = mesh.neighbour(index, edge);
+              if (neighbour < 0 || fine.has(neighbour)) continue;
+              gl.uniform1f(skirtDepth, skirtDrop(index, edge));
+              stats.triangles += mesh.drawSkirt(1, edge);
+            }
+          }
           continue;
         }
         mesh.drawChunk(coarse);
         stats.triangles += (CHUNK_QUADS / coarse) * (CHUNK_QUADS / coarse) * 2;
-        // The fine edge deviates from the coarse chord by at most the chunk's
-        // height range (both share the edge samples), so that is deep enough.
+        if (continuousLod) {
+          for (let edge = 0; edge < CHUNK_EDGES.length; edge += 1) {
+            const neighbour = mesh.neighbour(index, edge);
+            if (neighbour < 0 || !fine.has(neighbour)) continue;
+            gl.uniform1f(skirtDepth, skirtDrop(index, edge));
+            stats.triangles += mesh.drawSkirt(coarse, edge);
+          }
+          continue;
+        }
+        // Classic / flag-off: the fine edge deviates from the coarse chord by
+        // at most the chunk's height range (both share the edge samples), so
+        // that is deep enough.
         let depth = -1;
         for (let edge = 0; edge < CHUNK_EDGES.length; edge += 1) {
           const neighbour = mesh.neighbour(index, edge);

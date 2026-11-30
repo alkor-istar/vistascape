@@ -136,6 +136,11 @@ in float aLeafSpec;
 uniform vec2 uChunkOrigin;
 // How far a skirt vertex hangs below its edge sample (preview LOD only).
 uniform float uSkirtDepth;
+#if CONTINUOUS_LOD
+// Enhanced continuous LOD: world-space radii of the geomorph band. A degenerate band (y <= x) disables the morph, which is what Classic,
+// the flag-off path and the final render's coarse backdrop supply.
+uniform vec2 uLodMorph;
+#endif
 // Sub-quads per grid cell: 1 = the coarse mesh (no detail), 2 or 4 = the fine
 // mesh. Shared with the fragment stage, which scales the cell diagonal.
 uniform float uSubdiv;
@@ -247,6 +252,36 @@ float heightSample(vec2 g) {
   return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
 }
 
+#if CONTINUOUS_LOD
+// One grid corner's height with the water displacement, the same value
+// heightSample makes the coarse mesh use at that corner.
+float gridHeightAt(ivec2 c) {
+  return float(heightAt(c)) * uTerrainLines.w + waveAt(c);
+}
+
+// The step-4 coarse surface's height at a fractional grid point. This mirrors
+// the coarse index buffer's two triangles (c0,c1,c3) / (c3,c2,c0) on the
+// c0–c3 diagonal, not a bilinear patch. At morph = 1 every step-1 vertex lies
+// on the coarse triangle, so the topology swap is geometrically seamless.
+// The CPU reference is terrainLod.ts's coarseHeightAt; the unit tests pin the
+// two together.
+float coarseHeightSample(vec2 g) {
+  vec2 gc = clamp(g, vec2(0.0), uGridMax);
+  vec2 base = floor(gc * 0.25) * 4.0;
+  vec2 f = (gc - base) * 0.25;
+  ivec2 c0 = ivec2(base);
+  ivec2 c1 = ivec2(base + vec2(4.0, 0.0));
+  ivec2 c2 = ivec2(base + vec2(0.0, 4.0));
+  ivec2 c3 = ivec2(base + vec2(4.0, 4.0));
+  float h00 = gridHeightAt(c0);
+  float h10 = gridHeightAt(c1);
+  float h01 = gridHeightAt(c2);
+  float h11 = gridHeightAt(c3);
+  if (f.x >= f.y) return h00 + f.x * (h10 - h00) + f.y * (h11 - h10);
+  return h00 + f.y * (h01 - h00) + f.x * (h11 - h01);
+}
+#endif
+
 void main() {
 #if MESH
   // The adaptive detail mesh carries its own positions: the quadtree already
@@ -283,6 +318,23 @@ void main() {
   float sub = 1.0 / uSubdiv;
   float h = heightSample(g);
   vec3 world = vec3(g.x * uGridParams.x, g.y * uGridParams.y, h);
+#if CONTINUOUS_LOD
+  // Enhanced continuous LOD. The factor must depend only on the world
+  // position, never on the chunk: two chunks sharing an edge then compute the
+  // same value and cannot split it. A degenerate band (uLodMorph.y <= x)
+  // leaves the mesh untouched, which is the final render's coarse backdrop.
+  if (uLodMorph.y > uLodMorph.x) {
+    float lodMorph = smoothstep(
+      uLodMorph.x,
+      uLodMorph.y,
+      distance(world, uCameraPos.xyz)
+    );
+    if (lodMorph > 0.0) {
+      h = mix(h, coarseHeightSample(g), lodMorph);
+      world.z = h;
+    }
+  }
+#endif
 #endif
   ivec2 c = ivec2(g + 0.5);
 
