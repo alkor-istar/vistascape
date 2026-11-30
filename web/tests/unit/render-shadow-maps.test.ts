@@ -333,7 +333,7 @@ describe('shadow shader source', () => {
     expect(ambient).toBeDefined();
     expect(ambient).not.toContain('shadowVisibility');
     const diffuse = terrain.split('\n').find((line) => line.includes('vec3 diffuse ='));
-    expect(terrain).toContain('float shadow = shadowVisibility(vWorld, normal);');
+    expect(terrain).toContain('float shadow = shadowVisibility(vWorld, shadeNormal);');
     expect(diffuse).toContain('* shadow');
     const tree = preprocess(TREE_FRAGMENT, { SHADOW_MAPS: 1 });
     expect(tree.split('\n').find((line) => line.includes('vec3 diffuse ='))).toContain(

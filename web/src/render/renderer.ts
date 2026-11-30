@@ -2850,13 +2850,16 @@ export class Renderer {
     gl.uniform1f(terrain.uniform('uHeightScale'), scene.verticalScale);
     this.bindTiled(terrain, gpu.heights, 0, 'uHeights');
     const mesh = gpu.mesh;
-    mesh.bind(terrain);
+    // The 4x-per-cell fine mesh (7.5 m facets), not the coarse 30 m chunk
+    // mesh: the lit terrain is the adaptive detail mesh, and a 30 m caster is
+    // far enough from it that clearing the acne needs a bias as large as the
+    // real shadows. The fine mesh follows the same bilinear heightfield.
+    mesh.bindFine(terrain);
     const origin = terrain.uniform('uChunkOrigin');
-    const step: LodStep = request.target === 'final' ? 1 : 2;
     for (const index of this.visibleChunks(mesh, scene, camera, planes)) {
       const chunk = mesh.chunks[index]!;
       gl.uniform2f(origin, chunk.col0, chunk.row0);
-      mesh.drawChunk(step);
+      mesh.drawChunkFine(4);
     }
     gl.bindVertexArray(null);
 
@@ -2900,13 +2903,14 @@ export class Renderer {
     }
 
     shadow.end();
-    // The base depth bias, about 1.5 texels of the map's own depth range. The
+    // The base depth bias, about 2 texels of the map's own depth range. The
     // lit shaders scale it by the surface slope (shaders/shadow.ts
     // `shadowBias`): a surface the sun sees edge-on needs several times this,
-    // while a flat plain at 45° needs ~2×. The base alone was chosen to keep a
-    // tree's contact shadow attached to its trunk.
+    // while a flat plain at 45° needs ~2×. The extra half-texel over the old
+    // 1.5 covers the fine caster's remaining sub-cell error; the base alone is
+    // still small enough to keep a tree's contact shadow attached to its trunk.
     const span = Math.max(fitted.far - fitted.near, 1e-3);
-    const bias = Math.min(0.004, Math.max(0.0002, (1.5 * fitted.texelSize) / span));
+    const bias = Math.min(0.004, Math.max(0.0002, (2.0 * fitted.texelSize) / span));
     this.shadowView = { viewProj: fitted.viewProj, texel: 1 / size, bias };
   }
 

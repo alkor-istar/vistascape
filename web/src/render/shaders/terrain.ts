@@ -108,7 +108,8 @@ precision highp sampler2D;
 // xy: local (col, row) inside the chunk; z: 1 on a LOD skirt vertex.
 in vec3 aGrid;
 // The adaptive detail mesh (MESH): world position, zone-picker elevation, the
-// leaf's irregularity noise and its subdivision factor (detailMesh.ts).
+// vertex's interpolated irregularity value and the leaf's subdivision factor
+// (detailMesh.ts).
 in vec3 aPos;
 in float aZone;
 in float aNoise;
@@ -164,7 +165,7 @@ out float vElevation;
 out vec2 vTexUv;
 // MESH only: the interpolated zone-picker elevation and the leaf's flat values.
 out float vZoneZ;
-flat out float vNoise;
+out float vNoise;
 flat out float vSubdiv;
 flat out vec3 vLeafNormal;
 flat out float vLeafWater;
@@ -296,6 +297,23 @@ void main() {
   vNoise = aNoise;
   vSubdiv = aSubdiv;
   vLeafNormal = aLeafNormal;
+  // The legacy shade is a per-vertex heightfield Lambert. Shading the flat
+  // leaf facet instead turns the quadtree's 30 m triangles into a mosaic of
+  // hard-edged lozenges on open slopes (the plains scenes show it clearly at
+  // the preview's LOD). Keep a smooth base-surface normal for the diffuse and
+  // the shadow bias; the facet normal still drives the specular below.
+  {
+    ivec2 gc = clamp(ivec2(floor(g + 0.5)), ivec2(1), ivec2(uGridMax) - ivec2(1));
+    float nL = float(heightAt(gc - ivec2(1, 0))) * uTerrainLines.w;
+    float nR = float(heightAt(gc + ivec2(1, 0))) * uTerrainLines.w;
+    float nD = float(heightAt(gc - ivec2(0, 1))) * uTerrainLines.w;
+    float nU = float(heightAt(gc + ivec2(0, 1))) * uTerrainLines.w;
+    vNormal = normalize(vec3(
+      (nL - nR) / (2.0 * uGridParams.x),
+      (nD - nU) / (2.0 * uGridParams.y),
+      1.0
+    ));
+  }
 #if BLINN_PHONG
   vLeafView = normalize(uCameraPos.xyz - aPos);
 #endif
@@ -537,9 +555,10 @@ in vec3 vNormal;
 in vec2 vTexUv;
 #if MESH
 // The adaptive detail mesh: the interpolated zone-picker elevation (base +
-// the per-leaf dither) and the leaf's flat noise / subdivision factor.
+// the per-leaf dither), the interpolated per-point irregularity and the leaf's
+// subdivision factor.
 in float vZoneZ;
-flat in float vNoise;
+in float vNoise;
 flat in float vSubdiv;
 flat in vec3 vLeafNormal;
 flat in float vLeafWater;
@@ -1070,9 +1089,23 @@ void main() {
     normal = normalize(n1 + n2);
     singleFacet = false;
   }
+  // The diffuse normal blends the leaf facet into the smooth heightfield
+  // normal as the leaf grows on screen. A 1-5 px facet is the renderer's fine
+  // grain and keeps its own normal; a 30 m cell on a slope would read as a
+  // hard-edged triangle, so from ~8 px up it shades from the base surface.
+  // The specular keeps the facet normal, where the per-triangle term is the
+  // measured legacy behaviour.
+  vec3 shadeNormal = normal;
+#if MESH
+  float leafWorld = max(uGridParams.x, uGridParams.y) / max(vSubdiv, 1.0);
+  float pixelWorld = max(length(dFdx(vWorld.xy)), length(dFdy(vWorld.xy)));
+  float leafPixels = leafWorld / max(pixelWorld, 1e-6);
+  float smoothMix = clamp((leafPixels - 3.0) / 5.0, 0.0, 1.0);
+  shadeNormal = normalize(mix(normal, normalize(vNormal), smoothMix));
+#endif
   float shade;
   if (singleFacet) {
-    float d = clamp(dot(normal, sun), 0.0, 1.0);
+    float d = clamp(dot(shadeNormal, sun), 0.0, 1.0);
     shade = uShadeParams.y > 0.5
       ? floor((1.0 - acos(d) / 1.5708) * 256.0)
       : floor(d * 256.0);
@@ -1086,10 +1119,9 @@ void main() {
   float irregularity = uShadeParams.x;
   if (irregularity != 0.0) {
 #if MESH
-    // The adaptive mesh draws each leaf flat and carries the leaf's own draw
-    // of the irregularity noise (the renderer's render RNG is sequential, so
-    // the builder hashes the leaf instead — the grain is per leaf, not per
-    // 30 m cell).
+    // The adaptive mesh carries a per-grid-point irregularity value that the
+    // rasteriser interpolates (detailMesh.ts). A per-leaf value made every
+    // 1–5 px facet draw its own noise and read as sawtooth teeth on open slopes.
     shade += floor(vNoise / 16.0);
 #else
     uint seed = uint(cell.x) * 73856093u ^ uint(cell.y) * 19349663u ^ (lower ? 0x9e3779b9u : 0u);
@@ -1297,7 +1329,7 @@ void main() {
   // Shadow maps (SHADOW_MAPS) attenuate the *direct* terms only: ambient
   // stays, so a shadowed slope keeps the sky's contribution; shadowVisibility
   // is 1.0 on the Classic/flag-off path (it compiles to a constant there).
-  float shadow = shadowVisibility(vWorld, normal);
+  float shadow = shadowVisibility(vWorld, shadeNormal);
   vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0 * shadow;
   vec3 specular = floor(uLight.rgb * intensity * spec / 65536.0) * shadow;
   vec3 v = ambient + diffuse + specular;

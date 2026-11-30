@@ -114,10 +114,12 @@ void main() {}
 `;
 
 /**
- * Terrain depth: the chunk mesh's `aGrid` (local col/row, skirt flag) sampled
- * from the height tiles exactly as the lit vertex shader's coarse path does.
- * The adaptive detail mesh's subdivision jitter is not reproduced — the coarse
- * surface is the shadow caster in both the preview and the final render.
+ * Terrain depth: the fine 4x-per-cell chunk mesh's `aGrid` (local col/row,
+ * skirt flag), bilinearly sampled from the height tiles like the lit vertex
+ * shader. The adaptive detail mesh's surface-detail jitter is not reproduced,
+ * but the 7.5 m fine facets track the bilinear heightfield closely enough that
+ * the small bias clears the acne without erasing the real shadows. A 30 m
+ * coarse caster needed a bias as large as the shadows themselves.
  */
 export const TERRAIN_SHADOW_VERTEX = `
 precision highp float;
@@ -144,13 +146,28 @@ int heightAt(ivec2 c) {
   return texelFetch(uHeights, ivec3(local, layer), 0).r;
 }
 
+// The height at a fractional grid point, bilinearly interpolated, exactly as
+// the lit vertex shader does. The caster is the fine (4x per cell) chunk mesh:
+// a 30 m caster differs from the subdivided receiver by enough to need a bias
+// as large as the shadows themselves on gentle relief.
+float heightSample(vec2 g) {
+  vec2 gc = clamp(g, vec2(0.0), uGridMax);
+  ivec2 c0 = ivec2(floor(gc));
+  ivec2 c1 = min(c0 + ivec2(1), ivec2(uGridMax));
+  vec2 f = gc - vec2(c0);
+  float h00 = float(heightAt(c0));
+  float h10 = float(heightAt(ivec2(c1.x, c0.y)));
+  float h01 = float(heightAt(ivec2(c0.x, c1.y)));
+  float h11 = float(heightAt(c1));
+  return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+}
+
 void main() {
   vec2 g = min(aGrid.xy + uChunkOrigin, uGridMax);
-  ivec2 c = ivec2(g + 0.5);
   vec3 world = vec3(
     g.x * uGridParams.x,
     g.y * uGridParams.y,
-    float(heightAt(c)) * uHeightScale
+    heightSample(g) * uHeightScale
   );
   gl_Position = uLightViewProj * vec4(world, 1.0);
 }
