@@ -39,10 +39,10 @@ export type FeatureFlags = Record<EnhancedFeatureId, boolean>;
  * entry to true once its implementation (and shader `#if`) has landed.
  */
 export const DEFAULT_ENHANCED_FEATURES: Readonly<FeatureFlags> = Object.freeze({
-  shadowMaps: false,
-  toneMapping: false,
-  blinnPhong: false,
-  triplanar: false,
+  shadowMaps: true,
+  toneMapping: true,
+  blinnPhong: true,
+  triplanar: true,
   aerialPerspective: false,
   waterReflection: false,
   cloudDetail: false,

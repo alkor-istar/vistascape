@@ -64,7 +64,8 @@ const SHADERS: Record<string, string> = {
   SHADOW_DEPTH_FRAGMENT,
   TERRAIN_SHADOW_VERTEX,
   TREE_SHADOW_VERTEX,
-  HOUSE_SHADOW_VERTEX,};
+  HOUSE_SHADOW_VERTEX,
+};
 
 describe('defineHeader', () => {
   it('emits a true boolean as 1', () => {

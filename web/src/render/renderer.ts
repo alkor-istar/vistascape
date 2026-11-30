@@ -1874,7 +1874,7 @@ export class Renderer {
     // The background comes first so the sky and terrain cover it
     // (docs/architecture.md rule 10: `bg-sunset` is bit-identical to the base frame).
     const mode = request.mode ?? 'classic';
-const requested = request.features ?? resolveFeatures(mode === 'enhanced');
+    const requested = request.features ?? resolveFeatures(mode === 'enhanced');
     // The shadow pass needs the Enhanced flag, the scene's Shadows setting and
     // a grid. When any of them is missing the lit programs are compiled with
     // `SHADOW_MAPS 0`: no shadow sampler is bound, so the frame is the
