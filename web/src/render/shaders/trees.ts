@@ -20,6 +20,7 @@
  * texture table at the renderer's own distance-based mip level and alpha-tested.
  */
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
+import { SHADOW_SAMPLE_GLSL } from './shadow';
 
 export const TREE_VERTEX = `
 precision highp float;
@@ -182,6 +183,8 @@ uniform float uFlat;
 
 ${PER_FRAME_GLSL}
 
+${SHADOW_SAMPLE_GLSL}
+
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragSlot;
 
@@ -253,7 +256,8 @@ void main() {
   // cell's shade; the 3D branches and leaves shade per face (rule 8).
   float shade = uBillboard > 0.5 || uFlat > 0.5 ? vShade : treeShade();
   vec3 ambient = floor(m * uAmbient.rgb / 256.0);
-  vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0;
+  // The shadow map (SHADOW_MAPS) attenuates the direct term only.
+  vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0 * shadowVisibility(vWorld);
   vec3 v = ambient + diffuse;
 
   // Haze (docs/architecture.md rule 6) — identical to the terrain's.

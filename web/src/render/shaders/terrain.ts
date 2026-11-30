@@ -39,6 +39,7 @@
  * as well as the shading. The coarse mesh keeps the cell's slot.
  */
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
+import { SHADOW_SAMPLE_GLSL } from './shadow';
 import { TEXEL_BLEND_GLSL } from './texelBlend';
 
 /**
@@ -375,6 +376,8 @@ int heightAt(ivec2 c) {
 
 ${PER_FRAME_GLSL}
 
+${SHADOW_SAMPLE_GLSL}
+
 ${RENDER_RANGE_GLSL}
 
 layout(location = 0) out vec4 fragColor;
@@ -402,8 +405,9 @@ void main() {
   vec3 sun = normalize(uSunDir.xyz);
   float lambert = max(dot(normalize(vNormal), sun), 0.0);
   // Placeholder only: shown for the frame or two before the kernel maps
-  // arrive. The real evaluator is TERRAIN_COLOR_FRAGMENT.
-  float light = 0.35 + 0.65 * lambert;
+  // arrive. The real evaluator is TERRAIN_COLOR_FRAGMENT. A shadow map
+  // attenuates the direct fraction (0.65) only; the 0.35 ambient stays.
+  float light = 0.35 + 0.65 * lambert * shadowVisibility(vWorld);
   vec3 colour = base * light;
 
   fragColor = vec4(clamp(colour, 0.0, 1.0), 1.0);
@@ -493,6 +497,8 @@ uniform sampler2DArray uTex3;
 uniform int uTexClassCount;
 
 ${PER_FRAME_GLSL}
+
+${SHADOW_SAMPLE_GLSL}
 
 layout(location = 0) out vec4 fragColor;
 // The fragment's dominant material slot (the renderer framebuffer's index
@@ -1074,8 +1080,12 @@ void main() {
 
   vec3 m = material * 255.0;
   vec3 ambient = floor(m * uAmbient.rgb / 256.0);
-  vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0;
-  vec3 specular = floor(uLight.rgb * intensity * spec / 65536.0);
+  // Shadow maps (SHADOW_MAPS) attenuate the *direct* terms only: ambient
+  // stays, so a shadowed slope keeps the sky's contribution; shadowVisibility
+  // is 1.0 on the Classic/flag-off path (it compiles to a constant there).
+  float shadow = shadowVisibility(vWorld);
+  vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0 * shadow;
+  vec3 specular = floor(uLight.rgb * intensity * spec / 65536.0) * shadow;
   vec3 v = ambient + diffuse + specular;
 
   // Haze (docs/architecture.md rule 6), slot 0x1a lit at shade 256.

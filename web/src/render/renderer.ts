@@ -128,7 +128,24 @@ import { FrameReducer } from './frameReduce';
 import { applyFlare, flareTableFromSlots, type FlareTable } from './flare';
 import { DEFAULT_FAR, sceneNearPlane } from './depthRange';
 import { HouseRenderer } from './houses';
-import { TreeRenderer, type TreeBillboard } from './trees';
+import { TreeRenderer, type TreeBillboard, type TreeDrawParams } from './trees';
+import type { HouseDrawParams } from './houses';
+import {
+  DEFAULT_SHADOW_RADIUS,
+  MAX_SHADOW_RADIUS,
+  SHADOW_OBJECT_HEIGHT,
+  ShadowMap,
+  clipShadowBounds,
+  fitShadowCamera,
+  shadowMapSize,
+  terrainShadowBounds,
+} from './shadow';
+import {
+  HOUSE_SHADOW_VERTEX,
+  SHADOW_DEPTH_FRAGMENT,
+  TERRAIN_SHADOW_VERTEX,
+  TREE_SHADOW_VERTEX,
+} from './shaders/shadow';
 import { featureDefines, resolveFeatures, type FeatureFlags } from './features';
 
 /**
@@ -464,6 +481,12 @@ const TREE_TEXTURE_UNIT = 4;
  */
 const HOUSE_TEXTURE_UNIT = 4;
 const HOUSE_ATTRIBUTES_UNIT = 9;
+/**
+ * Texture unit the lit passes sample the shadow map from. The terrain uses
+ * 0–11 (heights 0, maps 1–3, attributes 4–5, wave 6, texture arrays 7–11) and
+ * the object passes 2–9, so 12 is free in every pass that samples it.
+ */
+const SHADOW_TEXTURE_UNIT = 12;
 
 /**
  * Rule 6: the billboard replaces a species' blades only when `tree_texture` is
@@ -632,6 +655,8 @@ interface GpuResources {
   clouds: DynamicColourMesh;
   trees: TreeRenderer;
   houses: HouseRenderer;
+  /** The direction-light depth map (Enhanced `shadowMaps`). */
+  shadow: ShadowMap;
   /** The Image screen's background/foreground overlays. */
   background: Texture2D;
   foreground: Texture2D;
@@ -663,6 +688,7 @@ function createResources(gl: WebGL2RenderingContext): GpuResources {
     clouds: new DynamicColourMesh(gl, true),
     trees: new TreeRenderer(gl),
     houses: new HouseRenderer(gl),
+    shadow: new ShadowMap(gl),
     background: new Texture2D(gl),
     foreground: new Texture2D(gl),
     imageQuad: new ImageQuad(gl),
@@ -753,6 +779,12 @@ export class Renderer {
   private cellMask: (CellVisibilityMask & { key: string }) | null = null;
   /** Scratch for the house pass's `uTexClassSize` upload. */
   private readonly houseClassSizes = new Float32Array(TEXTURE_CLASS_LIMIT * 2);
+  /**
+   * The frame's fitted shadow camera and its sampling parameters, or null when
+   * the pass did not run (the flag off, Shadows 0, no grid, a refused depth
+   * texture). The lit passes bind the sampler only when this is set.
+   */
+  private shadowView: { viewProj: Mat4; texel: number; bias: number } | null = null;
   /** Set after a context loss; every draw is a no-op until restored. */
   private suspended = false;
   private disposed = false;
@@ -839,6 +871,7 @@ export class Renderer {
     this.atmosphereGeometry = null;
     this.lastTemplateKey = '';
     this.lastHouseTemplateKey = '';
+    this.shadowView = null;
     // The preview's detail mesh lives in the lost GPU context too.
     this.cancelPreviewDetail();
     this.previewDetailKey = '';
@@ -1799,11 +1832,7 @@ export class Renderer {
     // full frame's NDC onto it (`tileViewProjection`), so the two paths agree
     // pixel for pixel.
     const m = tile ? Math.max(tile.frameWidth, tile.frameHeight) : Math.max(width, height);
-    if (tile) gl.viewport(0, 0, tile.width, tile.height);
-    else {
-      const viewport = integerFrame(width, height).viewport;
-      gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
-    }
+    this.setFrameViewport(request, width, height);
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
@@ -1838,8 +1867,18 @@ export class Renderer {
     // The background comes first so the sky and terrain cover it
     // (docs/architecture.md rule 10: `bg-sunset` is bit-identical to the base frame).
     const mode = request.mode ?? 'classic';
-    const features = request.features ?? resolveFeatures(mode === 'enhanced');
-    this.drawBackground(gpu, scene, request, width, height);
+    const requested = request.features ?? resolveFeatures(mode === 'enhanced');
+    // The shadow pass needs the Enhanced flag, the scene's Shadows setting and
+    // a grid. When any of them is missing the lit programs are compiled with
+    // `SHADOW_MAPS 0`: no shadow sampler is bound, so the frame is the
+    // Classic/flag-off frame exactly rather than a map sampled from a
+    // half-initialised texture.
+    const shadowsOn =
+      requested.shadowMaps && scene.document.settings.shadows !== 0 && this.grid !== null;
+    const features = shadowsOn ? requested : { ...requested, shadowMaps: false };
+    const frameRequest: RenderRequest = shadowsOn ? request : { ...request, features };
+    this.shadowView = null;
+    this.drawBackground(gpu, scene, frameRequest, width, height);
     // The dome, stars, sun and moon all belong to the sky pass: with the sky
     // switched off the renderer draws none of them (`sky-off-b2` is black).
     if (scene.skyOn) {
@@ -1847,7 +1886,7 @@ export class Renderer {
       if (scene.starsMoon) {
         const supersample =
           request.target === 'final' ? Math.max(1, Math.round(request.supersample ?? 1)) : 1;
-        this.drawStars(gpu, scene, request, supersample);
+        this.drawStars(gpu, scene, frameRequest, supersample);
       }
       if (scene.sunSize !== 0) this.drawDisc(gpu, scene, 'sun', features);
       if (scene.starsMoon && scene.moonSize !== 0) this.drawDisc(gpu, scene, 'moon', features);
@@ -1855,12 +1894,21 @@ export class Renderer {
     if (scene.cloudsOn && scene.cloudsBeforeTerrain) this.drawClouds(gpu, true, mode, features);
     if (scene.horizonOn) this.drawAtmosphereMesh(gpu, gpu.horizon, features);
 
+    // The shadow map is filled before the lit terrain pass (and before the
+    // objects, whose depth it needs). It draws into its own framebuffer, so
+    // the frame's colour and depth attachments are untouched; the target and
+    // viewport are restored immediately after.
+    if (shadowsOn) {
+      this.drawShadowPass(gpu, scene, frameRequest, maxdim);
+      this.restoreFrameTarget(request, width, height);
+    }
+
     stats.empty = false;
     if (this.grid) {
-      this.drawTerrain(gpu, scene, request, stats, maxdim);
+      this.drawTerrain(gpu, scene, frameRequest, stats, maxdim);
       // Trees after the terrain (pass 4): they are depth-tested against it, and
       // the renderer's per-cell painter order is replaced by the z-buffer.
-      this.drawTrees(gpu, scene, request, stats, maxdim);
+      this.drawTrees(gpu, scene, frameRequest, stats, maxdim);
       // Houses last, also depth-tested. The renderer paints a house inside its
       // cell's terrain sweep (objects.md rule 8), so the z-buffer changes what
       // can be seen: a house is hidden by terrain in front of it instead of
@@ -1869,7 +1917,33 @@ export class Renderer {
     }
     if (scene.cloudsOn && !scene.cloudsBeforeTerrain) this.drawClouds(gpu, false, mode, features);
     // The foreground is overlaid after the whole sweep (docs/architecture.md rule 10).
-    this.drawForeground(gpu, scene, request, width, height);
+    this.drawForeground(gpu, scene, frameRequest, width, height);
+  }
+
+  /** The `gl.viewport` of the frame being drawn (a tile has its own). */
+  private setFrameViewport(request: RenderRequest, width: number, height: number): void {
+    const gl = this.gl;
+    const tile = request.tile;
+    if (tile) {
+      gl.viewport(0, 0, tile.width, tile.height);
+      return;
+    }
+    const viewport = integerFrame(width, height).viewport;
+    gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
+  }
+
+  /**
+   * Re-bind the framebuffer and viewport the shadow pass interrupted: the
+   * offscreen target for a final render (which also sets its own viewport),
+   * or the canvas with the frame's square viewport for the preview.
+   */
+  private restoreFrameTarget(request: RenderRequest, width: number, height: number): void {
+    if (request.target === 'final' && this.target) {
+      this.target.bind();
+      return;
+    }
+    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
+    this.setFrameViewport(request, width, height);
   }
 
   /**
@@ -2475,6 +2549,159 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST);
   }
 
+  /**
+   * Fill the frame's depth map (Enhanced `shadowMaps`).
+   *
+   * One orthographic light camera is fitted around the camera-centred region
+   * (`shadow.ts`), then the terrain chunks, the tree instances and the house
+   * instances are drawn into a `DEPTH_COMPONENT24` texture with depth-only
+   * programs. The tree and house passes first *prepare* their instance buffers
+   * for this frame (`skipDraw`), so their draws here and in the lit pass share
+   * one CPU cull and one upload; the lit pass then redraws the same buffers.
+   *
+   * A skipped pass (no grid, a refused texture, a degenerate sun) leaves
+   * `shadowView` null, and the lit shaders were compiled without
+   * `SHADOW_MAPS` for that frame.
+   */
+  private drawShadowPass(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    maxdim: number,
+  ): void {
+    const gl = this.gl;
+    const grid = this.grid;
+    if (!grid) return;
+    const size = shadowMapSize(request.target);
+    const shadow = gpu.shadow;
+    if (!shadow.ensure(size)) return;
+    const camera = scene.document.settings.camera_position as Vec3;
+    const bounds = terrainShadowBounds({
+      width: grid.width,
+      height: grid.height,
+      dx: scene.dx,
+      dy: scene.dy,
+      verticalScale: scene.verticalScale,
+      minElevation: this.gridMinElevation,
+      maxElevation: this.gridMaxElevation,
+      objectHeight: SHADOW_OBJECT_HEIGHT,
+    });
+    if (!bounds) return;
+    const radius = Math.min(
+      scene.renderRange > 0 ? scene.renderRange : DEFAULT_SHADOW_RADIUS,
+      MAX_SHADOW_RADIUS,
+    );
+    const region = clipShadowBounds(bounds, [camera[0], camera[1]], radius);
+    const fitted = fitShadowCamera({
+      sunDir: scene.atmosphere.sunDir,
+      bounds: region,
+      resolution: size,
+    });
+    if (!fitted) return;
+    // The light's own frustum: casters behind the camera but inside the map
+    // must still be drawn.
+    const planes = frustumPlanes(fitted.viewProj);
+
+    shadow.begin();
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.disable(gl.CULL_FACE);
+    gl.clearDepth(1);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+
+    // Terrain: the coarse chunk mesh, at the frame's usual cells. A final
+    // render uses the full sample rate; the preview's smaller map cannot show
+    // the difference one step coarser makes.
+    const terrain = gpu.programs.get(
+      'terrain-depth',
+      TERRAIN_SHADOW_VERTEX,
+      SHADOW_DEPTH_FRAGMENT,
+      programDefines(request),
+    );
+    terrain.use();
+    gl.uniformMatrix4fv(terrain.uniform('uLightViewProj'), false, fitted.viewProj);
+    gl.uniform1f(terrain.uniform('uHeightScale'), scene.verticalScale);
+    this.bindTiled(terrain, gpu.heights, 0, 'uHeights');
+    const mesh = gpu.mesh;
+    mesh.bind(terrain);
+    const origin = terrain.uniform('uChunkOrigin');
+    const step: LodStep = request.target === 'final' ? 1 : 2;
+    for (const index of this.visibleChunks(mesh, scene, camera, planes)) {
+      const chunk = mesh.chunks[index]!;
+      gl.uniform2f(origin, chunk.col0, chunk.row0);
+      mesh.drawChunk(step);
+    }
+    gl.bindVertexArray(null);
+
+    // Trees: the depth program reads the same instance attributes as the lit
+    // one, so `draw` prepares the buffers and `drawUploaded` draws them.
+    const trees = scene.trees;
+    if (trees && trees.count > 0 && scene.treeTemplates) {
+      const program = gpu.programs.get(
+        'trees-depth',
+        TREE_SHADOW_VERTEX,
+        SHADOW_DEPTH_FRAGMENT,
+        programDefines(request),
+      );
+      program.use();
+      gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, fitted.viewProj);
+      const heading = (scene.document.settings.heading * Math.PI) / 180;
+      gl.uniform2f(program.uniform('uBillboardRight'), Math.cos(heading), Math.sin(heading));
+      const params = this.treeDrawParams(scene, request, maxdim);
+      gpu.trees.draw(program, trees, params, { skipDraw: true });
+      gpu.trees.drawUploaded(program, params);
+      gl.bindVertexArray(null);
+      gl.disable(gl.CULL_FACE);
+    }
+
+    // Houses: the same unit templates, scaled/placed/rotated.
+    const houses = scene.houses;
+    if (houses && houses.count > 0 && scene.houseTemplates) {
+      const program = gpu.programs.get(
+        'houses-depth',
+        HOUSE_SHADOW_VERTEX,
+        SHADOW_DEPTH_FRAGMENT,
+        programDefines(request),
+      );
+      program.use();
+      gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, fitted.viewProj);
+      const params = this.houseDrawParams(scene);
+      gpu.houses.draw(program, houses, params, { skipDraw: true });
+      gpu.houses.drawUploaded(program);
+      gl.bindVertexArray(null);
+      gl.disable(gl.CULL_FACE);
+    }
+
+    shadow.end();
+    // A depth bias of about a texel in the map's own depth range: enough to
+    // clear the ortho rasteriser's coplanar acne, small enough to keep a
+    // tree's contact shadow attached to its trunk.
+    const span = Math.max(fitted.far - fitted.near, 1e-3);
+    const bias = Math.min(0.004, Math.max(0.0002, (1.5 * fitted.texelSize) / span));
+    this.shadowView = { viewProj: fitted.viewProj, texel: 1 / size, bias };
+  }
+
+  /**
+   * Bind the frame's shadow map and sampling uniforms to `program`. A no-op
+   * when `shadowView` is null: that frame's program was compiled without
+   * `SHADOW_MAPS`, so its uniforms do not exist and no texture is bound.
+   */
+  private bindShadowMap(program: Program): void {
+    const shadow = this.shadowView;
+    const gpu = this.gpu;
+    if (!shadow || !gpu) return;
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0 + SHADOW_TEXTURE_UNIT);
+    gl.bindTexture(gl.TEXTURE_2D, gpu.shadow.texture);
+    gl.uniform1i(program.uniform('uShadowMap'), SHADOW_TEXTURE_UNIT);
+    gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, shadow.viewProj);
+    gl.uniform2f(program.uniform('uShadowTexel'), shadow.texel, shadow.texel);
+    gl.uniform1f(program.uniform('uShadowBias'), shadow.bias);
+  }
+
   private drawTerrain(
     gpu: GpuResources,
     scene: SceneSnapshot,
@@ -2598,6 +2825,10 @@ export class Renderer {
         Math.max(by0, by1),
       );
       gl.uniform1f(program.uniform('uBBoxOn'), bboxOn ? 1 : 0);
+      // Enhanced `shadowMaps`: the frame's depth map and its sampling uniforms
+      // (a no-op when the pass did not run, which is also when the compiled
+      // variant has no shadow sampler at all).
+      this.bindShadowMap(program);
       return program;
     };
 
@@ -2801,27 +3032,8 @@ export class Renderer {
     const heading = (scene.document.settings.heading * Math.PI) / 180;
     gl.uniform2f(program.uniform('uBillboardRight'), Math.cos(heading), Math.sin(heading));
     gl.uniform2f(program.uniform('uTreeLod'), draw.focal, draw.maxdim);
-    // The per-cell gate (terrain.md rule 4, R6): the renderer tests each
-    // placement cell's RenderRange/box before its code switch, so trees are
-    // culled with their cell. Null (neither set) keeps the gate inactive.
-    const cells = this.treeCellMask(scene);
-    const result = gpu.trees.draw(program, layer, {
-      camera: scene.document.settings.camera_position as Vec3,
-      forward: scene.frame.forward,
-      planes: scene.planes,
-      focal: draw.focal,
-      maxdim: draw.maxdim,
-      pixelsPerMetre: (maxdim / 2) * scene.factor,
-      detail: draw.detail,
-      threeD: draw.threeD,
-      sizes: draw.sizes,
-      billboards: draw.billboards,
-      preview: request.target === 'preview',
-      cellVisible: cells?.visible ?? null,
-      cellCols: cells?.cols ?? 0,
-      cellRows: cells?.rows ?? 0,
-      cellKey: cells?.key ?? '',
-    });
+    this.bindShadowMap(program);
+    const result = gpu.trees.draw(program, layer, this.treeDrawParams(scene, request, maxdim));
     stats.trees += result.instances;
     stats.triangles += result.triangles;
     publish({
@@ -2840,6 +3052,40 @@ export class Renderer {
       sample: Array.from(layer.instances.slice(0, TREE_INSTANCE_STRIDE)),
     });
     gl.disable(gl.CULL_FACE);
+  }
+
+  /**
+   * The tree draw's per-frame inputs. The lit pass and the shadow pass share
+   * this, so both upload exactly the same instance buffers (`Trees.draw`'s
+   * frame key includes the camera, lens, budgets and the cell gate).
+   */
+  private treeDrawParams(
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    maxdim: number,
+  ): TreeDrawParams {
+    const draw = scene.treeDraw;
+    // The per-cell gate (terrain.md rule 4, R6): the renderer tests each
+    // placement cell's RenderRange/box before its code switch, so trees are
+    // culled with their cell. Null (neither set) keeps the gate inactive.
+    const cells = this.treeCellMask(scene);
+    return {
+      camera: scene.document.settings.camera_position as Vec3,
+      forward: scene.frame.forward,
+      planes: scene.planes,
+      focal: draw.focal,
+      maxdim: draw.maxdim,
+      pixelsPerMetre: (maxdim / 2) * scene.factor,
+      detail: draw.detail,
+      threeD: draw.threeD,
+      sizes: draw.sizes,
+      billboards: draw.billboards,
+      preview: request.target === 'preview',
+      cellVisible: cells?.visible ?? null,
+      cellCols: cells?.cols ?? 0,
+      cellRows: cells?.rows ?? 0,
+      cellKey: cells?.key ?? '',
+    };
   }
 
   /**
@@ -2879,17 +3125,8 @@ export class Renderer {
     });
     gl.uniform2fv(program.uniform('uTexClassSize'), classSizes);
     gl.uniform2f(program.uniform('uHouseLod'), scene.houseDraw.focal, scene.houseDraw.maxdim);
-    const result = gpu.houses.draw(program, layer, {
-      camera: scene.document.settings.camera_position as Vec3,
-      forward: scene.frame.forward,
-      planes: scene.planes,
-      focal: scene.houseDraw.focal,
-      maxdim: scene.houseDraw.maxdim,
-      renderRange: scene.renderRange,
-      bbox: scene.bbox,
-      gridDx: scene.dx,
-      gridDy: scene.dy,
-    });
+    this.bindShadowMap(program);
+    const result = gpu.houses.draw(program, layer, this.houseDrawParams(scene));
     stats.triangles += result.triangles;
     if (typeof window !== 'undefined') {
       (window as unknown as Record<string, unknown>).__HOUSE_DEBUG__ = {
@@ -2906,6 +3143,21 @@ export class Renderer {
       };
     }
     gl.disable(gl.CULL_FACE);
+  }
+
+  /** The house draw's per-frame inputs (shared by the lit and shadow passes). */
+  private houseDrawParams(scene: SceneSnapshot): HouseDrawParams {
+    return {
+      camera: scene.document.settings.camera_position as Vec3,
+      forward: scene.frame.forward,
+      planes: scene.planes,
+      focal: scene.houseDraw.focal,
+      maxdim: scene.houseDraw.maxdim,
+      renderRange: scene.renderRange,
+      bbox: scene.bbox,
+      gridDx: scene.dx,
+      gridDy: scene.dy,
+    };
   }
 
   /** Bind a tiled grid texture at `unit` with the tile-lookup uniforms the shaders share. */
