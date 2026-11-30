@@ -4,6 +4,7 @@ import styled from 'styled-components';
 import { cancelFinalRender, setRenderHook } from '@/app/renderHook';
 import { isTestMode } from '@/app/testMode';
 import { advanceWavePhase } from '@/scene/waterField';
+import { currentFeatures, currentRenderMode } from '@/render/features';
 import { frameFromRgba } from '@/render/final';
 import { bindPreviewSuspension } from '@/render/previewSuspend';
 import {
@@ -181,24 +182,42 @@ export function Viewport({ onSizeChange }: ViewportProps) {
 
     // The Render button, File ▸ Run Script and the parity harness all render
     // through the same renderer.
-    setRenderHook(async ({ width, height, supersample, ditherSeed, onProgress, isCancelled }) => {
-      preview.syncScene();
-      const renderer = preview.renderer;
-      if (!renderer) return null;
-      // The async form yields between tiles, so the progress bar paints and a
-      // cancel (Esc / right click) lands while a large render is running.
-      const frame = await renderer.renderImageAsync(width, height, 'classic', {
+    setRenderHook(
+      async ({
+        width,
+        height,
         supersample,
         ditherSeed,
         onProgress,
         isCancelled,
-      });
-      if (!frame || frame.cancelled) return null;
-      // Rule 5: every completed render advances the wave phase by one frame.
-      // Preview frames do not, so a still render is reproducible.
-      advanceWavePhase();
-      return frameFromRgba(frame.rgba, frame.width, frame.height);
-    });
+        mode: requestedMode,
+        features: requestedFeatures,
+      }) => {
+        preview.syncScene();
+        const renderer = preview.renderer;
+        if (!renderer) return null;
+        // File ▸ Settings ▸ Enhanced decides the mode and its feature flags. The
+        // still Render button, scripts and the animation loop all come through
+        // here; the caller may pass them explicitly, otherwise read the live
+        // switch. Classic (the default) leaves every pixel unchanged.
+        const mode = requestedMode ?? currentRenderMode();
+        const features = requestedFeatures ?? currentFeatures();
+        // The async form yields between tiles, so the progress bar paints and a
+        // cancel (Esc / right click) lands while a large render is running.
+        const frame = await renderer.renderImageAsync(width, height, mode, {
+          supersample,
+          ditherSeed,
+          onProgress,
+          isCancelled,
+          features,
+        });
+        if (!frame || frame.cancelled) return null;
+        // Rule 5: every completed render advances the wave phase by one frame.
+        // Preview frames do not, so a still render is reproducible.
+        advanceWavePhase();
+        return frameFromRgba(frame.rgba, frame.width, frame.height);
+      },
+    );
 
     return () => {
       unbindSuspend();

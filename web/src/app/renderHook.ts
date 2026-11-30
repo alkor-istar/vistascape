@@ -11,7 +11,9 @@
  */
 import { useSyncExternalStore } from 'react';
 
+import { currentFeatures, currentRenderMode, type FeatureFlags } from '@/render/features';
 import type { RenderedFrame } from '@/render/final';
+import type { RenderMode } from '@/render/renderer';
 import { whenAtmosphereAssetsSettled } from '@/scene/atmosphereAssets';
 import { whenColorMapsSettled } from '@/scene/colorMaps';
 import { whenImageAssetsSettled } from '@/scene/imageAssets';
@@ -26,6 +28,13 @@ export interface RenderHookOptions {
   height: number;
   /** True for the final render, false for a preview-sized one. */
   final: boolean;
+  /**
+   * Classic/Enhanced for this render. Callers resolve it from the File ▸
+   * Settings switch; a hook that receives none falls back to the live setting.
+   */
+  mode?: RenderMode;
+  /** The Enhanced feature flags that go with `mode` (all off for Classic). */
+  features?: FeatureFlags;
   /** Supersampling factor (1 off, 2 or 4); defaults to 1. */
   supersample?: number;
   /**
@@ -176,6 +185,8 @@ export async function renderFinal(options: RenderFinalOptions = {}): Promise<Ren
       width,
       height,
       final: true,
+      mode: currentRenderMode(),
+      features: currentFeatures(),
       supersample: settings.image_supersample,
       onProgress: options.onProgress,
       isCancelled: () => cancelRequested,

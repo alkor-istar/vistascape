@@ -23,6 +23,7 @@ import {
   isAnimationExportError,
 } from '@/render/animationExport';
 import { expandAnimationFrames } from '@/render/animationLoop';
+import { currentFeatures, currentRenderMode } from '@/render/features';
 import { resetAtmosphereAssets } from '@/scene/atmosphereAssets';
 import { cloudScriptHooks } from '@/scene/cloudPattern';
 import { resetColorMaps, whenColorMapsSettled } from '@/scene/colorMaps';
@@ -52,6 +53,7 @@ import {
   whenRenderInputsSettled,
   type RenderHook,
 } from './renderHook';
+import { setFeatureSettings } from './featureSettings';
 import { readSceneDocument } from './useSceneFile';
 
 import type { RenderedFrame } from '@/render/final';
@@ -87,6 +89,12 @@ export interface TestBridge {
   runScript(text: string, options?: { job?: string }): Promise<TestRunResult>;
   /** Register the renderer — `null` unregisters it. */
   setRenderHook(hook: RenderHook | null): void;
+  /**
+   * Flip File ▸ Settings ▸ Enhanced (and persist it) so a capture script can
+   * exercise both render modes without touching localStorage. `Render` and
+   * `renderAnimation` pick the switch up on their next frame.
+   */
+  setEnhanced(enabled: boolean): void;
   /** The last frame a `Render` command produced. */
   lastFrame(): RenderedFrame | null;
   document(): SceneDocument;
@@ -177,7 +185,13 @@ function caseHooks(): Record<string, ScriptHook> {
       await whenRenderInputsSettled();
       let frame: RenderedFrame | null;
       try {
-        frame = await renderHook({ width, height, final: true });
+        frame = await renderHook({
+          width,
+          height,
+          final: true,
+          mode: currentRenderMode(),
+          features: currentFeatures(),
+        });
       } catch (error) {
         // A shader/driver failure must show up as a script warning, not as an
         // exception that aborts the case: the harness reports the message.
@@ -244,6 +258,9 @@ function createBridge(): TestBridge {
       return { ...result, frame: lastFrame };
     },
     setRenderHook,
+    setEnhanced: (enabled) => {
+      setFeatureSettings({ enhanced: enabled });
+    },
     lastFrame: () => lastFrame,
     document: () => useSceneStore.getState().document,
     textures: async () => {

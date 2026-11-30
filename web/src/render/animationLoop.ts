@@ -59,6 +59,7 @@ import { pathFrameCamera, type PathPoint } from '@/scene/pathGeometry';
 import type { TerrainGrid } from '@/scene/terrain';
 
 import type { RenderedFrame } from './final';
+import { currentFeatures, currentRenderMode } from './features';
 import { setPreviewCameraOverride, type PreviewCameraOverride } from './previewCamera';
 import { resumePreview, suspendPreview } from './previewSuspend';
 
@@ -426,6 +427,10 @@ export function createAnimationRun(options: AnimationRunOptions): AnimationRun {
           width: options.width,
           height: options.height,
           final: true,
+          // Read per frame so flipping File ▸ Settings during a long export
+          // changes the very next frame (each frame compiles its own variant).
+          mode: currentRenderMode(),
+          features: currentFeatures(),
           supersample,
           // The dither's RNG is restarted from this seed per frame (decision
           // 9): frame N always produces the same noise, and consecutive frames

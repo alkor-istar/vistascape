@@ -15,6 +15,7 @@
  * submission). The interval is capped by the display's refresh, so "headroom"
  * means the reduced resolution holds the refresh rate (≥ ~55 fps).
  */
+import { getFeatureSettings, subscribeFeatureSettings } from '@/app/featureSettings';
 import {
   getAtmosphereAssets,
   subscribeAtmosphereAssets,
@@ -33,6 +34,7 @@ import { useSceneStore } from '@/scene/store';
 import type { SceneDocument } from '@/scene/document';
 import type { TerrainGrid } from '@/scene/terrain';
 
+import { resolveFeatures } from './features';
 import {
   getPreviewCameraOverride,
   setPreviewCameraOverride,
@@ -233,6 +235,9 @@ export class Preview {
       // A scrubbed path frame is a transient camera, not a document edit: the
       // preview must redraw when it changes or is cleared.
       subscribePreviewCameraOverride(markDirty),
+      // File ▸ Settings ▸ Enhanced changes which shader variants (and so which
+      // programs) the next frame needs.
+      subscribeFeatureSettings(markDirty),
     ];
 
     if (perfTapEnabled()) {
@@ -415,6 +420,9 @@ export class Preview {
     const width = Math.max(1, Math.round(cssWidth * dpr * scale));
     const height = Math.max(1, Math.round(cssHeight * dpr * scale));
     const renderStart = performance.now();
+    // The renderer never reads the store or the settings; the loop resolves the
+    // File ▸ Settings switch here and hands it the mode and its feature flags.
+    const enhanced = getFeatureSettings().enhanced;
     const stats: RenderStats = renderer.render({
       width,
       height,
@@ -422,6 +430,8 @@ export class Preview {
       scale,
       lod: true,
       background: [0.1, 0.12, 0.11],
+      mode: enhanced ? 'enhanced' : 'classic',
+      features: resolveFeatures(enhanced),
     });
     const renderMs = performance.now() - renderStart;
     // Frame time is the rAF interval between two consecutive drawn frames, not

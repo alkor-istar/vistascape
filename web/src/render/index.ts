@@ -30,6 +30,15 @@ export {
   type Vec3,
 } from './camera';
 export { frameFromRgba, rgbaToPngDataUrl, type RenderedFrame } from './final';
+export {
+  DEFAULT_ENHANCED_FEATURES,
+  currentFeatures,
+  currentRenderMode,
+  featureDefines,
+  resolveFeatures,
+  type EnhancedFeatureId,
+  type FeatureFlags,
+} from './features';
 export { axesFromKeys, dollyPatch, flyPatch, lookPatch, viewBasis } from './navigation';
 export {
   getPreviewCameraOverride,

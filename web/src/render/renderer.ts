@@ -129,6 +129,7 @@ import { applyFlare, flareTableFromSlots, type FlareTable } from './flare';
 import { DEFAULT_FAR, sceneNearPlane } from './depthRange';
 import { HouseRenderer } from './houses';
 import { TreeRenderer, type TreeBillboard } from './trees';
+import { featureDefines, resolveFeatures, type FeatureFlags } from './features';
 
 /**
  * How long the tiled render yields between tiles (ms). A frame is 16 ms and
@@ -202,6 +203,11 @@ export interface RenderRequest {
   background?: readonly [number, number, number];
   mode?: RenderMode;
   /**
+   * The Enhanced feature flags to compile into every program. When omitted the
+   * defaults for `mode` are used (all off while a feature is still unimplemented).
+   */
+  features?: FeatureFlags;
+  /**
    * Final render only: draw just this tile of the full frame into the bound
    * target, with the tile's own viewport and projection.
    */
@@ -213,6 +219,20 @@ export interface RenderRequest {
    * the drawn frame.
    */
   supersample?: number;
+}
+
+/**
+ * A program's define table: the pass's own defines (`CLASSIC`, `MESH`) plus the
+ * frame's Enhanced feature flags. The feature names never collide with the
+ * pass names; every feature appears, false ones as `0` (the `#if NAME`
+ * convention).
+ */
+function programDefines(
+  request: RenderRequest,
+  base: Record<string, string | number | boolean> = {},
+): Record<string, string | number | boolean> {
+  const features = request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced');
+  return { ...base, ...featureDefines(features) };
 }
 
 /** Options for a final render. */
@@ -244,6 +264,8 @@ export interface RenderImageOptions {
    * frame's point index so each frame gets its own (but reproducible) noise.
    */
   ditherSeed?: number;
+  /** Enhanced feature flags to compile into every program (all off when omitted). */
+  features?: FeatureFlags;
 }
 
 /** A finished final render, as top-down RGBA rows. */
@@ -1354,6 +1376,7 @@ export class Renderer {
         halfFloat,
         plan.supersample,
         plan.flare !== null,
+        options.features,
       );
       // A context lost mid-draw reads back garbage: fail, not a sky-only frame.
       if (this.gl.isContextLost()) return null;
@@ -1441,6 +1464,7 @@ export class Renderer {
         plan.supersample,
         plan.flare !== null,
         options.isCancelled,
+        options.features,
       );
       if (!drawn) {
         if (options.isCancelled?.()) return cancelledImage(plan);
@@ -1539,6 +1563,7 @@ export class Renderer {
         height: plan.frameHeight,
         target: 'final',
         mode,
+        features: options.features,
         supersample: plan.supersample,
       },
       plan.frameWidth,
@@ -1571,6 +1596,7 @@ export class Renderer {
     halfFloat: boolean,
     supersample: number,
     readSlots: boolean,
+    features: FeatureFlags | undefined,
   ): { pixels: Uint8Array; sources: Uint8Array | null } {
     const target = this.ensureTarget(tile.width, tile.height, halfFloat);
     target.bind();
@@ -1580,6 +1606,7 @@ export class Renderer {
         height: tile.frameHeight,
         target: 'final',
         mode,
+        features,
         tile,
         supersample,
       },
@@ -1654,7 +1681,8 @@ export class Renderer {
     halfFloat: boolean,
     supersample: number,
     readSlots: boolean,
-    isCancelled?: () => boolean,
+    isCancelled: (() => boolean) | undefined,
+    features: FeatureFlags | undefined,
   ): Promise<{ pixels: Uint8Array; sources: Uint8Array | null } | null> {
     const target = this.ensureTarget(tile.width, tile.height, halfFloat);
     target.bind();
@@ -1664,6 +1692,7 @@ export class Renderer {
         height: tile.frameHeight,
         target: 'final',
         mode,
+        features,
         tile,
         supersample,
       },
@@ -1808,22 +1837,23 @@ export class Renderer {
     // [clouds otherwise], [foreground].
     // The background comes first so the sky and terrain cover it
     // (docs/architecture.md rule 10: `bg-sunset` is bit-identical to the base frame).
+    const mode = request.mode ?? 'classic';
+    const features = request.features ?? resolveFeatures(mode === 'enhanced');
     this.drawBackground(gpu, scene, request, width, height);
     // The dome, stars, sun and moon all belong to the sky pass: with the sky
     // switched off the renderer draws none of them (`sky-off-b2` is black).
     if (scene.skyOn) {
-      this.drawAtmosphereMesh(gpu, gpu.dome);
+      this.drawAtmosphereMesh(gpu, gpu.dome, features);
       if (scene.starsMoon) {
         const supersample =
           request.target === 'final' ? Math.max(1, Math.round(request.supersample ?? 1)) : 1;
         this.drawStars(gpu, scene, request, supersample);
       }
-      if (scene.sunSize !== 0) this.drawDisc(gpu, scene, 'sun');
-      if (scene.starsMoon && scene.moonSize !== 0) this.drawDisc(gpu, scene, 'moon');
+      if (scene.sunSize !== 0) this.drawDisc(gpu, scene, 'sun', features);
+      if (scene.starsMoon && scene.moonSize !== 0) this.drawDisc(gpu, scene, 'moon', features);
     }
-    const mode = request.mode ?? 'classic';
-    if (scene.cloudsOn && scene.cloudsBeforeTerrain) this.drawClouds(gpu, true, mode);
-    if (scene.horizonOn) this.drawAtmosphereMesh(gpu, gpu.horizon);
+    if (scene.cloudsOn && scene.cloudsBeforeTerrain) this.drawClouds(gpu, true, mode, features);
+    if (scene.horizonOn) this.drawAtmosphereMesh(gpu, gpu.horizon, features);
 
     stats.empty = false;
     if (this.grid) {
@@ -1835,9 +1865,9 @@ export class Renderer {
       // cell's terrain sweep (objects.md rule 8), so the z-buffer changes what
       // can be seen: a house is hidden by terrain in front of it instead of
       // being painted over it, and its own faces never bleed through each other.
-      this.drawHouses(gpu, scene, stats);
+      this.drawHouses(gpu, scene, stats, features);
     }
-    if (scene.cloudsOn && !scene.cloudsBeforeTerrain) this.drawClouds(gpu, false, mode);
+    if (scene.cloudsOn && !scene.cloudsBeforeTerrain) this.drawClouds(gpu, false, mode, features);
     // The foreground is overlaid after the whole sweep (docs/architecture.md rule 10).
     this.drawForeground(gpu, scene, request, width, height);
   }
@@ -1896,7 +1926,12 @@ export class Renderer {
     keyed: boolean,
   ): void {
     const gl = this.gl;
-    const program = gpu.programs.get('image', IMAGE_VERTEX, IMAGE_FRAGMENT);
+    const program = gpu.programs.get(
+      'image',
+      IMAGE_VERTEX,
+      IMAGE_FRAGMENT,
+      programDefines(request),
+    );
     program.use();
     const scale = request.supersample ?? 1;
     const { frame, origin } = imagePassFrame(request.tile ?? null, width, height, scale);
@@ -2274,12 +2309,17 @@ export class Renderer {
    * near-hemisphere geometry, the pass order, the AA reduce and the dither — is
    * shared.
    */
-  private drawDisc(gpu: GpuResources, scene: SceneSnapshot, slot: 'sun' | 'moon'): void {
+  private drawDisc(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    slot: 'sun' | 'moon',
+    features: FeatureFlags,
+  ): void {
     const mesh = gpu[slot];
     if (mesh.empty) return;
     const texture = slot === 'sun' ? gpu.sunTexture : gpu.moonTexture;
     const gl = this.gl;
-    const program = gpu.programs.get('disc', DISC_VERTEX, DISC_FRAGMENT);
+    const program = gpu.programs.get('disc', DISC_VERTEX, DISC_FRAGMENT, featureDefines(features));
     program.use();
     const atmosphere = scene.atmosphere;
     const centre = this.atmosphereGeometry?.[slot].centre ?? ([0, 0, 0] as Vec3);
@@ -2306,9 +2346,18 @@ export class Renderer {
   }
 
   /** Draw a vertex-coloured atmosphere mesh (dome, horizon). */
-  private drawAtmosphereMesh(gpu: GpuResources, mesh: DynamicColourMesh): void {
+  private drawAtmosphereMesh(
+    gpu: GpuResources,
+    mesh: DynamicColourMesh,
+    features: FeatureFlags,
+  ): void {
     if (mesh.empty) return;
-    const program = gpu.programs.get('atmosphere', ATMOSPHERE_VERTEX, ATMOSPHERE_FRAGMENT);
+    const program = gpu.programs.get(
+      'atmosphere',
+      ATMOSPHERE_VERTEX,
+      ATMOSPHERE_FRAGMENT,
+      featureDefines(features),
+    );
     program.use();
     this.beginFlatPass('off');
     mesh.draw(program);
@@ -2336,7 +2385,7 @@ export class Renderer {
   ): void {
     if (gpu.stars.empty) return;
     const gl = this.gl;
-    const program = gpu.programs.get('stars', STAR_VERTEX, STAR_FRAGMENT);
+    const program = gpu.programs.get('stars', STAR_VERTEX, STAR_FRAGMENT, programDefines(request));
     program.use();
     const antialias = scene.atmosphere.antialiasing;
     // A supersampled final render anchors the dot's 2×2 output block to the
@@ -2391,11 +2440,17 @@ export class Renderer {
    * and the terrain (drawn before or after, per rule 1) is unaffected because
    * the buffer is cleared again when the clouds come first.
    */
-  private drawClouds(gpu: GpuResources, clearAfter: boolean, mode: RenderMode): void {
+  private drawClouds(
+    gpu: GpuResources,
+    clearAfter: boolean,
+    mode: RenderMode,
+    features: FeatureFlags,
+  ): void {
     if (gpu.clouds.empty) return;
     const gl = this.gl;
     const program: Program = gpu.programs.get('clouds', CLOUD_VERTEX, CLOUD_FRAGMENT, {
       CLASSIC: mode === 'classic',
+      ...featureDefines(features),
     });
     program.use();
     gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -2484,7 +2539,10 @@ export class Renderer {
         coloured ? 'terrain-color' : 'terrain',
         TERRAIN_VERTEX,
         coloured ? TERRAIN_COLOR_FRAGMENT : TERRAIN_FRAGMENT,
-        { CLASSIC: (request.mode ?? 'classic') === 'classic', MESH: meshDefine },
+        programDefines(request, {
+          CLASSIC: (request.mode ?? 'classic') === 'classic',
+          MESH: meshDefine,
+        }),
       );
       program.use();
       gl.enable(gl.DEPTH_TEST);
@@ -2732,7 +2790,7 @@ export class Renderer {
       return;
     }
     const gl = this.gl;
-    const program = gpu.programs.get('trees', TREE_VERTEX, TREE_FRAGMENT);
+    const program = gpu.programs.get('trees', TREE_VERTEX, TREE_FRAGMENT, programDefines(request));
     program.use();
     this.bindShadeLookup(gpu, program);
     // The billboard's texture (rule 6): the same slot index and size-class
@@ -2788,14 +2846,24 @@ export class Renderer {
    * The house pass: one instanced draw per house code, depth-tested and
    * back-face culled (objects.md rules 4, 6 and 8).
    */
-  private drawHouses(gpu: GpuResources, scene: SceneSnapshot, stats: RenderStats): void {
+  private drawHouses(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    stats: RenderStats,
+    features: FeatureFlags,
+  ): void {
     const layer = scene.houses;
     if (!layer || layer.count === 0 || !scene.houseTemplates) return;
     const gl = this.gl;
     // Rule 5's light term is the face's own Lambert term in both modes
     // (docs/architecture.md Open 1), and every other input is
     // mode-independent too, so the program has no per-mode define.
-    const program = gpu.programs.get('houses', HOUSE_VERTEX, HOUSE_FRAGMENT);
+    const program = gpu.programs.get(
+      'houses',
+      HOUSE_VERTEX,
+      HOUSE_FRAGMENT,
+      featureDefines(features),
+    );
     program.use();
     this.bindShadeLookup(gpu, program);
     // Rule 5's Phong intensity/sharpness per colour slot, at their own unit.
