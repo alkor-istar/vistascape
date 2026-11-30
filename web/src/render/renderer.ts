@@ -3056,6 +3056,12 @@ export class Renderer {
     const gl = this.gl;
     const { heights, mesh } = gpu;
     const coloured = scene.maps !== null;
+    // Enhanced `continuousLod` also selects the smooth per-point irregularity
+    // field of the detail mesh (and the fragment shader's smooth diffuse
+    // normal); Classic keeps the per-leaf value.
+    const smoothNoise = (
+      request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced')
+    ).continuousLod;
     // Final renders draw the renderer's adaptive quadtree (`detailMesh.ts`);
     // the preview draws its own bounded copy of it (`previewDetail.ts`)
     // once one is uploaded for exactly this camera and frame, and the shared
@@ -3094,6 +3100,7 @@ export class Renderer {
           size: knobs.size,
           depthCap: knobs.depthCap,
           maxTriangles: DEFAULT_PREVIEW_DETAIL_TRIANGLE_BUDGET,
+          smoothNoise,
         });
         this.previewDetailInputs = inputs;
         this.previewDetailKey = detailMeshKey(inputs, 'preview');
@@ -3405,6 +3412,7 @@ export class Renderer {
         setupProgram(true),
         request.tile ?? null,
         planes,
+        smoothNoise,
       );
       if (missed.length === 0) {
         gl.bindVertexArray(null);
@@ -3689,6 +3697,7 @@ export class Renderer {
     program: Program,
     tile: RenderTile | null,
     planes: Float32Array,
+    smoothNoise: boolean,
   ): readonly number[] {
     const grid = this.grid;
     if (!grid) return [];
@@ -3701,6 +3710,7 @@ export class Renderer {
       : 'full';
     const inputs = this.detailInputs(grid, scene, maxdim, planes, {
       clipPlanes: tile ? planes : null,
+      smoothNoise,
     });
     const key = detailMeshKey(inputs, scope);
     if (gpu.detailMesh.key !== key) {
@@ -3770,6 +3780,7 @@ export class Renderer {
       depthCap?: number;
       maxTriangles?: number;
       clipPlanes?: Float32Array | null;
+      smoothNoise?: boolean;
     } = {},
   ): DetailMeshKeyInputs {
     const settings = scene.document.settings;
@@ -3821,6 +3832,7 @@ export class Renderer {
       horizontalDeformation: settings.horizontal_deformation !== 0,
       dither: settings.dither,
       irregularity: settings.lighting_roughness,
+      smoothNoise: overrides.smoothNoise === true,
       slotRoughness,
       zoneLines: {
         minElev: Math.trunc(scene.zoneRange[0] * scene.verticalScale),

@@ -165,7 +165,13 @@ out float vElevation;
 out vec2 vTexUv;
 // MESH only: the interpolated zone-picker elevation and the leaf's flat values.
 out float vZoneZ;
+// Enhanced (CONTINUOUS_LOD) interpolates a per-grid-point value; Classic keeps
+// the per-leaf value, flat across the leaf (detailMesh.ts smoothNoise).
+#if CONTINUOUS_LOD
 out float vNoise;
+#else
+flat out float vNoise;
+#endif
 flat out float vSubdiv;
 flat out vec3 vLeafNormal;
 flat out float vLeafWater;
@@ -269,11 +275,15 @@ float gridHeightAt(ivec2 c) {
 float coarseHeightSample(vec2 g) {
   vec2 gc = clamp(g, vec2(0.0), uGridMax);
   vec2 base = floor(gc * 0.25) * 4.0;
-  vec2 f = (gc - base) * 0.25;
+  // The chunk vertices clamp to uGridMax, so when a grid edge is not a
+  // multiple of 4 the last coarse cell is narrower than 4: its far corner is
+  // the clamped one and the fraction spans the shortened cell.
+  vec2 far = min(base + vec2(4.0), uGridMax);
+  vec2 f = (gc - base) / max(far - base, vec2(1e-6));
   ivec2 c0 = ivec2(base);
-  ivec2 c1 = ivec2(base + vec2(4.0, 0.0));
-  ivec2 c2 = ivec2(base + vec2(0.0, 4.0));
-  ivec2 c3 = ivec2(base + vec2(4.0, 4.0));
+  ivec2 c1 = ivec2(far.x, base.y);
+  ivec2 c2 = ivec2(base.x, far.y);
+  ivec2 c3 = ivec2(far);
   float h00 = gridHeightAt(c0);
   float h10 = gridHeightAt(c1);
   float h01 = gridHeightAt(c2);
@@ -297,23 +307,6 @@ void main() {
   vNoise = aNoise;
   vSubdiv = aSubdiv;
   vLeafNormal = aLeafNormal;
-  // The legacy shade is a per-vertex heightfield Lambert. Shading the flat
-  // leaf facet instead turns the quadtree's 30 m triangles into a mosaic of
-  // hard-edged lozenges on open slopes (the plains scenes show it clearly at
-  // the preview's LOD). Keep a smooth base-surface normal for the diffuse and
-  // the shadow bias; the facet normal still drives the specular below.
-  {
-    ivec2 gc = clamp(ivec2(floor(g + 0.5)), ivec2(1), ivec2(uGridMax) - ivec2(1));
-    float nL = float(heightAt(gc - ivec2(1, 0))) * uTerrainLines.w;
-    float nR = float(heightAt(gc + ivec2(1, 0))) * uTerrainLines.w;
-    float nD = float(heightAt(gc - ivec2(0, 1))) * uTerrainLines.w;
-    float nU = float(heightAt(gc + ivec2(0, 1))) * uTerrainLines.w;
-    vNormal = normalize(vec3(
-      (nL - nR) / (2.0 * uGridParams.x),
-      (nD - nU) / (2.0 * uGridParams.y),
-      1.0
-    ));
-  }
 #if BLINN_PHONG
   vLeafView = normalize(uCameraPos.xyz - aPos);
 #endif
@@ -558,7 +551,11 @@ in vec2 vTexUv;
 // the per-leaf dither), the interpolated per-point irregularity and the leaf's
 // subdivision factor.
 in float vZoneZ;
+#if CONTINUOUS_LOD
 in float vNoise;
+#else
+flat in float vNoise;
+#endif
 flat in float vSubdiv;
 flat in vec3 vLeafNormal;
 flat in float vLeafWater;
@@ -647,11 +644,17 @@ vec4 sampleTextureClass(int index, vec3 uv, float lod) {
 //
 // The texture block sits inside per-slot branches (non-uniform control flow),
 // where dFdx/dFdy are undefined, so the gradients are taken once at the top of
-// main and passed in. The uv stays in world units (one texel per unit at level
-// 0): textureGrad then derives the level from the same screen-space footprint
-// the per-cell level law expresses, while anisotropy follows the two
-// derivative axes. Scaling the uv by 2^level as the textureLod path does would
-// double-apply the minification, so it is not used here.
+// main and passed in.
+//
+// Texture scale: the array is sampled with normalised coordinates, and Classic
+// divides the projected uv by 2^level (the per-cell distance law below), so a
+// texture repeats every 2^level world units, 1 m at level 0, 128 m far away.
+// The triplanar uv takes the same explicit scale (uvScale = 2^-level) and its
+// gradients are scaled with it, so textureGrad picks the mip from the true
+// footprint of the scaled uv. Near detail therefore repeats at the Classic
+// period instead of every metre, and far terrain keeps its grain instead of
+// averaging to a flat colour. Weights come from the smooth heightfield normal
+// (vNormal), not the flat facet normal, so they do not jump at facet edges.
 vec4 sampleTextureClassGrad(int index, vec3 uv, vec2 ddx, vec2 ddy) {
   if (index == 0) return textureGrad(uTex0, uv, ddx, ddy);
   if (index == 1) return textureGrad(uTex1, uv, ddx, ddy);
@@ -666,19 +669,29 @@ vec4 sampleTerrainTexture(
   float layer,
   vec3 normal,
   vec3 worldDx,
-  vec3 worldDy
+  vec3 worldDy,
+  float uvScale
 ) {
   vec3 w = pow(abs(normalize(normal)), vec3(4.0));
-  w = max(w, vec3(1e-4));
+  // A tap under 1 % of the blend is skipped, and the rest renormalised, so
+  // flat ground pays one fetch instead of three.
+  w *= vec3(greaterThanEqual(w / (w.x + w.y + w.z), vec3(0.01)));
   w /= (w.x + w.y + w.z);
+  vec4 result = vec4(0.0);
   // X projection reads (z, y), Y reads (x, z), Z (top-down) reads (x, y).
-  vec3 uvX = vec3(world.zy, layer);
-  vec3 uvY = vec3(world.xz, layer);
-  vec3 uvZ = vec3(topUv, layer);
-  vec4 tx = sampleTextureClassGrad(index, uvX, worldDx.zy, worldDy.zy);
-  vec4 ty = sampleTextureClassGrad(index, uvY, worldDx.xz, worldDy.xz);
-  vec4 tz = sampleTextureClassGrad(index, uvZ, worldDx.xy, worldDy.xy);
-  return tx * w.x + ty * w.y + tz * w.z;
+  if (w.x > 0.0) {
+    result += w.x * sampleTextureClassGrad(
+      index, vec3(world.zy * uvScale, layer), worldDx.zy * uvScale, worldDy.zy * uvScale);
+  }
+  if (w.y > 0.0) {
+    result += w.y * sampleTextureClassGrad(
+      index, vec3(world.xz * uvScale, layer), worldDx.xz * uvScale, worldDy.xz * uvScale);
+  }
+  if (w.z > 0.0) {
+    result += w.z * sampleTextureClassGrad(
+      index, vec3(topUv * uvScale, layer), worldDx.xy * uvScale, worldDy.xy * uvScale);
+  }
+  return result;
 }
 #endif
 ${TEXEL_BLEND_GLSL}
@@ -1089,14 +1102,15 @@ void main() {
     normal = normalize(n1 + n2);
     singleFacet = false;
   }
-  // The diffuse normal blends the leaf facet into the smooth heightfield
+  // Enhanced (CONTINUOUS_LOD) only; Classic shades the facet as the reference
+  // does. The diffuse normal blends the leaf facet into the smooth heightfield
   // normal as the leaf grows on screen. A 1-5 px facet is the renderer's fine
   // grain and keeps its own normal; a 30 m cell on a slope would read as a
   // hard-edged triangle, so from ~8 px up it shades from the base surface.
   // The specular keeps the facet normal, where the per-triangle term is the
   // measured legacy behaviour.
   vec3 shadeNormal = normal;
-#if MESH
+#if MESH && CONTINUOUS_LOD
   float leafWorld = max(uGridParams.x, uGridParams.y) / max(vSubdiv, 1.0);
   float pixelWorld = max(length(dFdx(vWorld.xy)), length(dFdy(vWorld.xy)));
   float leafPixels = leafWorld / max(pixelWorld, 1e-6);
@@ -1119,9 +1133,11 @@ void main() {
   float irregularity = uShadeParams.x;
   if (irregularity != 0.0) {
 #if MESH
-    // The adaptive mesh carries a per-grid-point irregularity value that the
-    // rasteriser interpolates (detailMesh.ts). A per-leaf value made every
-    // 1–5 px facet draw its own noise and read as sawtooth teeth on open slopes.
+    // The adaptive mesh carries the irregularity noise: Classic, the leaf's
+    // own flat draw (the renderer's render RNG is sequential, so the builder
+    // hashes the leaf); Enhanced (CONTINUOUS_LOD), a per-grid-point value the
+    // rasteriser interpolates, because a per-leaf value makes every 1-5 px
+    // facet draw its own number and reads as sawtooth teeth on open slopes.
     shade += floor(vNoise / 16.0);
 #else
     uint seed = uint(cell.x) * 73856093u ^ uint(cell.y) * 19349663u ^ (lower ? 0x9e3779b9u : 0u);
@@ -1297,18 +1313,18 @@ void main() {
       // law, so the multiplier stays outside.
       int level = 7 - clamp(int(5.0 * sqrt(sqrt(max(ratio, 0.0)))), 0, 7);
 #if TRIPLANAR
-      // Slope-aware: blend the XZ, XY and ZY projections by the surface
-      // normal. The class's world-unit uv plus textureGrad's screen-space
-      // derivatives select the mip through the same distance law as the
-      // per-cell level above, now per pixel and with anisotropic sampling.
+      // Slope-aware: blend the XZ, XY and ZY projections by the smooth
+      // heightfield normal. The uv carries the Classic per-cell level's scale
+      // (2^-level); textureGrad then picks the mip per pixel with anisotropy.
       vec4 texel = sampleTerrainTexture(
         int(entry.g),
         vWorld,
         vTexUv,
         float(entry.r),
-        normal,
+        normalize(vNormal),
         worldDx,
-        worldDy
+        worldDy,
+        exp2(-float(level))
       );
 #else
       vec3 uv = vec3(vTexUv / exp2(float(level)), float(entry.r));

@@ -146,6 +146,48 @@ describe('texture-array filtering', () => {
     expect(parameters().some(([name]) => name === TEXTURE_MAX_ANISOTROPY_EXT)).toBe(false);
   });
 
+  it('resets the anisotropy to 1 when switching back to nearest', () => {
+    const { gl, calls, parameters } = fakeGl({ extensions: ['EXT_texture_filter_anisotropic'] });
+    const set = uploaded(gl);
+    set.setFiltering('trilinear');
+    calls.length = 0;
+    set.setFiltering('nearest');
+    expect(parameters()).toContainEqual([gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST]);
+    expect(
+      parameters().filter(([name, value]) => name === TEXTURE_MAX_ANISOTROPY_EXT && value === 1),
+    ).toHaveLength(set.classCount);
+  });
+
+  it("re-sends a sibling layer's kernel mip chain after generateMipmap", () => {
+    const { gl, calls } = fakeGl();
+    const chain = {
+      widths: new Uint32Array([4, 2, 1]),
+      heights: new Uint32Array([4, 2, 1]),
+      pixels: new Uint8Array((16 + 4 + 1) * 4).fill(90),
+    };
+    const set = new TextureArraySet(gl);
+    set.upload(
+      {
+        status: 'ready',
+        key: 'mixed',
+        error: null,
+        textures: new Map([
+          [0x2d, { slot: 0x2d, width: 4, height: 4, pixels: new Uint8Array(64), mips: chain }],
+          [0x2e, { slot: 0x2e, width: 4, height: 4, pixels: new Uint8Array(64), mips: null }],
+        ]),
+      },
+      refs().map((ref) => ({ ...ref, width: 4, height: 4 })),
+    );
+    const names = calls.map(([name]) => name);
+    const generate = names.indexOf('generateMipmap');
+    expect(generate).toBeGreaterThan(-1);
+    // Layer 0 (the kernel chain) is written at every level after the generate.
+    const after = calls
+      .slice(generate)
+      .filter(([name, args]) => name === 'texSubImage3D' && args[4] === 0);
+    expect(after.map(([, args]) => args[1])).toEqual([0, 1, 2]);
+  });
+
   it('switches every class array to LINEAR_MIPMAP_LINEAR / LINEAR with anisotropy', () => {
     const { gl, calls, parameters } = fakeGl({ extensions: ['EXT_texture_filter_anisotropic'] });
     const set = uploaded(gl);
@@ -277,11 +319,23 @@ describe('the triplanar shader path', () => {
     expect(TERRAIN_COLOR_FRAGMENT).toContain('vec4 sampleTextureClassGrad(');
     expect(TERRAIN_COLOR_FRAGMENT).toContain('textureGrad(uTex0, uv, ddx, ddy)');
     expect(TERRAIN_COLOR_FRAGMENT).toContain('textureGrad(uTex3, uv, ddx, ddy)');
-    // X = (z, y), Y = (x, z), Z = (x, y) with the Deformation-jittered uv,
-    // all at world-unit scale so textureGrad's LOD matches the footprint.
-    expect(TERRAIN_COLOR_FRAGMENT).toContain('vec3 uvX = vec3(world.zy, layer);');
-    expect(TERRAIN_COLOR_FRAGMENT).toContain('vec3 uvY = vec3(world.xz, layer);');
-    expect(TERRAIN_COLOR_FRAGMENT).toContain('vec3 uvZ = vec3(topUv, layer);');
+    // X = (z, y), Y = (x, z), Z = (x, y) with the Deformation-jittered uv, all
+    // scaled by the Classic level law (2^-level) with the gradients scaled too.
+    expect(TERRAIN_COLOR_FRAGMENT).toContain(
+      'index, vec3(world.zy * uvScale, layer), worldDx.zy * uvScale, worldDy.zy * uvScale',
+    );
+    expect(TERRAIN_COLOR_FRAGMENT).toContain(
+      'index, vec3(world.xz * uvScale, layer), worldDx.xz * uvScale, worldDy.xz * uvScale',
+    );
+    expect(TERRAIN_COLOR_FRAGMENT).toContain(
+      'index, vec3(topUv * uvScale, layer), worldDx.xy * uvScale, worldDy.xy * uvScale',
+    );
+    expect(TERRAIN_COLOR_FRAGMENT).toContain('exp2(-float(level))');
+    // Weights come from the smooth heightfield normal, not the facet normal.
+    expect(TERRAIN_COLOR_FRAGMENT).toContain('normalize(vNormal),\n        worldDx,');
+    // Taps under 1 % of the blend are skipped.
+    expect(TERRAIN_COLOR_FRAGMENT).toContain('vec3(0.01)');
+    expect(TERRAIN_COLOR_FRAGMENT).toContain('if (w.x > 0.0) {');
     // The normal weights are sharpened, so flat ground stays top-down.
     expect(TERRAIN_COLOR_FRAGMENT).toContain('pow(abs(normalize(normal)), vec3(4.0))');
     // Derivatives are taken in uniform control flow, at the top of main.
@@ -307,6 +361,15 @@ describe('the triplanar shader path', () => {
     expect(TERRAIN_COLOR_FRAGMENT).toContain(
       'material = blendTranslucentTexel(texel.rgb, texel.a, material, true);',
     );
+  });
+
+  it('keeps the Classic shading and noise varyings flat unless CONTINUOUS_LOD', () => {
+    // M11: the smooth shade normal and the interpolated noise are Enhanced only.
+    expect(TERRAIN_COLOR_FRAGMENT).toContain('#if MESH && CONTINUOUS_LOD\n  float leafWorld');
+    expect(TERRAIN_COLOR_FRAGMENT).toContain('#if CONTINUOUS_LOD\nin float vNoise;');
+    expect(TERRAIN_COLOR_FRAGMENT).toContain('#else\nflat in float vNoise;');
+    expect(TERRAIN_VERTEX).toContain('#if CONTINUOUS_LOD\nout float vNoise;');
+    expect(TERRAIN_VERTEX).toContain('#else\nflat out float vNoise;');
   });
 
   it('keeps the planar world-space uv in the vertex stage (jitter included)', () => {

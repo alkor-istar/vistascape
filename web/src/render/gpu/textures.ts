@@ -177,6 +177,8 @@ function applyArrayFilter(
   gl: WebGL2RenderingContext,
   mode: TextureFilterMode,
   anisotropy: number,
+  /** Switching an existing array back to nearest: drop its anisotropy too. */
+  resetAnisotropy = false,
 ): void {
   if (mode === 'trilinear') {
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
@@ -187,6 +189,11 @@ function applyArrayFilter(
   } else {
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    // Back to isotropic: an array that was trilinear keeps its anisotropy
+    // otherwise, and Classic must stay the plain nearest fetch. A fresh array
+    // already defaults to 1, so only a switch writes it.
+    if (resetAnisotropy && anisotropy >= 2)
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, TEXTURE_MAX_ANISOTROPY_EXT, 1);
   }
 }
 
@@ -282,7 +289,7 @@ export class TextureArraySet {
     const gl = this.gl;
     for (const texture of this.classes) {
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
-      applyArrayFilter(gl, mode, this.anisotropy);
+      applyArrayFilter(gl, mode, this.anisotropy, true);
     }
   }
 
@@ -349,6 +356,46 @@ export class TextureArraySet {
     gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, gl.RGBA8, width, height, layers);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     let generated = false;
+    /** Layers whose kernel chain covered every level (re-sent after a generate). */
+    const chained: Array<() => void> = [];
+    /** Upload a layer's kernel chain; false when a level is missing. */
+    const uploadChain = (
+      layer: number,
+      asset: TextureAsset,
+      sourceWidth: number,
+      sourceHeight: number,
+    ): boolean => {
+      for (let level = 0; level < levels; level += 1) {
+        const pixels = mipLevelPixels(asset, level, sourceWidth, sourceHeight);
+        if (!pixels) return false;
+        const levelWidth = Math.max(1, sourceWidth >> level);
+        const levelHeight = Math.max(1, sourceHeight >> level);
+        // Clamp the target like the upload below: a non-square map's short
+        // side reaches 0 before the chain ends (256×171 at level 8), and a
+        // 0-row buffer made the upload fail with INVALID_OPERATION.
+        const data = resizeNearest(
+          pixels,
+          levelWidth,
+          levelHeight,
+          Math.max(1, width >> level),
+          Math.max(1, height >> level),
+        );
+        gl.texSubImage3D(
+          gl.TEXTURE_2D_ARRAY,
+          level,
+          0,
+          0,
+          layer,
+          Math.max(1, width >> level),
+          Math.max(1, height >> level),
+          1,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          data,
+        );
+      }
+      return true;
+    };
     sizeClass.slots.forEach((slot, layer) => {
       const asset = assets.get(slot);
       if (!asset) return;
@@ -356,37 +403,10 @@ export class TextureArraySet {
       const sourceWidth = place?.width ?? asset.width;
       const sourceHeight = place?.height ?? asset.height;
       if (asset.mips) {
-        for (let level = 0; level < levels; level += 1) {
-          const pixels = mipLevelPixels(asset, level, sourceWidth, sourceHeight);
-          if (!pixels) {
-            generated = true;
-            break;
-          }
-          const levelWidth = Math.max(1, sourceWidth >> level);
-          const levelHeight = Math.max(1, sourceHeight >> level);
-          // Clamp the target like the upload below: a non-square map's short
-          // side reaches 0 before the chain ends (256×171 at level 8), and a
-          // 0-row buffer made the upload fail with INVALID_OPERATION.
-          const data = resizeNearest(
-            pixels,
-            levelWidth,
-            levelHeight,
-            Math.max(1, width >> level),
-            Math.max(1, height >> level),
-          );
-          gl.texSubImage3D(
-            gl.TEXTURE_2D_ARRAY,
-            level,
-            0,
-            0,
-            layer,
-            Math.max(1, width >> level),
-            Math.max(1, height >> level),
-            1,
-            gl.RGBA,
-            gl.UNSIGNED_BYTE,
-            data,
-          );
+        if (uploadChain(layer, asset, sourceWidth, sourceHeight)) {
+          chained.push(() => uploadChain(layer, asset, sourceWidth, sourceHeight));
+        } else {
+          generated = true;
         }
       } else {
         generated = true;
@@ -408,8 +428,12 @@ export class TextureArraySet {
     });
     // A texture without a kernel chain (or one whose chain is shorter than the
     // array's) is completed by the GPU. `generateMipmap` rebuilds every level
-    // of every layer from level 0, which is why it only runs when needed.
-    if (generated) gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+    // of every layer from level 0, so it overwrites the kernel chains of the
+    // sibling layers: those complete chains are sent again afterwards.
+    if (generated) {
+      gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+      for (const resend of chained) resend();
+    }
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
     // The renderer's rasteriser is nearest by default; the shader picks the

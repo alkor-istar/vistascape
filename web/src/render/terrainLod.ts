@@ -109,12 +109,16 @@ export function coarseHeightAt(
   const s = Math.max(1, Math.trunc(step));
   const bx = Math.floor(gx / s) * s;
   const by = Math.floor(gy / s) * s;
-  const fx = (gx - bx) / s;
-  const fy = (gy - by) / s;
+  // The mesh clamps its vertices to the grid edge, so a last cell that is
+  // narrower than `s` ends at the clamped corner and the fraction spans it.
+  const ex = Math.min(bx + s, width);
+  const ey = Math.min(by + s, height);
+  const fx = ex > bx ? (gx - bx) / (ex - bx) : 0;
+  const fy = ey > by ? (gy - by) / (ey - by) : 0;
   const h00 = sampleHeight(grid, bx, by, verticalScale);
-  const h10 = sampleHeight(grid, bx + s, by, verticalScale);
-  const h01 = sampleHeight(grid, bx, by + s, verticalScale);
-  const h11 = sampleHeight(grid, bx + s, by + s, verticalScale);
+  const h10 = sampleHeight(grid, ex, by, verticalScale);
+  const h01 = sampleHeight(grid, bx, ey, verticalScale);
+  const h11 = sampleHeight(grid, ex, ey, verticalScale);
   if (fx >= fy) return h00 + fx * (h10 - h00) + fy * (h11 - h10);
   return h00 + fy * (h01 - h00) + fx * (h11 - h01);
 }
