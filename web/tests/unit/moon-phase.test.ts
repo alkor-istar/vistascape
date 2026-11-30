@@ -47,6 +47,7 @@ function inputs(sunDir: Vec3): AtmosphereInputs {
       up: [0, 0, 1],
     },
     factor: 2,
+    aerialPerspective: false,
   };
 }
 

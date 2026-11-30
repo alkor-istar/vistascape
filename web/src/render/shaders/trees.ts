@@ -20,6 +20,7 @@
  * texture table at the renderer's own distance-based mip level and alpha-tested.
  */
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
+import { AERIAL_GLSL } from './aerial';
 import { SHADOW_SAMPLE_GLSL } from './shadow';
 import { TONE_MAP_GLSL } from './toneMap';
 
@@ -188,6 +189,7 @@ ${PER_FRAME_GLSL}
 
 ${SHADOW_SAMPLE_GLSL}
 ${TONE_MAP_GLSL}
+${AERIAL_GLSL}
 
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragSlot;
@@ -299,6 +301,11 @@ void main() {
 #endif
 
   // Haze (docs/architecture.md rule 6) — identical to the terrain's.
+#if AERIAL_PERSPECTIVE
+  // Enhanced: the exponential-atmosphere aerial perspective replaces the
+  // Classic haze mix outright, so haze is never applied twice.
+  v = aerialPerspective(v, vWorld, uHazeColour.rgb);
+#else
   float density = uAmbient.w;
   if (density != 0.0) {
     vec3 delta = uCameraPos.xyz - vWorld;
@@ -310,6 +317,7 @@ void main() {
     float w = floor(density * h / 131072.0);
     v = (v * 256.0 + uHazeColour.rgb * w) / (w + 256.0);
   }
+#endif
 
   v = floor(v * uLight.w / 128.0);
 #if TONE_MAPPING

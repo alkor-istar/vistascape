@@ -13,6 +13,7 @@
  * optionally subdivided by the screen-size metric (`cloud_detail`), with the
  * midpoint noise the renderer uses. Everything here is deterministic.
  */
+import type { AerialInputs } from './aerial';
 import type { CameraFrame, Vec3 } from './camera';
 import { evaluate, hazeH, hazeWeight, type AtmosphereInputs } from './atmosphere';
 import type { AlphaMesh } from './atmosphereMesh';
@@ -53,6 +54,10 @@ export interface CloudInputs {
   hazeDensity: number;
   /** The lit haze colour of the slot in force at this point in the frame. */
   hazeColour: Rgb;
+  /** Unit vector toward the sun (the Enhanced in-scatter lobe). */
+  sunDir: Vec3;
+  /** True when Enhanced aerial perspective replaces the Classic haze blend. */
+  aerialPerspective: boolean;
   imageSize: [number, number];
   light: Pick<AtmosphereInputs, 'sun' | 'ambient' | 'gain'>;
   reference: number;
@@ -175,6 +180,8 @@ function cellKey(inputs: CloudInputs): string {
     inputs.spacingY,
     inputs.hazeDensity,
     inputs.hazeColour,
+    inputs.sunDir,
+    inputs.aerialPerspective,
     inputs.imageSize,
     inputs.light.sun,
     inputs.light.ambient,
@@ -379,8 +386,31 @@ export class CloudLayerCache {
       ];
       const alpha = (inputs.table[base + 3] ?? 0) / 255;
       const weight = hazeWeight(inputs.hazeDensity, record[4]!);
-      // Cloud specular is always zero in the renderer (rule 7.4).
-      const colour = evaluate(rgb, inputs.reference, 0, 0, weight, inputs.hazeColour, inputs.light);
+      // Cloud specular is always zero in the renderer (rule 7.4). Enhanced
+      // aerial perspective reads the emitted corner's own altitude, so the
+      // layer's sag changes its optical depth just like a terrain fragment.
+      const aerial: AerialInputs | undefined = inputs.aerialPerspective
+        ? {
+            camera: inputs.camera,
+            point: [record[0]!, record[1]!, record[2]!],
+            density: inputs.hazeDensity,
+            hazeColour: inputs.hazeColour,
+            sunDir: inputs.sunDir,
+            sun: inputs.light.sun,
+            ambient: inputs.light.ambient,
+            baseAltitude: inputs.minElevation,
+          }
+        : undefined;
+      const colour = evaluate(
+        rgb,
+        inputs.reference,
+        0,
+        0,
+        weight,
+        inputs.hazeColour,
+        inputs.light,
+        aerial,
+      );
       builder.vertex(record[0]!, record[1]!, record[2]!, colour, alpha);
     };
 

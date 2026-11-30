@@ -21,6 +21,7 @@
  */
 import { MOON_SHADE_SCALE } from '../atmosphere';
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
+import { AERIAL_GLSL } from './aerial';
 import { TONE_MAP_GLSL } from './toneMap';
 
 /**
@@ -98,6 +99,7 @@ uniform float uDiscSlot;
 ${PER_FRAME_GLSL}
 
 ${TONE_MAP_GLSL}
+${AERIAL_GLSL}
 
 layout(location = 1) out vec4 fragSlot;
 
@@ -138,6 +140,14 @@ void main() {
     ivec3 litSlot = evaluate(material, shade);
     out3 = (litTexel * alpha + litSlot * (255 - alpha)) / 255;
   }
+#if AERIAL_PERSPECTIVE
+  // Enhanced aerial perspective at the world origin — the same point Classic
+  // hazes the disc with (uDiscHaze.w is its weight). The sky-haze slot is the
+  // disc's in-scatter colour, and the world origin keeps a body at infinity
+  // from being extinguished by its literal 1.5e11 m distance.
+  out3 = ivec3(clamp(aerialPerspective(vec3(out3), vec3(0.0), uDiscHaze.xyz),
+                     0.0, 255.0));
+#endif
 #if TONE_MAPPING
   fragColor = vec4(clamp(toneMap(vec3(out3) / 255.0), 0.0, 1.0), 1.0);
 #else

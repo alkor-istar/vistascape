@@ -10,6 +10,7 @@
  * (`shaders/terrain.ts`); the H formula is duplicated there in GLSL, so keep
  * the two in step.
  */
+import { aerialChannel, type AerialInputs } from './aerial';
 import { dot, normalize, type CameraFrame, type Vec3 } from './camera';
 import type { Rgb } from './lighting';
 
@@ -44,6 +45,11 @@ export interface AtmosphereInputs {
   frame: CameraFrame;
   /** The lens factor F (1/tan(FOV/2)). */
   factor: number;
+  /**
+   * True when the Enhanced aerial-perspective feature is on: the evaluator
+   * replaces the Classic haze mix with the `render/aerial.ts` model.
+   */
+  aerialPerspective: boolean;
 }
 
 /** One colour slot as the atmosphere passes need it. */
@@ -91,6 +97,30 @@ export function hazeWeight(density: number, h: number): number {
   return Math.trunc((density * h) / 131072);
 }
 
+/**
+ * The Enhanced aerial-perspective inputs for one point, or `undefined` when
+ * the feature is off (so the Classic haze arm runs unchanged). `hazeColour` is
+ * the lit slot the pass uses: the haze slot (0x1a) on the horizon, the sky-haze
+ * slot (0x19) on the dome and discs.
+ */
+function aerialFor(
+  inputs: AtmosphereInputs,
+  point: Vec3,
+  hazeColour: Rgb,
+): AerialInputs | undefined {
+  if (!inputs.aerialPerspective) return undefined;
+  return {
+    camera: inputs.camera,
+    point,
+    density: inputs.hazeDensity,
+    hazeColour,
+    sunDir: inputs.sunDir,
+    sun: inputs.sun,
+    ambient: inputs.ambient,
+    baseAltitude: inputs.minElevation,
+  };
+}
+
 // --- Rule 2: the evaluator ---------------------------------------------------
 
 /**
@@ -100,6 +130,11 @@ export function hazeWeight(density: number, h: number): number {
  * `spec = sun·spec_i·spec_s/65536`, then the haze mix
  * `(v·256 + hazelit·w)/(w+256)` and the gain `v·gain/128`, clamped 0..255.
  * All divisions truncate toward zero like the renderer's C.
+ *
+ * When `aerial` is given (Enhanced), the haze mix is replaced by the
+ * exponential-atmosphere blend in `render/aerial.ts` — the same term the
+ * shaders compile under `#if AERIAL_PERSPECTIVE` — and `haze`/`hazeColour` are
+ * ignored, so haze is never applied twice.
  */
 export function evaluate(
   material: Rgb,
@@ -109,6 +144,7 @@ export function evaluate(
   haze: number,
   hazeColour: Rgb,
   inputs: Pick<AtmosphereInputs, 'sun' | 'ambient' | 'gain'>,
+  aerial?: AerialInputs,
 ): Rgb {
   const out: [number, number, number] = [0, 0, 0];
   for (let c = 0; c < 3; c += 1) {
@@ -118,7 +154,9 @@ export function evaluate(
     const spec =
       specIntensity !== 0 ? Math.trunc((inputs.sun[c]! * specIntensity * specSharp) / 65536) : 0;
     let v = ambient + diffuse + spec;
-    if (haze !== 0) {
+    if (aerial !== undefined) {
+      v = aerialChannel(v, c as 0 | 1 | 2, aerial);
+    } else if (haze !== 0) {
       v = Math.trunc((v * 256 + hazeColour[c]! * haze) / (haze + 256));
     }
     out[c] = Math.min(255, Math.max(0, Math.trunc((v * inputs.gain) / 128)));
@@ -223,6 +261,16 @@ export function skyDome(inputs: AtmosphereInputs, sky: SlotColour, horizonOn: bo
       // slot's compiled-in default attributes are intensity 100 / sharpness
       // 10 (`the implementation + 0x21*5`).
       const flare = flareTerm(normal, inputs.sunDir, sky.phongSharpness);
+      // Enhanced aerial perspective samples the same ring point `domeRings`
+      // hazes (r^4 out along x, the ring height /10): the sky's optical depth
+      // stays the renderer's distance proxy rather than the 600 km dome's
+      // literal radius, which would saturate every ring to one haze colour.
+      const ratio = (ring.r / 340000) ** 2;
+      const sample: Vec3 = [
+        inputs.camera[0] + ratio ** 2 * 170000,
+        inputs.camera[1],
+        (inputs.camera[2] + ring.z) / 10,
+      ];
       const colour = evaluate(
         sky.rgb,
         inputs.reference,
@@ -231,6 +279,7 @@ export function skyDome(inputs: AtmosphereInputs, sky: SlotColour, horizonOn: bo
         ring.haze,
         inputs.skyHazeLit,
         inputs,
+        aerialFor(inputs, sample, inputs.skyHazeLit),
       );
       colours[index * 3] = colour[0] / 255;
       colours[index * 3 + 1] = colour[1] / 255;
@@ -307,6 +356,9 @@ export function horizonPlane(inputs: AtmosphereInputs, horizon: SlotColour): Col
         const d = Math.max(Math.min(dot(reflected, view), 1), 0);
         flare = Math.trunc(Math.pow(d, horizon.phongSharpness) * 256);
       }
+      // Enhanced aerial perspective reads the vertex's own position so the
+      // horizon picks up the sun-ward in-scatter by azimuth.
+      const sample: Vec3 = [inputs.camera[0] + vx, inputs.camera[1] + vy, inputs.minElevation];
       const colour = evaluate(
         horizon.rgb,
         inputs.reference,
@@ -315,6 +367,7 @@ export function horizonPlane(inputs: AtmosphereInputs, horizon: SlotColour): Col
         ring.haze,
         inputs.hazeLit,
         inputs,
+        aerialFor(inputs, sample, inputs.hazeLit),
       );
       colours[index * 3] = colour[0] / 255;
       colours[index * 3 + 1] = colour[1] / 255;
@@ -487,11 +540,12 @@ export function discPixel(
   haze: number,
   hazeColour: Rgb,
   inputs: Pick<AtmosphereInputs, 'sun' | 'ambient' | 'gain'>,
+  aerial?: AerialInputs,
 ): Rgb {
   const [r, g, b, alpha] = discTexel(texture, u, v);
-  const litTexel = evaluate([r, g, b], shade, 0, 0, haze, hazeColour, inputs);
+  const litTexel = evaluate([r, g, b], shade, 0, 0, haze, hazeColour, inputs, aerial);
   if (alpha >= 255) return litTexel;
-  const litSlot = evaluate(material, shade, 0, 0, haze, hazeColour, inputs);
+  const litSlot = evaluate(material, shade, 0, 0, haze, hazeColour, inputs, aerial);
   const out: [number, number, number] = [0, 0, 0];
   for (let c = 0; c < 3; c += 1) {
     out[c] = Math.trunc((litTexel[c]! * alpha + litSlot[c]! * (255 - alpha)) / 255);
@@ -620,6 +674,8 @@ export function disc(
 
   const originHaze = hazeH(inputs.camera, [0, 0, 0], inputs.minElevation, inputs.hazeDensity);
   const haze = hazeWeight(inputs.hazeDensity, originHaze);
+  const origin = [0, 0, 0] as Vec3;
+  const aerial = aerialFor(inputs, origin, inputs.skyHazeLit);
 
   const columns = lons.length;
   const rows = lats.length;
@@ -660,7 +716,7 @@ export function disc(
         uvs[index * 2] = u;
         uvs[index * 2 + 1] = v;
         const shade = kind === 'moon' ? moonShade(inputs.sunDir, rotated) : 255;
-        const colour = evaluate(slot.rgb, shade, 0, 0, haze, inputs.skyHazeLit, inputs);
+        const colour = evaluate(slot.rgb, shade, 0, 0, haze, inputs.skyHazeLit, inputs, aerial);
         colours[index * 3] = colour[0] / 255;
         colours[index * 3 + 1] = colour[1] / 255;
         colours[index * 3 + 2] = colour[2] / 255;

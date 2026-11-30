@@ -48,6 +48,7 @@ function inputs(): AtmosphereInputs {
     imageSize: [800, 600],
     frame: { forward: [0, 1, 0], right: [1, 0, 0], up: [0, 0, 1] },
     factor: 2,
+    aerialPerspective: false,
   };
 }
 

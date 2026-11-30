@@ -36,6 +36,7 @@ export const PER_FRAME_FIELDS: readonly UniformField[] = [
   { name: 'uDetail', size: 4 },
   { name: 'uZoneParams', size: 4 },
   { name: 'uToneParams', size: 4 },
+  { name: 'uAerialParams', size: 4 },
 ];
 
 /** The GLSL declaration that matches `PER_FRAME_FIELDS` exactly. */
@@ -64,6 +65,9 @@ export const PER_FRAME_GLSL = `layout(std140) uniform PerFrame {
   vec4 uZoneParams;
   // Enhanced tone mapping: (exposure scale, knee, white point, reserved).
   vec4 uToneParams;
+  // Enhanced aerial perspective: (scale height, extinction scale, sun glow,
+  // forward-scattering power).
+  vec4 uAerialParams;
 };`;
 
 /** The binding point the per-frame block is bound to. */
