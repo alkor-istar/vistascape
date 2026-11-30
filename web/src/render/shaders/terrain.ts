@@ -537,6 +537,52 @@ vec4 sampleTextureClass(int index, vec3 uv, float lod) {
   if (index == 2) return textureLod(uTex2, uv, lod);
   return textureLod(uTex3, uv, lod);
 }
+#if TRIPLANAR
+// Enhanced triplanar / slope-aware ground sampling.
+//
+// The planar XZ projection stretches badly on a cliff: a near-vertical facet
+// gets its texels smeared down the slope. Blending the three world-space
+// projections by the surface normal fixes that: |n| is sharpened to a fourth
+// power, so flat ground stays pure top-down and a cliff side takes over
+// quickly. The Z projection keeps the cell's Deformation jitter (topUv, the
+// vertex stage's vTexUv); the side projections use plain world coordinates.
+//
+// The texture block sits inside per-slot branches (non-uniform control flow),
+// where dFdx/dFdy are undefined, so the gradients are taken once at the top of
+// main and passed in. The uv stays in world units (one texel per unit at level
+// 0): textureGrad then derives the level from the same screen-space footprint
+// the per-cell level law expresses, while anisotropy follows the two
+// derivative axes. Scaling the uv by 2^level as the textureLod path does would
+// double-apply the minification, so it is not used here.
+vec4 sampleTextureClassGrad(int index, vec3 uv, vec2 ddx, vec2 ddy) {
+  if (index == 0) return textureGrad(uTex0, uv, ddx, ddy);
+  if (index == 1) return textureGrad(uTex1, uv, ddx, ddy);
+  if (index == 2) return textureGrad(uTex2, uv, ddx, ddy);
+  return textureGrad(uTex3, uv, ddx, ddy);
+}
+
+vec4 sampleTerrainTexture(
+  int index,
+  vec3 world,
+  vec2 topUv,
+  float layer,
+  vec3 normal,
+  vec3 worldDx,
+  vec3 worldDy
+) {
+  vec3 w = pow(abs(normalize(normal)), vec3(4.0));
+  w = max(w, vec3(1e-4));
+  w /= (w.x + w.y + w.z);
+  // X projection reads (z, y), Y reads (x, z), Z (top-down) reads (x, y).
+  vec3 uvX = vec3(world.zy, layer);
+  vec3 uvY = vec3(world.xz, layer);
+  vec3 uvZ = vec3(topUv, layer);
+  vec4 tx = sampleTextureClassGrad(index, uvX, worldDx.zy, worldDy.zy);
+  vec4 ty = sampleTextureClassGrad(index, uvY, worldDx.xz, worldDy.xz);
+  vec4 tz = sampleTextureClassGrad(index, uvZ, worldDx.xy, worldDy.xy);
+  return tx * w.x + ty * w.y + tz * w.z;
+}
+#endif
 ${TEXEL_BLEND_GLSL}
 
 int heightAt(ivec2 c) {
@@ -717,6 +763,15 @@ void main() {
   vec2 g = vWorld.xy / spacing;
   ivec2 cell = clamp(ivec2(floor(g)), ivec2(0), ivec2(uGridMax) - ivec2(1));
   vec2 f = g - vec2(cell);
+
+#if TRIPLANAR
+  // World-space screen derivatives for the triplanar gradients. They are taken
+  // here, at the top of main (uniform control flow), not in the texture block
+  // below: that block is reached through per-slot branches, where derivatives
+  // are undefined.
+  vec3 worldDx = dFdx(vWorld);
+  vec3 worldDy = dFdy(vWorld);
+#endif
 
 #if !MESH
   // RenderRange and the bounding box cull whole cells, not 64×64 chunks:
@@ -1116,8 +1171,24 @@ void main() {
       // truncation. It belongs outside the fourth root: 5⁴ = 625 is the same
       // law, so the multiplier stays outside.
       int level = 7 - clamp(int(5.0 * sqrt(sqrt(max(ratio, 0.0)))), 0, 7);
+#if TRIPLANAR
+      // Slope-aware: blend the XZ, XY and ZY projections by the surface
+      // normal. The class's world-unit uv plus textureGrad's screen-space
+      // derivatives select the mip through the same distance law as the
+      // per-cell level above, now per pixel and with anisotropic sampling.
+      vec4 texel = sampleTerrainTexture(
+        int(entry.g),
+        vWorld,
+        vTexUv,
+        float(entry.r),
+        normal,
+        worldDx,
+        worldDy
+      );
+#else
       vec3 uv = vec3(vTexUv / exp2(float(level)), float(entry.r));
       vec4 texel = sampleTextureClass(int(entry.g), uv, float(level));
+#endif
       // docs/architecture.md Open 1 / R16: a texel with A < 255 is blended into the
       // untextured material (the vertex colour: slot, Blend average or the
       // interpolated Gouraud colour) before the evaluator lights it, so A = 0
