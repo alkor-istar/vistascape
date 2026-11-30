@@ -512,6 +512,23 @@ uniform ivec2 uTiles;
 uniform int uTileSize;
 // The slot index plus the four size-class arrays.
 uniform usampler2D uTexIndex;
+#if WATER_REFLECTION
+// Planar water reflection (Enhanced): the half-resolution reflected image,
+// its screen-space uv scale and (plane z, band, distortion, enabled).
+// uReflectionPass is 1 while the reflection pass itself draws: the water
+// surface is rebuilt from the same geometry there, so it is skipped.
+uniform sampler2D uWaterReflection;
+uniform vec2 uWaterReflectionScale;
+uniform vec4 uWaterReflectionParams;
+uniform float uReflectionPass;
+
+// Schlick's Fresnel term, the GLSL twin of waterFresnel (waterReflection.ts).
+float waterFresnel(float cosTheta) {
+  float c = clamp(1.0 - clamp(cosTheta, 0.0, 1.0), 0.0, 1.0);
+  float c2 = c * c;
+  return 0.02 + 0.98 * c2 * c2 * c;
+}
+#endif
 uniform sampler2DArray uTex0;
 uniform sampler2DArray uTex1;
 uniform sampler2DArray uTex2;
@@ -850,6 +867,20 @@ void main() {
     z10 += waveAt(cell + ivec2(1, 0));
     z01 += waveAt(cell + ivec2(0, 1));
     z11 += waveAt(cell + ivec2(1, 1));
+  }
+#endif
+
+#if WATER_REFLECTION
+  // The reflection pass re-draws this water surface from the mirrored camera;
+  // its own image must contain the terrain behind the water, not the surface
+  // again (a second water layer would occlude the reflected shore and cost a
+  // half-res terrain draw for nothing). The plane test below is the clip that
+  // keeps below-water geometry out of the reflection: a discard is the
+  // equivalent of a clip plane without gl_ClipDistance, and a discarded
+  // fragment writes no depth, so nothing underground can occlude a reflected
+  // shore.
+  if (uReflectionPass > 0.5) {
+    if (water || vWorld.z < uWaterReflectionParams.x) discard;
   }
 #endif
 
@@ -1224,12 +1255,30 @@ void main() {
 
   v = floor(v * uLight.w / 128.0);
 #if TONE_MAPPING
-  // Enhanced: the unclamped value keeps its highlight gradation through the
-  // shoulder; the display clamp follows the curve.
-  fragColor = vec4(clamp(toneMap(v / 255.0), 0.0, 1.0), 1.0);
+  vec3 display = clamp(toneMap(v / 255.0), 0.0, 1.0);
 #else
-  fragColor = vec4(clamp(v / 255.0, 0.0, 1.0), 1.0);
+  vec3 display = clamp(v / 255.0, 0.0, 1.0);
 #endif
+#if WATER_REFLECTION
+  // Planar reflection (Enhanced): only for sea-level water, and only when the
+  // pass actually ran this frame (the packed w). The reflected image was lit,
+  // hazed and tone-mapped by its own pass, so it is composited *after* the
+  // display curve; the water's own glint, shadow and haze stay in the display
+  // colour and fade under the Fresnel mix (grazing water is a mirror, head-on
+  // water keeps its material). The wave normal perturbs the sample, so a
+  // ripple tilted toward the horizon pulls in reflected sky and the surface
+  // reads as moving water.
+  if (water && uWaterReflectionParams.w > 0.5
+      && abs(vWorld.z - uWaterReflectionParams.x) <= uWaterReflectionParams.y) {
+    vec3 view = normalize(uCameraPos.xyz - vWorld);
+    float facing = clamp(dot(normalize(normal), view), 0.0, 1.0);
+    vec2 uv = gl_FragCoord.xy * uWaterReflectionScale
+            + normal.xy * uWaterReflectionParams.z;
+    vec3 reflected = texture(uWaterReflection, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
+    display = mix(display, reflected, waterFresnel(facing));
+  }
+#endif
+  fragColor = vec4(display, 1.0);
   // The material slot the fragment was painted with: the water/cliff/zone
   // re-pick, i.e. the same slot the colour table, the texture entry and the
   // Phong/flare attributes read.

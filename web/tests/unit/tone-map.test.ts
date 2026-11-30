@@ -123,7 +123,10 @@ const TONE_MAPPED = {
 /** The original Classic final write, which the `#else` arm must preserve. */
 const CLASSIC_ARM: Record<keyof typeof TONE_MAPPED, string> = {
   TERRAIN_FRAGMENT: 'fragColor = vec4(clamp(colour, 0.0, 1.0), 1.0);',
-  TERRAIN_COLOR_FRAGMENT: 'fragColor = vec4(clamp(v / 255.0, 0.0, 1.0), 1.0);',
+  // The terrain colour shader now computes its display colour once (the water
+  // reflection composites into it after the curve), so its Classic arm is the
+  // same clamp assigned to `display`; the final write is checked below.
+  TERRAIN_COLOR_FRAGMENT: 'vec3 display = clamp(v / 255.0, 0.0, 1.0);',
   TREE_FRAGMENT: 'fragColor = vec4(clamp(v / 255.0, 0.0, 1.0), 1.0);',
   HOUSE_FRAGMENT: 'fragColor = vec4(clamp(v / 255.0, 0.0, 1.0), 1.0);',
   ATMOSPHERE_FRAGMENT: 'fragColor = vec4(vColour, 1.0);',
@@ -159,6 +162,8 @@ describe('tone-map shader source', () => {
         CLASSIC_ARM[name as keyof typeof TONE_MAPPED],
       );
     }
+    // The terrain colour shader's classic clamp is the whole display value.
+    expect(TERRAIN_COLOR_FRAGMENT).toContain('fragColor = vec4(display, 1.0);');
   });
 
   it('never tone-maps alpha or coverage', () => {

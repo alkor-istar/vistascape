@@ -49,14 +49,25 @@ const DEFINE_NAMES = [
   'STAR_CATALOGUE',
 ];
 
+/** The features whose implementation has landed (their flag defaults on). */
+const IMPLEMENTED: EnhancedFeatureId[] = ['shadowMaps', 'toneMapping', 'blinnPhong', 'triplanar'];
+
 afterEach(() => {
   setFeatureSettings(DEFAULT_FEATURE_SETTINGS);
 });
 
 describe('resolveFeatures', () => {
-  it('starts every Enhanced feature off until its branch flips the flag', () => {
+  it('enables exactly the landed features and leaves every pending one off', () => {
     expect(Object.keys(DEFAULT_ENHANCED_FEATURES).sort()).toEqual([...IDS].sort());
-    expect(Object.values(DEFAULT_ENHANCED_FEATURES).every((on) => on === false)).toBe(true);
+    expect(
+      Object.entries(DEFAULT_ENHANCED_FEATURES)
+        .filter(([, on]) => on)
+        .map(([id]) => id)
+        .sort(),
+    ).toEqual([...IMPLEMENTED].sort());
+    // This branch's feature is still behind its flag until the implementation
+    // lands (`DEFAULT_ENHANCED_FEATURES` stays false).
+    expect(DEFAULT_ENHANCED_FEATURES.waterReflection).toBe(false);
     expect(resolveFeatures(true)).toEqual(DEFAULT_ENHANCED_FEATURES);
   });
 
@@ -66,9 +77,12 @@ describe('resolveFeatures', () => {
   });
 
   it('applies per-feature overrides on top of the defaults', () => {
-    const features = resolveFeatures(true, { shadowMaps: true });
-    expect(features.shadowMaps).toBe(true);
-    expect(features.toneMapping).toBe(false);
+    const features = resolveFeatures(true, { waterReflection: true, starCatalogue: true });
+    expect(features.waterReflection).toBe(true);
+    expect(features.starCatalogue).toBe(true);
+    // The landed defaults are not reset by an override.
+    expect(features.toneMapping).toBe(true);
+    expect(features.cloudDetail).toBe(false);
   });
 });
 
@@ -81,11 +95,12 @@ describe('featureDefines', () => {
 
   it('maps each flag to its shader name', () => {
     const defines = featureDefines(
-      resolveFeatures(true, { shadowMaps: true, starCatalogue: true }),
+      resolveFeatures(true, { waterReflection: true, starCatalogue: true }),
     );
-    expect(defines.SHADOW_MAPS).toBe(1);
+    expect(defines.WATER_REFLECTION).toBe(1);
     expect(defines.STAR_CATALOGUE).toBe(1);
-    expect(defines.TONE_MAPPING).toBe(0);
+    expect(defines.SHADOW_MAPS).toBe(1);
+    expect(defines.CLOUD_DETAIL).toBe(0);
   });
 
   it('is all zero when Enhanced is off', () => {

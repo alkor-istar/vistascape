@@ -148,6 +148,19 @@ import {
   TREE_SHADOW_VERTEX,
 } from './shaders/shadow';
 import { featureDefines, resolveFeatures, type FeatureFlags } from './features';
+import {
+  WATER_PLANE_Z,
+  WaterReflectionTarget,
+  hasWaterSurface,
+  isAboveWaterPlane,
+  mirrorCamera,
+  mirrorViewProjection,
+  reflectionTargetSize,
+  reflectionUvScale,
+  reflectionViewport,
+  waterPlaneBand,
+  type WaterReflectionPass,
+} from './waterReflection';
 
 /**
  * How long the tiled render yields between tiles (ms). A frame is 16 ms and
@@ -494,6 +507,16 @@ const HOUSE_ATTRIBUTES_UNIT = 9;
  * the object passes 2–9, so 12 is free in every pass that samples it.
  */
 const SHADOW_TEXTURE_UNIT = 12;
+/**
+ * Texture unit the terrain pass samples the planar reflection from. The
+ * terrain's own units are 0–11, so 13 is free (12 is the shadow map).
+ */
+const WATER_REFLECTION_TEXTURE_UNIT = 13;
+/**
+ * How far the wave normal shifts the reflection sample, in screen units. Small
+ * enough that the half-resolution image stays a reflection and not a smear.
+ */
+const WATER_REFLECTION_DISTORTION = 0.06;
 
 /**
  * Rule 6: the billboard replaces a species' blades only when `tree_texture` is
@@ -668,6 +691,8 @@ interface GpuResources {
   background: Texture2D;
   foreground: Texture2D;
   imageQuad: ImageQuad;
+  /** The Enhanced `waterReflection` half-resolution colour+depth target. */
+  waterReflection: WaterReflectionTarget;
 }
 
 function createResources(gl: WebGL2RenderingContext): GpuResources {
@@ -699,6 +724,7 @@ function createResources(gl: WebGL2RenderingContext): GpuResources {
     background: new Texture2D(gl),
     foreground: new Texture2D(gl),
     imageQuad: new ImageQuad(gl),
+    waterReflection: new WaterReflectionTarget(gl),
   };
 }
 
@@ -755,6 +781,13 @@ export class Renderer {
   private boundsKey = '';
   /** Cache keys for the map/texture uploads. */
   private lastMaps: DerivedMaps | null = null;
+  /**
+   * The Enhanced water reflection's scene gate: whether the current colour map
+   * contains a water slot, and the map set it was scanned from. A landscape
+   * with no water never allocates the reflection target or draws the pass.
+   */
+  private waterPresent = false;
+  private waterMaps: DerivedMaps | null = null;
   private lastColours: SceneDocument['colours'] | null = null;
   private lastStrata: Uint8Array | null = null;
   /** The wave field last uploaded. */
@@ -1020,6 +1053,12 @@ export class Renderer {
       }
     } else {
       this.lastMaps = null;
+    }
+    // Water presence is a property of the map set: the Enhanced reflection is
+    // skipped entirely (no target, no second draw) when there is no water.
+    if (activeMaps !== this.waterMaps) {
+      this.waterPresent = activeMaps ? hasWaterSurface(activeMaps.color) : false;
+      this.waterMaps = activeMaps;
     }
     // The wave field belongs to the grid too: a field for an older grid would
     // displace the new heights with the wrong samples.
@@ -1858,16 +1897,13 @@ export class Renderer {
     // use it, not the tile's own size (the texture mip ratio reads the Image
     // size instead, scene.imageMaxdim).
     const maxdim = tile ? m : Math.max(width, height);
-    this.uploadFrameUniforms(
-      gpu,
-      scene,
-      tile
-        ? tileViewProjection(
-            withIntegerFrame(scene.viewProj, tile.frameWidth, tile.frameHeight),
-            tile,
-          )
-        : withIntegerFrame(scene.viewProj, width, height),
-    );
+    const frameViewProj = tile
+      ? tileViewProjection(
+          withIntegerFrame(scene.viewProj, tile.frameWidth, tile.frameHeight),
+          tile,
+        )
+      : withIntegerFrame(scene.viewProj, width, height);
+    this.uploadFrameUniforms(gpu, scene, frameViewProj);
     // Frame order (rule 1): [background], sky dome, stars, sun, moon,
     // [clouds when the camera is below the layer], horizon, terrain,
     // [clouds otherwise], [foreground].
@@ -1914,9 +1950,23 @@ export class Renderer {
       this.restoreFrameTarget(request, width, height);
     }
 
+    // Enhanced planar water reflection: render the reflected scene (sky and
+    // terrain) into a half-resolution colour target from the mirrored camera.
+    // It runs after the shadow pass so the reflected terrain can sample the
+    // same map, and before the main terrain pass because the reflected image
+    // must not contain the water surface itself. The pass writes to its own
+    // framebuffer, so the frame's colour and depth are untouched; the frame
+    // target, viewport and uniforms are restored immediately after.
+    const reflection = this.waterReflectionFor(gpu, request, scene, features, width, height);
+    if (reflection) {
+      this.drawWaterReflection(gpu, scene, frameRequest, reflection, features, maxdim);
+      this.restoreFrameTarget(request, width, height);
+      this.uploadFrameUniforms(gpu, scene, frameViewProj);
+    }
+
     stats.empty = false;
     if (this.grid) {
-      this.drawTerrain(gpu, scene, frameRequest, stats, maxdim);
+      this.drawTerrain(gpu, scene, frameRequest, stats, maxdim, null, reflection);
       // Trees after the terrain (pass 4): they are depth-tested against it, and
       // the renderer's per-cell painter order is replaced by the z-buffer.
       this.drawTrees(gpu, scene, frameRequest, stats, maxdim);
@@ -1951,6 +2001,10 @@ export class Renderer {
   private restoreFrameTarget(request: RenderRequest, width: number, height: number): void {
     if (request.target === 'final' && this.target) {
       this.target.bind();
+      // `bind()` sets the whole target's viewport; a single-pass final frame
+      // draws the M×M square (cropped by `withIntegerFrame`), so the frame
+      // viewport has to be re-applied here. A tile's two viewports are equal.
+      this.setFrameViewport(request, width, height);
       return;
     }
     this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
@@ -2072,19 +2126,19 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST);
   }
 
-  private uploadFrameUniforms(gpu: GpuResources, scene: SceneSnapshot, viewProj: Mat4): void {
+  private uploadFrameUniforms(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    viewProj: Mat4,
+    camera: Vec3 = scene.document.settings.camera_position as Vec3,
+  ): void {
     const settings = scene.document.settings;
     // The lighting terms are constant for the frame (docs/architecture.md rules 3, 5, 6)
     // and were derived from the same document in `applyScene`.
     const atmosphere = scene.atmosphere;
     const uniforms = gpu.uniforms;
     uniforms.setMat4('uViewProj', viewProj);
-    uniforms.setVec3(
-      'uCameraPos',
-      settings.camera_position[0],
-      settings.camera_position[1],
-      settings.camera_position[2],
-    );
+    uniforms.setVec3('uCameraPos', camera[0], camera[1], camera[2]);
     uniforms.setVec3('uSunDir', ...atmosphere.sunDir);
     uniforms.setVec3('uSkyHorizon', ...scene.colours.horizon);
     uniforms.setVec3('uSkyZenith', ...scene.colours.sky);
@@ -2703,6 +2757,111 @@ export class Renderer {
   }
 
   /**
+   * The Enhanced water reflection's gate and setup, or null when the frame
+   * must not render one:
+   *
+   *  - the flag is off (Classic is therefore untouched);
+   *  - the colour maps have not arrived or contain no water slot (no water,
+   *    so no reflection target is even allocated);
+   *  - there is no grid, or the camera is at/below the water plane (a mirror
+   *    of an underwater eye has no above-water scene to show);
+   *  - the driver refused the half-resolution framebuffer.
+   *
+   * The returned pass carries the mirrored matrix, the mirrored eye, the
+   * half-resolution target/viewport and the shader's uv scale. A tile gets its
+   * own reflected sub-frustum, so each tile sees exactly the terrain behind
+   * the water in *its* part of the picture.
+   */
+  private waterReflectionFor(
+    gpu: GpuResources,
+    request: RenderRequest,
+    scene: SceneSnapshot,
+    features: FeatureFlags,
+    width: number,
+    height: number,
+  ): WaterReflectionPass | null {
+    if (!features.waterReflection) return null;
+    if (!scene.maps || !this.grid || !this.waterPresent) return null;
+    const camera = scene.document.settings.camera_position as Vec3;
+    if (!isAboveWaterPlane(camera, WATER_PLANE_Z)) return null;
+    const mirrored = mirrorCamera(camera, scene.frame, WATER_PLANE_Z);
+    if (!mirrored) return null;
+    const tile = request.tile;
+    const drawWidth = tile ? tile.width : width;
+    const drawHeight = tile ? tile.height : height;
+    const size = reflectionTargetSize(drawWidth, drawHeight);
+    const target = gpu.waterReflection;
+    if (!target.ensure(size.width, size.height)) return null;
+    const mirroredProj = mirrorViewProjection(scene.viewProj, WATER_PLANE_Z);
+    const viewProj = tile
+      ? tileViewProjection(withIntegerFrame(mirroredProj, tile.frameWidth, tile.frameHeight), tile)
+      : withIntegerFrame(mirroredProj, width, height);
+    const settings = scene.document.settings;
+    return {
+      target,
+      viewProj,
+      planes: frustumPlanes(viewProj),
+      camera: mirrored.position,
+      planeZ: WATER_PLANE_Z,
+      band: waterPlaneBand(settings.wave_amplitude, settings.wave_length),
+      uvScale: reflectionUvScale(target.width, target.height),
+      viewport: reflectionViewport(
+        tile
+          ? { x: 0, y: 0, width: tile.width, height: tile.height }
+          : integerFrame(width, height).viewport,
+      ),
+    };
+  }
+
+  /**
+   * Draw the reflected scene into the half-resolution target: the sky dome,
+   * the horizon plane and the terrain, from the mirrored camera.
+   *
+   * Trees and houses are deliberately **not** reflected. They need their own
+   * depth-tested draw with the mirrored instance buffers and a sky/terrain
+   * cut-off (a tree behind a hill would otherwise leak into the water at half
+   * resolution), and the shader's Fresnel/ripple mix hides their absence in
+   * the small, warped part of the frame the water occupies. The terrain and
+   * sky carry the reflection's silhouette and colour, which is what the eye
+   * reads at this scale.
+   *
+   * The pass draws into its own framebuffer, so it cannot disturb the frame's
+   * colour or depth; the caller restores the frame target afterwards.
+   */
+  private drawWaterReflection(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    pass: WaterReflectionPass,
+    features: FeatureFlags,
+    maxdim: number,
+  ): void {
+    const gl = this.gl;
+    pass.target.bind();
+    gl.viewport(pass.viewport.x, pass.viewport.y, pass.viewport.width, pass.viewport.height);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.depthMask(true);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    this.uploadFrameUniforms(gpu, scene, pass.viewProj, pass.camera);
+    // Sky first (flat, no depth write), then the terrain over it. The stars,
+    // sun and moon are omitted: the reflection is sampled at half resolution
+    // through a rippled Fresnel and a tessellated disc adds nothing a pixel
+    // there could show.
+    if (scene.skyOn) this.drawAtmosphereMesh(gpu, gpu.dome, features);
+    if (scene.horizonOn) this.drawAtmosphereMesh(gpu, gpu.horizon, features);
+    if (this.grid) {
+      // Counters go into a scratch object: the reflection is not part of the
+      // frame's reported triangle count.
+      const stats = emptyStats(pass.target.width, pass.target.height);
+      this.drawTerrain(gpu, scene, request, stats, maxdim, pass, null);
+    }
+    pass.target.end();
+  }
+
+  /**
    * Bind the frame's shadow map and sampling uniforms to `program`. A no-op
    * when `shadowView` is null: that frame's program was compiled without
    * `SHADOW_MAPS`, so its uniforms do not exist and no texture is bound.
@@ -2726,6 +2885,8 @@ export class Renderer {
     request: RenderRequest,
     stats: RenderStats,
     maxdim: number,
+    reflectionPass: WaterReflectionPass | null = null,
+    mainReflection: WaterReflectionPass | null = null,
   ): void {
     const gl = this.gl;
     const { heights, mesh } = gpu;
@@ -2741,18 +2902,25 @@ export class Renderer {
     // the per-tile 5 M budget then covers a normal frame's density instead of a
     // whole supersampled frame's (`tileFrustumPlanes`). Single-pass final
     // renders and the preview keep the full-frame planes.
-    const planes = request.tile
-      ? tileFrustumPlanes(
-          withIntegerFrame(scene.viewProj, request.tile.frameWidth, request.tile.frameHeight),
-          request.tile,
-        )
-      : scene.planes;
-    const finalDetail = request.target === 'final' && coloured && this.grid !== null;
+    //
+    // The reflection pass has its own mirrored sub-frustum and draws the
+    // coarse mesh only: the adaptive mesh for this frame was built for the
+    // *real* camera, so most of the reflected terrain is not in it.
+    const planes = reflectionPass
+      ? reflectionPass.planes
+      : request.tile
+        ? tileFrustumPlanes(
+            withIntegerFrame(scene.viewProj, request.tile.frameWidth, request.tile.frameHeight),
+            request.tile,
+          )
+        : scene.planes;
+    const finalDetail =
+      !reflectionPass && request.target === 'final' && coloured && this.grid !== null;
     // `lod: false` is the preview's "no distance LOD" mode (the tiling tests):
     // it always draws the coarse mesh.
-    const previewDetail = request.target === 'preview' && request.lod !== false;
+    const previewDetail = !reflectionPass && request.target === 'preview' && request.lod !== false;
     let detail = finalDetail;
-    if (request.target === 'preview') {
+    if (!reflectionPass && request.target === 'preview') {
       // The key identifies the camera and every input of the mesh; the build
       // (`startPreviewDetail`) aims at it and a redraw invalidates it.
       if (previewDetail && coloured && this.grid !== null) {
@@ -2795,6 +2963,13 @@ export class Renderer {
       gl.enable(gl.CULL_FACE);
       gl.cullFace(gl.BACK);
       gl.frontFace(gl.CCW);
+      // The reflection pass sees the heightfield from below. Its mirrored
+      // basis flips the winding back, but the surfaces a mirrored ray reaches
+      // are the heightfield's *undersides*, so culling is deliberately off
+      // there: the depth buffer still picks the nearest intersection, and no
+      // facet can vanish because of an orientation sign. The water surface is
+      // discarded by the fragment shader.
+      if (reflectionPass) gl.disable(gl.CULL_FACE);
 
       this.bindTiled(program, heights, 0, 'uHeights');
       // The vertex stage declares uColorMap and uWave in *both* programs (it
@@ -2847,10 +3022,37 @@ export class Renderer {
       // (a no-op when the pass did not run, which is also when the compiled
       // variant has no shadow sampler at all).
       this.bindShadowMap(program);
+      // Enhanced `waterReflection`: the reflected colour image and its
+      // sampling parameters. A texture is bound even when the flag compiles
+      // the sampler out: with the flag on the sampler exists, and leaving unit
+      // 13 at 0 would alias the integer samplers on unit 0 (the same
+      // two-sampler-types rule the wave/height bindings follow). During the
+      // reflection pass itself the target is the bound framebuffer, so its
+      // texture is unbound (sampling it would be a feedback loop) — the water
+      // fragments that would read it are discarded before the sample.
+      const reflection = reflectionPass ?? mainReflection;
+      gl.activeTexture(gl.TEXTURE0 + WATER_REFLECTION_TEXTURE_UNIT);
+      gl.bindTexture(gl.TEXTURE_2D, reflectionPass ? null : gpu.waterReflection.texture);
+      gl.uniform1i(program.uniform('uWaterReflection'), WATER_REFLECTION_TEXTURE_UNIT);
+      gl.uniform2f(
+        program.uniform('uWaterReflectionScale'),
+        reflection?.uvScale[0] ?? 1,
+        reflection?.uvScale[1] ?? 1,
+      );
+      gl.uniform4f(
+        program.uniform('uWaterReflectionParams'),
+        reflection?.planeZ ?? WATER_PLANE_Z,
+        reflection?.band ?? 0,
+        WATER_REFLECTION_DISTORTION,
+        reflection && !reflectionPass ? 1 : 0,
+      );
+      gl.uniform1f(program.uniform('uReflectionPass'), reflectionPass ? 1 : 0);
       return program;
     };
 
-    const camera = scene.document.settings.camera_position as Vec3;
+    const camera = reflectionPass
+      ? reflectionPass.camera
+      : (scene.document.settings.camera_position as Vec3);
     const visible = this.visibleChunks(mesh, scene, camera, planes);
     /** The chunks the coarse path below draws (all of them, unless detail). */
     let coarseChunks: readonly number[] = visible;
