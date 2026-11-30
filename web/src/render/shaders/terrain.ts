@@ -1146,6 +1146,10 @@ void main() {
   // read from one value.
   // The coarse mesh keeps the fragment-bilinear field (its facets are 30 m
   // cells; the existing aerial references were graded against it).
+  // Enhanced shadow maps replace the baked self-shadow and object-mark
+  // darkening inside the map's region (otherwise a shadowed fragment would be
+  // darkened twice); the lit shade is kept to restore them below.
+  float shadeUnshadowed = shade;
   uint sh00 = shadeAt(cell);
   uint sh10 = shadeAt(cell + ivec2(1, 0));
   uint sh01 = shadeAt(cell + ivec2(0, 1));
@@ -1189,6 +1193,11 @@ void main() {
   float o2 = (wC & 0x200u) != 0u ? 96.0 : 0.0;
   float o = floor((o0 + o1 + o2) / 3.0);
   if (s < 1.0 && o > 8.0) shade = max(shade - (o - 8.0), 0.0);
+#if SHADOW_MAPS
+  float shadowCover = shadowCoverage(vWorld);
+  shade = mix(shade, shadeUnshadowed, shadowCover);
+  shadowFactor = mix(shadowFactor, 1.0, shadowCover);
+#endif
 
   // Specular: Phong hilites only, per-slot intensity/sharpness.
   // The table is a normalised RGBA8 texture; docs/architecture.md rules 2 and 9 use the
@@ -1329,9 +1338,17 @@ void main() {
   // Shadow maps (SHADOW_MAPS) attenuate the *direct* terms only: ambient
   // stays, so a shadowed slope keeps the sky's contribution; shadowVisibility
   // is 1.0 on the Classic/flag-off path (it compiles to a constant there).
+  // Water keeps its sky-reflection glint unshadowed, and the steep waterfall
+  // slots (0x36, 0x37) take no map shadow at all: their facet normals face
+  // away from the sun and would go black.
   float shadow = shadowVisibility(vWorld, shadeNormal);
+  float specShadow = shadow;
+  if (slot >= 0x33u && slot <= 0x37u) {
+    specShadow = 1.0;
+    if (slot >= 0x36u) shadow = 1.0;
+  }
   vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0 * shadow;
-  vec3 specular = floor(uLight.rgb * intensity * spec / 65536.0) * shadow;
+  vec3 specular = floor(uLight.rgb * intensity * spec / 65536.0) * specShadow;
   vec3 v = ambient + diffuse + specular;
 
   // Haze (docs/architecture.md rule 6), slot 0x1a lit at shade 256.
