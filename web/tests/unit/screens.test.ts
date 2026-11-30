@@ -43,6 +43,8 @@ describe('screen registry', () => {
       const definition = screenDefinitions[id];
       expect(definition.id).toBe(id);
       expect(definition.label.length).toBeGreaterThan(0);
+      expect(definition.description.length).toBeGreaterThan(0);
+      expect(definition.guideAnchor).toMatch(/^[a-z0-9-]+$/);
       expect(typeof definition.component).toBe('function');
     }
   });

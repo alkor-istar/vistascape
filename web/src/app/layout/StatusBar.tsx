@@ -10,7 +10,9 @@ import type { ViewportSize } from './Viewport';
 const Bar = styled.footer`
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
+  row-gap: 2px;
   flex: none;
   padding: 2px 6px;
   background: ${({ theme }) => theme.app.statusBackground};
@@ -29,6 +31,25 @@ const Cell = styled.span`
 const Message = styled(Cell)`
   flex: 1 1 auto;
   color: ${({ theme }) => theme.canvasText};
+
+  /* A phone-sized bar gives the message its own row, so it stays readable. */
+  @media (max-width: 600px) {
+    flex-basis: 100%;
+  }
+`;
+
+/** The view size repeats the 3D view's own overlay; hide it when space is tight. */
+const ViewCell = styled(Cell)`
+  @media (max-width: 600px) {
+    display: none;
+  }
+`;
+
+/** The theme is also the header's theme button; hide the readout when tight. */
+const ThemeCell = styled(Cell)`
+  @media (max-width: 600px) {
+    display: none;
+  }
 `;
 
 const Progress = styled.div`
@@ -95,9 +116,9 @@ export function StatusBar({ message, progress, viewport, kernel, themeMode }: St
         </>
       ) : null}
       <Divider aria-hidden />
-      <Cell data-testid="status-viewport">
+      <ViewCell data-testid="status-viewport">
         view {viewport.width}×{viewport.height} @ {viewport.dpr}x
-      </Cell>
+      </ViewCell>
       <Divider aria-hidden />
       <Cursor data-testid="status-cursor" title="Topo map cursor: X, Y and terrain elevation">
         {cursor
@@ -105,7 +126,7 @@ export function StatusBar({ message, progress, viewport, kernel, themeMode }: St
           : 'cursor —'}
       </Cursor>
       <Divider aria-hidden />
-      <Cell title={`Theme: ${themeMode}`}>theme {themeMode}</Cell>
+      <ThemeCell title={`Theme: ${themeMode}`}>theme {themeMode}</ThemeCell>
       <Divider aria-hidden />
       <Cell data-testid="status-kernel">{kernelLabel}</Cell>
     </Bar>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Tab, TabBody, Tabs } from 'react95';
 import styled from 'styled-components';
 
+import { ScreenHelp } from '@/app/ScreenHelp';
 import { Accordion, Stack, stackCss } from '@/app/ui';
 import { screenDefinitions, screenGroups, type ScreenGroup, type ScreenId } from '@/screens';
 
@@ -128,16 +129,18 @@ export function RightColumn({
             <Empty>No screens in this group.</Empty>
           ) : (
             group.screens.map((id) => {
-              const Screen = screenDefinitions[id].component;
+              const definition = screenDefinitions[id];
+              const Screen = definition.component;
               return (
                 <Accordion
                   key={id}
                   id={`screen-section-${id}`}
-                  title={screenDefinitions[id].label}
+                  title={definition.label}
                   open={!sections.collapsed.has(id)}
                   active={id === activeScreenId}
                   flush
                   data-screen-id={id}
+                  actions={<ScreenHelp definition={definition} />}
                   onOpenChange={(open) => setOpen(id, open)}
                 >
                   <Screen />

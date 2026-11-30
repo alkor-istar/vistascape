@@ -92,6 +92,15 @@ describe('the registry', () => {
     expect(byId['image-scale']?.combos).toEqual(['*']);
     expect(byId['image-pan']?.combos).toEqual(['Insert', 'Delete', 'Home', 'End', '/']);
     expect(byId['image-pan']?.scope).toBe('image');
+    expect(byId['path-profile-scrub']?.combos).toEqual([
+      'ArrowLeft',
+      'ArrowRight',
+      'PageUp',
+      'PageDown',
+      'Home',
+      'End',
+    ]);
+    expect(byId['path-profile-scrub']?.scope).toBe('path');
   });
 
   it('groups every shortcut for the dialog, in scope order', () => {
@@ -103,6 +112,7 @@ describe('the registry', () => {
       'dialog',
       'menu',
       'topo',
+      'path',
       'placement',
       'image',
     ]);
