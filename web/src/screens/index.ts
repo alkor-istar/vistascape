@@ -50,28 +50,165 @@ export interface ScreenDefinition {
   id: ScreenId;
   label: string;
   component: ComponentType;
+  /** One or two sentences for the header's help dialog. */
+  description: string;
+  /**
+   * Heading anchor in `docs/user-guide.md`. The per-screen help links to that
+   * section locally; the file is part of the repository, not rehosted.
+   */
+  guideAnchor: string;
 }
 
 export const screenDefinitions: Record<ScreenId, ScreenDefinition> = {
-  topo: { id: 'topo', label: 'Topo', component: TopoScreen },
-  preview: { id: 'preview', label: 'Preview', component: PreviewScreen },
-  camera: { id: 'camera', label: 'Camera', component: CameraScreen },
-  light: { id: 'light', label: 'Light', component: LightScreen },
-  sky: { id: 'sky', label: 'Sky', component: SkyScreen },
-  terrain: { id: 'terrain', label: 'Mountains', component: TerrainScreen },
-  water: { id: 'water', label: 'Water', component: WaterScreen },
-  tree: { id: 'tree', label: 'Tree', component: TreeScreen },
-  texture: { id: 'texture', label: 'Texture', component: TextureScreen },
-  manipulation: { id: 'manipulation', label: 'Manipulation', component: ManipulationScreen },
-  creation: { id: 'creation', label: 'Creation', component: CreationScreen },
-  placement: { id: 'placement', label: 'Objects', component: PlacementScreen },
-  image: { id: 'image', label: 'Image', component: ImageScreen },
-  'vr-control': { id: 'vr-control', label: 'VR Control', component: VrControlScreen },
-  path: { id: 'path', label: 'Path', component: PathScreen },
-  animation: { id: 'animation', label: 'Animation', component: AnimationScreen },
-  display: { id: 'display', label: 'Display', component: DisplayScreen },
-  render: { id: 'render', label: 'Render', component: RenderScreen },
+  topo: {
+    id: 'topo',
+    label: 'Topo',
+    component: TopoScreen,
+    description:
+      'The overhead elevation map with the camera marker, view wedge and target. Zoom with + / = / −, and press C or T to centre on the camera or target.',
+    guideAnchor: 'the-topo-map',
+  },
+  preview: {
+    id: 'preview',
+    label: 'Preview',
+    component: PreviewScreen,
+    description:
+      'The live 3D view. Right-drag to look around, use WASD/QE to fly, the wheel to move and Shift to go faster.',
+    guideAnchor: 'first-run',
+  },
+  camera: {
+    id: 'camera',
+    label: 'Camera',
+    component: CameraScreen,
+    description:
+      'Camera position, target, height above ground, bank, heading, pitch and focal-length presets. Heading and pitch follow the camera-to-target direction.',
+    guideAnchor: 'camera',
+  },
+  light: {
+    id: 'light',
+    label: 'Light',
+    component: LightScreen,
+    description:
+      'Sun azimuth and declination, brightness, contrast, exaggeration, shadows and lighting irregularity.',
+    guideAnchor: 'light',
+  },
+  sky: {
+    id: 'sky',
+    label: 'Sky',
+    component: SkyScreen,
+    description:
+      'Sky, horizon, haze, clouds, sun, moon and stars. Cloud patterns can be generated, loaded from a .CLD or imported from an image.',
+    guideAnchor: 'sky',
+  },
+  terrain: {
+    id: 'terrain',
+    label: 'Mountains',
+    component: TerrainScreen,
+    description:
+      'Fractal generator settings, terrain colours, cliffs, strata, vertical scale, sea level and landscape-size presets.',
+    guideAnchor: 'terrain',
+  },
+  water: {
+    id: 'water',
+    label: 'Water',
+    component: WaterScreen,
+    description: 'Wave length, speed, amplitude, phase and source direction.',
+    guideAnchor: 'water',
+  },
+  tree: {
+    id: 'tree',
+    label: 'Tree',
+    component: TreeScreen,
+    description:
+      'Tree types, density, size, zone masks and lists, tree detail, 2D/3D mode and leaf/bend options.',
+    guideAnchor: 'tree',
+  },
+  texture: {
+    id: 'texture',
+    label: 'Texture',
+    component: TextureScreen,
+    description:
+      'Surface detail, large- and small-scale roughness, horizontal deformation, colour blending, Gouraud shading and the texture-map pickers.',
+    guideAnchor: 'texture',
+  },
+  manipulation: {
+    id: 'manipulation',
+    label: 'Manipulation',
+    component: ManipulationScreen,
+    description:
+      'Local terrain edits: raise/lower, smooth, flatten, set an exact altitude and change the vertical scale. Every edit is undoable.',
+    guideAnchor: 'manipulation',
+  },
+  creation: {
+    id: 'creation',
+    label: 'Creation',
+    component: CreationScreen,
+    description:
+      'Generate or regenerate the landscape from the fractal settings, and apply whole-grid operations such as stretch, smooth, erode and fractalize.',
+    guideAnchor: 'creation',
+  },
+  placement: {
+    id: 'placement',
+    label: 'Objects',
+    component: PlacementScreen,
+    description:
+      'Plant and remove houses and trees, and paint water, beach, road and ground colours cell by cell on the topographic map.',
+    guideAnchor: 'placement',
+  },
+  image: {
+    id: 'image',
+    label: 'Image',
+    component: ImageScreen,
+    description:
+      'Output width and height, palette depth, antialiasing, Phong highlights, flare, dithering, the redraw policy and overlay images.',
+    guideAnchor: 'image',
+  },
+  'vr-control': {
+    id: 'vr-control',
+    label: 'VR Control',
+    component: VrControlScreen,
+    description:
+      'Reserved for the renderer’s VR and stereo controls. This port does not implement them.',
+    guideAnchor: 'view-screens',
+  },
+  path: {
+    id: 'path',
+    label: 'Path',
+    component: PathScreen,
+    description:
+      'Camera path control nodes, vehicle presets, open or closed loops, speed, node targets and roll, plus the altitude strip.',
+    guideAnchor: 'path',
+  },
+  animation: {
+    id: 'animation',
+    label: 'Animation',
+    component: AnimationScreen,
+    description:
+      'Render the camera path to a numbered PNG/JPEG/BMP/Targa series or a WebM/MP4 video, with a cancellable progress dialog.',
+    guideAnchor: 'animation',
+  },
+  display: {
+    id: 'display',
+    label: 'Display',
+    component: DisplayScreen,
+    description:
+      'Reserved for display and colour-depth options. This port folds those settings into the Image and Texture screens.',
+    guideAnchor: 'view-screens',
+  },
+  render: {
+    id: 'render',
+    label: 'Render',
+    component: RenderScreen,
+    description:
+      'Produce a full-size still image with the current camera and image settings. The result opens in the Image window.',
+    guideAnchor: 'first-run',
+  },
 };
+
+/** The local user-guide link for a screen (a heading anchor in `docs/`). */
+export function screenGuideHref(id: ScreenId): string {
+  return `docs/user-guide.md#${screenDefinitions[id].guideAnchor}`;
+}
 
 export interface ScreenGroup {
   id: string;

@@ -241,7 +241,9 @@ export const menuDefinitions: readonly MenuDefinition[] = [
 const Bar = styled.header`
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
+  row-gap: 2px;
   padding: 2px 6px;
   background: ${({ theme }) => theme.material};
   border-bottom: 1px solid ${({ theme }) => theme.borderDark};
@@ -256,6 +258,11 @@ const Title = styled.span`
   color: ${({ theme }) => theme.materialText};
   padding-right: 8px;
   white-space: nowrap;
+
+  /* The menu row keeps the whole width on a phone-sized window. */
+  @media (max-width: 700px) {
+    display: none;
+  }
 `;
 
 /** The application icon (web/assets/icon.svg) beside the title. */
@@ -264,6 +271,10 @@ const TitleIcon = styled.img`
   height: 18px;
   display: block;
   flex: none;
+
+  @media (max-width: 700px) {
+    display: none;
+  }
 `;
 
 const MenuRow = styled.nav`
@@ -291,13 +302,15 @@ const MenuButton = styled.button<{ $open: boolean }>`
 `;
 
 const Spacer = styled.span`
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  min-width: 0;
 `;
 
 const Actions = styled.div`
   display: flex;
   align-items: center;
   gap: 4px;
+  margin-left: auto;
 `;
 
 const ActionButton = styled.button`

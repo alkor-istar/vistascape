@@ -32,6 +32,7 @@ export const SHORTCUT_SCOPES = {
   dialog: 'Dialogs',
   menu: 'Menus',
   topo: 'Topographic map',
+  path: 'Path altitude strip',
   placement: 'Placement',
   image: 'Image window',
 } as const;
@@ -211,6 +212,15 @@ export const LOCAL_SHORTCUTS: readonly ShortcutDefinition[] = [
     label: 'Centre the topographic map on the target (T)',
     scope: 'topo',
     local: true,
+  },
+  {
+    id: 'path-profile-scrub',
+    combos: ['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'],
+    label:
+      'Scrub the path altitude strip: arrows step one frame, PageUp/PageDown ten, Home/End the ends',
+    scope: 'path',
+    local: true,
+    repeat: true,
   },
   {
     id: 'placement-cancel',

@@ -217,6 +217,16 @@ describe('accessible names — app shell and dialogs', { timeout: 30000 }, () =>
     }
   });
 
+  it('names the per-screen help button and its dialog', async () => {
+    renderWithTheme(<App />);
+    await screen.findByRole('menubar');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Help for Creation' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Creation help' });
+    expect(within(dialog).getByText(screenDefinitions.creation.description)).toBeInTheDocument();
+    expectAudited('screen help dialog');
+  });
+
   it('names the Image window, the render progress and the binary-import dialog', () => {
     renderWithTheme(
       <ImageWindow
