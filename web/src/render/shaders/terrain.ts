@@ -39,6 +39,7 @@
  * as well as the shading. The coarse mesh keeps the cell's slot.
  */
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
+import { AERIAL_GLSL } from './aerial';
 import { SHADOW_SAMPLE_GLSL } from './shadow';
 import { TEXEL_BLEND_GLSL } from './texelBlend';
 import { TONE_MAP_GLSL } from './toneMap';
@@ -390,6 +391,7 @@ ${PER_FRAME_GLSL}
 
 ${SHADOW_SAMPLE_GLSL}
 ${TONE_MAP_GLSL}
+${AERIAL_GLSL}
 
 ${RENDER_RANGE_GLSL}
 
@@ -422,6 +424,13 @@ void main() {
   // attenuates the direct fraction (0.65) only; the 0.35 ambient stays.
   float light = 0.35 + 0.65 * lambert * shadowVisibility(vWorld);
   vec3 colour = base * light;
+
+#if AERIAL_PERSPECTIVE
+  // Enhanced: the Classic placeholder has no haze term, so this only adds the
+  // aerial-perspective blend (there is nothing to replace, and no double
+  // haze). The evaluator works in 0..255; the placeholder is 0..1.
+  colour = aerialPerspective(colour * 255.0, vWorld, uHazeColour.rgb) / 255.0;
+#endif
 
 #if TONE_MAPPING
   // Enhanced: roll the highlight off before the display clamp.
@@ -522,6 +531,7 @@ ${PER_FRAME_GLSL}
 
 ${SHADOW_SAMPLE_GLSL}
 ${TONE_MAP_GLSL}
+${AERIAL_GLSL}
 
 layout(location = 0) out vec4 fragColor;
 // The fragment's dominant material slot (the renderer framebuffer's index
@@ -1210,6 +1220,11 @@ void main() {
   vec3 v = ambient + diffuse + specular;
 
   // Haze (docs/architecture.md rule 6), slot 0x1a lit at shade 256.
+#if AERIAL_PERSPECTIVE
+  // Enhanced: the exponential-atmosphere aerial perspective replaces the
+  // Classic haze mix outright, so haze is never applied twice.
+  v = aerialPerspective(v, vWorld, uHazeColour.rgb);
+#else
   float density = uAmbient.w;
   if (density != 0.0) {
     vec3 delta = uCameraPos.xyz - vWorld;
@@ -1221,6 +1236,7 @@ void main() {
     float w = floor(density * h / 131072.0);
     v = (v * 256.0 + uHazeColour.rgb * w) / (w + 256.0);
   }
+#endif
 
   v = floor(v * uLight.w / 128.0);
 #if TONE_MAPPING

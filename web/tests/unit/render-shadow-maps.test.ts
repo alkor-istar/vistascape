@@ -513,7 +513,9 @@ describe('shadow pass gate', () => {
       renderer.setScene(sceneWith(1), terrain, maps(terrain));
       void fake.gl.FRAMEBUFFER_COMPLETE;
       const start = fake.calls.length;
-      renderer.renderImage(320, 240, mode, { features: resolveFeatures(mode === 'enhanced') });
+      renderer.renderImage(320, 240, mode, {
+        features: resolveFeatures(mode === 'enhanced', { shadowMaps: false }),
+      });
       expect(depthAllocations(fake.gl, fake.calls.slice(start))).toHaveLength(0);
       renderer.dispose();
     }

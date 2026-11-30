@@ -57,6 +57,7 @@ import {
   type SlotColour,
   type StarField,
 } from './atmosphere';
+import { AERIAL_PARAMS } from './aerial';
 import { DynamicColourMesh, type AlphaMesh } from './atmosphereMesh';
 import { CloudLayerCache } from './clouds';
 import { HeightTexture, diffGridRect } from './heightTexture';
@@ -147,7 +148,7 @@ import {
   TERRAIN_SHADOW_VERTEX,
   TREE_SHADOW_VERTEX,
 } from './shaders/shadow';
-import { featureDefines, resolveFeatures, type FeatureFlags } from './features';
+import { currentFeatures, featureDefines, resolveFeatures, type FeatureFlags } from './features';
 
 /**
  * How long the tiled render yields between tiles (ms). A frame is 16 ms and
@@ -772,6 +773,8 @@ export class Renderer {
   private minElevationGrid: TerrainGrid | null = null;
   /** The atmosphere geometry built for the last `setScene`. */
   private atmosphereGeometry: AtmosphereGeometry | null = null;
+  /** The non-input atmosphere switches, kept for a feature-flag rebuild. */
+  private atmosphereParams: AtmosphereParams | null = null;
   /** The cloud cells built for the current camera position (CPU-only). */
   private readonly cloudCache = new CloudLayerCache();
   /** The tree and house template sets the GPU holds. */
@@ -1114,6 +1117,10 @@ export class Renderer {
       imageSize: [width, height],
       frame,
       factor,
+      // The CPU-generated sky/horizon/cloud/disc colours follow the same
+      // feature switch as the lit shaders; `drawFrame` re-syncs this when a
+      // request's explicit flags differ from the current settings.
+      aerialPerspective: currentFeatures().aerialPerspective,
     };
     const slots = {
       sky: slotMaterial(document, SLOT_SKY),
@@ -1884,6 +1891,17 @@ export class Renderer {
       requested.shadowMaps && scene.document.settings.shadows !== 0 && this.grid !== null;
     const features = shadowsOn ? requested : { ...requested, shadowMaps: false };
     const frameRequest: RenderRequest = shadowsOn ? request : { ...request, features };
+    // The CPU-generated atmosphere colours are baked into one mesh per frame
+    // with the same feature table the shaders compile with. A request whose
+    // flags differ from the settings the scene was applied under (a preview and
+    // a final render can pick different modes) rebuilds them once.
+    if (
+      this.atmosphereParams !== null &&
+      scene.atmosphere.aerialPerspective !== features.aerialPerspective
+    ) {
+      scene.atmosphere.aerialPerspective = features.aerialPerspective;
+      this.buildAtmosphere(scene.atmosphere, scene.slots, this.atmosphereParams);
+    }
     // Enhanced triplanar ground textures ask the arrays for trilinear +
     // anisotropic sampling; Classic keeps NEAREST/NEAREST_MIPMAP_NEAREST. The
     // call is a no-op when the mode did not change, and re-applies the filter
@@ -2164,6 +2182,11 @@ export class Renderer {
       'uToneParams',
       ...toneMapParams(settings.exposure, settings.auto_exposure !== 0),
     );
+    // Enhanced aerial perspective: (scale height, extinction per metre per
+    // haze unit, sunward glow, forward-scattering exponent). The remaining
+    // inputs live in the existing block: uAmbient.w (Haze), uHazeColour.rgb/w,
+    // uLight, uAmbient and uSunDir.
+    uniforms.setVec4('uAerialParams', ...AERIAL_PARAMS);
     uniforms.bind();
   }
 
@@ -2197,6 +2220,7 @@ export class Renderer {
   ): void {
     const gpu = this.gpu;
     if (!gpu) return;
+    this.atmosphereParams = params;
     // The Sun/Moon slot maps: the renderer's  /
     // records. A slot with no map keeps the 1×1 colour texel.
     const sunAsset = params.textures?.textures.get(SLOT_SUN) ?? null;
@@ -2216,6 +2240,9 @@ export class Renderer {
       atmosphere.maxElevation,
       atmosphere.hazeDensity,
       atmosphere.imageSize,
+      // The CPU sky/horizon/cloud/disc colours follow the aerial-perspective
+      // feature, so a flag change must rebuild (and not reuse) them.
+      atmosphere.aerialPerspective,
       // The lens factor sets the disc tessellation and the cloud cull.
       atmosphere.factor,
       slots,
@@ -2387,6 +2414,8 @@ export class Renderer {
       // in the frame order: sky_haze before the horizon, haze after the
       // terrain (rule 1).
       hazeColour: params.cloudsBeforeTerrain ? atmosphere.skyHazeLit : atmosphere.hazeLit,
+      sunDir: atmosphere.sunDir,
+      aerialPerspective: atmosphere.aerialPerspective,
       imageSize: atmosphere.imageSize,
       light: atmosphere,
       reference: atmosphere.reference,
