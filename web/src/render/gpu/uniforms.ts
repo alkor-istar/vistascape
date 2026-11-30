@@ -37,6 +37,7 @@ export const PER_FRAME_FIELDS: readonly UniformField[] = [
   { name: 'uZoneParams', size: 4 },
   { name: 'uToneParams', size: 4 },
   { name: 'uAerialParams', size: 4 },
+  { name: 'uReflectCamera', size: 4 },
 ];
 
 /** The GLSL declaration that matches `PER_FRAME_FIELDS` exactly. */
@@ -68,6 +69,10 @@ export const PER_FRAME_GLSL = `layout(std140) uniform PerFrame {
   // Enhanced aerial perspective: (scale height, extinction scale, sun glow,
   // forward-scattering power).
   vec4 uAerialParams;
+  // Water reflection pass only: the *real* camera (xyz) for the haze, aerial
+  // perspective and RenderRange terms, and 1 in w while the pass draws (0 and
+  // an unused xyz otherwise). uCameraPos is the mirrored eye there.
+  vec4 uReflectCamera;
 };`;
 
 /** The binding point the per-frame block is bound to. */

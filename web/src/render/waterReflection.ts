@@ -34,11 +34,12 @@
  * whatever the scene already folded in (the integer-frame correction, a
  * tile's sub-viewport) consistent.
  *
- * `det(M) = −1`, so the transform flips triangle winding; at the same time the
- * reflected camera looks at every above-plane surface from its *back* side,
- * which flips the winding again. The two cancels, so the pass keeps the
- * frame's `CCW` front faces and normal back-face culling: the terrain we see
- * in the reflection is the same set of facets the mirrored rays hit.
+ * `det(M) = −1`: the mirror is a reflection, so it reverses the screen-space
+ * winding of every triangle once. The mirrored eye still looks at the
+ * heightfield's upward (air-side) facets, but those now rasterise clockwise,
+ * so the pass draws with `frontFace(CW)` and back-face culling. Keeping the
+ * frame's `CCW` would cull exactly the visible facets (measured: sky shows
+ * through the reflected mountains), while `CW` matches a no-cull render.
  *
  * Pixels line up with the main frame: for a reflected world point
  * `P' = M·P`, `(P' − M·C)·(M·r) = (P − C)·r` and the forward depth is
@@ -182,6 +183,33 @@ export function reflectionUvScale(width: number, height: number): [number, numbe
 }
 
 /**
+ * The exact fragment-position → reflection-uv map, `uv = fragCoord · s + o`
+ * packed as `[sx, sy, ox, oy]`.
+ *
+ * `reflectionUvScale` halves the pixel position, which is only right for even
+ * sizes: the reflection viewport is `ceil(size / 2)` wide, so an odd frame
+ * stretches it by `(size + 1) / size` and the half-resolution image lands up
+ * to half a texel off. Here the map follows the two viewports exactly: a frame
+ * pixel centre `x + ½` sits at `(x + ½ − v.x) / v.width` of the frame
+ * viewport `v`, which is the same fraction of the reflection viewport `r`, in
+ * a target `targetWidth` texels wide.
+ */
+export function reflectionUvTransform(
+  frame: ViewportRect,
+  reflection: ViewportRect,
+  targetWidth: number,
+  targetHeight: number,
+): [number, number, number, number] {
+  const tw = Math.max(1, targetWidth);
+  const th = Math.max(1, targetHeight);
+  const fw = Math.max(1, frame.width);
+  const fh = Math.max(1, frame.height);
+  const sx = reflection.width / fw;
+  const sy = reflection.height / fh;
+  return [sx / tw, sy / th, (reflection.x - frame.x * sx) / tw, (reflection.y - frame.y * sy) / th];
+}
+
+/**
  * Schlick's Fresnel term for water: `F0 + (1 − F0)·(1 − cosθ)^5`.
  *
  * `cosTheta` is `N·V` clamped to [0, 1]. A non-finite input is treated as 0
@@ -211,6 +239,48 @@ export function waterPlaneBand(amplitude: number, length: number): number {
   return Math.min(200, Math.max(2, displacement + 2));
 }
 
+/**
+ * Whether the colour-map cells a chunk touches contain a water slot. `color`
+ * has a stride of `width + 2` (one border sample each side, like the grid), and
+ * a chunk covers the corner samples `col0..col0+quads` × `row0..row0+quads`
+ * (clamped to the grid).
+ */
+export function chunkHasWater(
+  color: ArrayLike<number>,
+  width: number,
+  height: number,
+  col0: number,
+  row0: number,
+  quads: number,
+): boolean {
+  const stride = width + 2;
+  const col1 = Math.min(width, col0 + quads);
+  const row1 = Math.min(height, row0 + quads);
+  for (let row = Math.max(0, row0); row <= row1; row += 1) {
+    for (let col = Math.max(0, col0); col <= col1; col += 1) {
+      const slot = color[row * stride + col]!;
+      if (slot >= WATER_SLOT_FIRST && slot <= WATER_SLOT_LAST) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether a chunk can show *sea* water: it holds a water slot and its height
+ * range reaches the plane band (`band` already includes the wave
+ * displacement). A lake the tools carved well above or below the plane keeps
+ * the Classic glint, so its chunks do not count.
+ */
+export function chunkMayShowSea(
+  hasWater: boolean,
+  minZ: number,
+  maxZ: number,
+  planeZ: number,
+  band: number,
+): boolean {
+  return hasWater && minZ <= planeZ + band && maxZ >= planeZ - band;
+}
+
 /** True when a derived colour map contains at least one water slot. */
 export function hasWaterSurface(colour: ArrayLike<number>): boolean {
   for (let index = 0; index < colour.length; index += 1) {
@@ -227,11 +297,18 @@ export interface WaterReflectionPass {
   viewProj: Mat4;
   /** The mirrored frustum's planes, for chunk culling. */
   planes: Float32Array;
-  /** The mirrored eye, for the shading vectors and the RenderRange gate. */
+  /** The mirrored eye, for the shading vectors (specular, view, leaf facing). */
   camera: Vec3;
+  /**
+   * The real camera: haze, aerial perspective and the RenderRange gate follow
+   * the folded path real eye → water → point, never the mirrored eye.
+   */
+  realCamera: Vec3;
   planeZ: number;
   band: number;
   uvScale: [number, number];
+  /** `[sx, sy, ox, oy]`: the exact `fragCoord → uv` map (`reflectionUvTransform`). */
+  uvTransform: [number, number, number, number];
   /** The half-resolution viewport inside `target`. */
   viewport: ViewportRect;
 }
@@ -265,7 +342,7 @@ export class WaterReflectionTarget {
   ensure(width: number, height: number): boolean {
     const edgeWidth = Math.max(1, Math.round(width));
     const edgeHeight = Math.max(1, Math.round(height));
-    if (this.framebuffer && this.width === edgeWidth && this.height === edgeHeight) return true;
+    if (this.width === edgeWidth && this.height === edgeHeight && this.framebuffer) return true;
     const gl = this.gl;
     try {
       gl.bindTexture(gl.TEXTURE_2D, this.texture);
@@ -294,8 +371,14 @@ export class WaterReflectionTarget {
       gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
       gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, edgeWidth, edgeHeight);
 
-      const framebuffer = this.framebuffer ?? gl.createFramebuffer();
-      if (!framebuffer) return false;
+      // Keep the framebuffer object the moment it exists: a refused format must
+      // not leak a fresh one every frame, and `dispose` has to find it.
+      let framebuffer = this.framebuffer;
+      if (!framebuffer) {
+        framebuffer = gl.createFramebuffer();
+        if (!framebuffer) return this.fail();
+        this.framebuffer = framebuffer;
+      }
       gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.texture, 0);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
@@ -303,8 +386,7 @@ export class WaterReflectionTarget {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.bindRenderbuffer(gl.RENDERBUFFER, null);
       gl.bindTexture(gl.TEXTURE_2D, null);
-      if (status !== gl.FRAMEBUFFER_COMPLETE) return false;
-      this.framebuffer = framebuffer;
+      if (status !== gl.FRAMEBUFFER_COMPLETE) return this.fail();
       this.width = edgeWidth;
       this.height = edgeHeight;
       return true;
@@ -312,8 +394,19 @@ export class WaterReflectionTarget {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.bindRenderbuffer(gl.RENDERBUFFER, null);
       gl.bindTexture(gl.TEXTURE_2D, null);
-      return false;
+      return this.fail();
     }
+  }
+
+  /**
+   * A failed allocation: the storage no longer matches the recorded size, so
+   * forget it (the next `ensure` re-attempts instead of trusting a stale
+   * size). The framebuffer and renderbuffer objects stay owned for reuse.
+   */
+  private fail(): false {
+    this.width = 0;
+    this.height = 0;
+    return false;
   }
 
   /** Bind the target and its (already scaled) viewport. */

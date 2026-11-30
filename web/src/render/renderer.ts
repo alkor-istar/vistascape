@@ -159,14 +159,18 @@ import { currentFeatures, featureDefines, resolveFeatures, type FeatureFlags } f
 import {
   WATER_PLANE_Z,
   WaterReflectionTarget,
+  chunkHasWater,
+  chunkMayShowSea,
   hasWaterSurface,
   isAboveWaterPlane,
   mirrorCamera,
   mirrorViewProjection,
   reflectionTargetSize,
   reflectionUvScale,
+  reflectionUvTransform,
   reflectionViewport,
   waterPlaneBand,
+  type ViewportRect,
   type WaterReflectionPass,
 } from './waterReflection';
 
@@ -521,10 +525,13 @@ const SHADOW_TEXTURE_UNIT = 12;
  */
 const WATER_REFLECTION_TEXTURE_UNIT = 13;
 /**
- * How far the wave normal shifts the reflection sample, in screen units. Small
- * enough that the half-resolution image stays a reflection and not a smear.
+ * How far the wave normal shifts the reflection sample, in *world metres* per
+ * unit of horizontal normal. The shader projects that offset through the real
+ * view-projection, so the ripple is heading-independent and shrinks with
+ * distance; small enough that the half-resolution image stays a reflection and
+ * not a smear.
  */
-const WATER_REFLECTION_DISTORTION = 0.06;
+const WATER_REFLECTION_DISTORTION = 6;
 
 /**
  * Rule 6: the billboard replaces a species' blades only when `tree_texture` is
@@ -799,6 +806,13 @@ export class Renderer {
    */
   private waterPresent = false;
   private waterMaps: DerivedMaps | null = null;
+  /**
+   * Per terrain chunk: does it touch a water slot? Scanned lazily from the
+   * colour map for the Enhanced reflection's frustum gate (`seaInView`).
+   */
+  private chunkWater: Uint8Array | null = null;
+  private chunkWaterMaps: DerivedMaps | null = null;
+  private chunkWaterGrid: TerrainGrid | null = null;
   private lastColours: SceneDocument['colours'] | null = null;
   private lastStrata: Uint8Array | null = null;
   /** The wave field last uploaded. */
@@ -2182,6 +2196,7 @@ export class Renderer {
     scene: SceneSnapshot,
     viewProj: Mat4,
     camera: Vec3 = scene.document.settings.camera_position as Vec3,
+    realCamera: Vec3 | null = null,
   ): void {
     const settings = scene.document.settings;
     // The lighting terms are constant for the frame (docs/architecture.md rules 3, 5, 6)
@@ -2190,6 +2205,11 @@ export class Renderer {
     const uniforms = gpu.uniforms;
     uniforms.setMat4('uViewProj', viewProj);
     uniforms.setVec3('uCameraPos', camera[0], camera[1], camera[2]);
+    // The reflection pass draws from the mirrored eye, but its haze/aerial and
+    // RenderRange terms belong to the real camera (the folded path C -> W -> P).
+    if (realCamera)
+      uniforms.setVec4('uReflectCamera', realCamera[0], realCamera[1], realCamera[2], 1);
+    else uniforms.setVec4('uReflectCamera', 0, 0, 0, 0);
     uniforms.setVec3('uSunDir', ...atmosphere.sunDir);
     uniforms.setVec3('uSkyHorizon', ...scene.colours.horizon);
     uniforms.setVec3('uSkyZenith', ...scene.colours.sky);
@@ -2945,6 +2965,12 @@ export class Renderer {
     const mirrored = mirrorCamera(camera, scene.frame, WATER_PLANE_Z);
     if (!mirrored) return null;
     const tile = request.tile;
+    const settings = scene.document.settings;
+    const band = waterPlaneBand(settings.wave_amplitude, settings.wave_length);
+    // Only a sea-level water chunk inside the real frustum can sample the
+    // reflection; a lake-only scene, or a view facing away from the sea, skips
+    // the half-resolution scene redraw entirely.
+    if (!this.seaInView(scene, tile, band)) return null;
     const drawWidth = tile ? tile.width : width;
     const drawHeight = tile ? tile.height : height;
     const size = reflectionTargetSize(drawWidth, drawHeight);
@@ -2954,21 +2980,72 @@ export class Renderer {
     const viewProj = tile
       ? tileViewProjection(withIntegerFrame(mirroredProj, tile.frameWidth, tile.frameHeight), tile)
       : withIntegerFrame(mirroredProj, width, height);
-    const settings = scene.document.settings;
+    const frameViewport: ViewportRect = tile
+      ? { x: 0, y: 0, width: tile.width, height: tile.height }
+      : integerFrame(width, height).viewport;
+    const viewport = reflectionViewport(frameViewport);
     return {
       target,
       viewProj,
       planes: frustumPlanes(viewProj),
       camera: mirrored.position,
+      realCamera: camera,
       planeZ: WATER_PLANE_Z,
-      band: waterPlaneBand(settings.wave_amplitude, settings.wave_length),
+      band,
       uvScale: reflectionUvScale(target.width, target.height),
-      viewport: reflectionViewport(
-        tile
-          ? { x: 0, y: 0, width: tile.width, height: tile.height }
-          : integerFrame(width, height).viewport,
-      ),
+      uvTransform: reflectionUvTransform(frameViewport, viewport, target.width, target.height),
+      viewport,
     };
+  }
+
+  /**
+   * Is a chunk with sea-level water inside the frame's real frustum (and
+   * RenderRange / bounding box)? The per-chunk water flags are scanned once per
+   * map set; the test then costs one frustum check per flagged chunk.
+   */
+  private seaInView(scene: SceneSnapshot, tile: RenderRequest['tile'], band: number): boolean {
+    const gpu = this.gpu;
+    const grid = this.grid;
+    const maps = this.waterMaps;
+    if (!gpu || !grid || !maps) return false;
+    const mesh = gpu.mesh;
+    if (
+      !this.chunkWater ||
+      this.chunkWaterMaps !== maps ||
+      this.chunkWaterGrid !== grid ||
+      this.chunkWater.length !== mesh.chunks.length
+    ) {
+      const flags = new Uint8Array(mesh.chunks.length);
+      mesh.chunks.forEach((chunk, index) => {
+        flags[index] = chunkHasWater(
+          maps.color,
+          grid.width,
+          grid.height,
+          chunk.col0,
+          chunk.row0,
+          CHUNK_QUADS,
+        )
+          ? 1
+          : 0;
+      });
+      this.chunkWater = flags;
+      this.chunkWaterMaps = maps;
+      this.chunkWaterGrid = grid;
+    }
+    const flags = this.chunkWater;
+    const camera = scene.document.settings.camera_position as Vec3;
+    const planes = tile
+      ? tileFrustumPlanes(withIntegerFrame(scene.viewProj, tile.frameWidth, tile.frameHeight), tile)
+      : scene.planes;
+    for (let index = 0; index < mesh.chunks.length; index += 1) {
+      if (!flags[index]) continue;
+      const chunk = mesh.chunks[index]!;
+      if (!chunkMayShowSea(true, chunk.min[2], chunk.max[2], WATER_PLANE_Z, band)) continue;
+      if (!aabbInFrustum(planes, chunk.min, chunk.max)) continue;
+      if (!chunkInRenderRange(scene.renderRange, camera, chunk.min, chunk.max)) continue;
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -2999,11 +3076,14 @@ export class Renderer {
     gl.viewport(pass.viewport.x, pass.viewport.y, pass.viewport.width, pass.viewport.height);
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.BLEND);
-    gl.disable(gl.CULL_FACE);
     gl.depthMask(true);
-    gl.clearColor(0, 0, 0, 1);
+    // Alpha is coverage: 0 where nothing was drawn (the sky is off, or a
+    // shoreline fragment was masked), 1 where the dome or terrain wrote. The
+    // water composite weights the image by it, so uncovered pixels keep the
+    // water's own colour instead of fading to black.
+    gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    this.uploadFrameUniforms(gpu, scene, pass.viewProj, pass.camera);
+    this.uploadFrameUniforms(gpu, scene, pass.viewProj, pass.camera, pass.realCamera);
     // Sky first (flat, no depth write), then the terrain over it. The stars,
     // sun and moon are omitted: the reflection is sampled at half resolution
     // through a rippled Fresnel and a tessellated disc adds nothing a pixel
@@ -3128,13 +3208,12 @@ export class Renderer {
       gl.enable(gl.CULL_FACE);
       gl.cullFace(gl.BACK);
       gl.frontFace(gl.CCW);
-      // The reflection pass sees the heightfield from below. Its mirrored
-      // basis flips the winding back, but the surfaces a mirrored ray reaches
-      // are the heightfield's *undersides*, so culling is deliberately off
-      // there: the depth buffer still picks the nearest intersection, and no
-      // facet can vanish because of an orientation sign. The water surface is
-      // discarded by the fragment shader.
-      if (reflectionPass) gl.disable(gl.CULL_FACE);
+      // The reflection pass culls back faces too, but the mirrored matrix
+      // (det −1) reverses the screen winding of the upward facets the mirrored
+      // eye sees, so its front faces are clockwise (see the waterReflection.ts
+      // module comment). The water surface itself is discarded by the
+      // fragment shader.
+      if (reflectionPass) gl.frontFace(gl.CW);
 
       this.bindTiled(program, heights, 0, 'uHeights');
       // The vertex stage declares uColorMap and uWave in *both* programs (it
@@ -3203,10 +3282,12 @@ export class Renderer {
       gl.activeTexture(gl.TEXTURE0 + WATER_REFLECTION_TEXTURE_UNIT);
       gl.bindTexture(gl.TEXTURE_2D, reflectionPass ? null : gpu.waterReflection.texture);
       gl.uniform1i(program.uniform('uWaterReflection'), WATER_REFLECTION_TEXTURE_UNIT);
-      gl.uniform2f(
+      gl.uniform4f(
         program.uniform('uWaterReflectionScale'),
-        reflection?.uvScale[0] ?? 1,
-        reflection?.uvScale[1] ?? 1,
+        reflection?.uvTransform[0] ?? 1,
+        reflection?.uvTransform[1] ?? 1,
+        reflection?.uvTransform[2] ?? 0,
+        reflection?.uvTransform[3] ?? 0,
       );
       gl.uniform4f(
         program.uniform('uWaterReflectionParams'),
@@ -3219,9 +3300,9 @@ export class Renderer {
       return program;
     };
 
-    const camera = reflectionPass
-      ? reflectionPass.camera
-      : (scene.document.settings.camera_position as Vec3);
+    // RenderRange gates from the *real* camera in the reflection pass too: the
+    // mirrored eye would measure every hill from the wrong side of the plane.
+    const camera = scene.document.settings.camera_position as Vec3;
     const visible = this.visibleChunks(mesh, scene, camera, planes);
     /** The chunks the coarse path below draws (all of them, unless detail). */
     let coarseChunks: readonly number[] = visible;
