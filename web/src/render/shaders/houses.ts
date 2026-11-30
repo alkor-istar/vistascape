@@ -363,10 +363,29 @@ void main() {
   vec3 sun = normalize(uSunDir.xyz);
   float spec = 0.0;
   if (uShadeParams.z > 0.5 && attributes.r > 0.0) {
+#if BLINN_PHONG
+    // Enhanced: Blinn-Phong. H = normalise(sun + V) with the house's one view
+    // vector and the face's specular normal (a gabled roof's fixed 45°
+    // constant, every other face geometric). The sharpness byte is the pow
+    // exponent, exactly as Classic uses it; the half-vector form is inherently
+    // a little broader at one exponent.
+    vec3 halfSum = sun + normalize(vViewDir);
+    // sun and view are unit, so the sum vanishes only when the sun lies
+    // exactly behind the house's view ray. normalise(0) is NaN and that
+    // direction takes no highlight, so the guard drops the dot to zero.
+    float halfLen2 = dot(halfSum, halfSum);
+    vec3 halfDir = halfLen2 > 1e-8 ? halfSum * inversesqrt(halfLen2) : normalize(vSpecNormal);
+    float specDot = halfLen2 > 1e-8
+      ? clamp(dot(normalize(vSpecNormal), halfDir), 0.0, 1.0)
+      : 0.0;
+    float flare = floor(256.0 * pow(specDot, attributes.g));
+    spec = floor(attributes.r * flare);
+#else
     float flare = floor(
       256.0 * pow(clamp(dot(reflect(-sun, normalize(vSpecNormal)), normalize(vViewDir)), 0.0, 1.0),
                   attributes.g));
     spec = floor(attributes.r * flare);
+#endif
   }
 
   // The terrain's evaluator (docs/architecture.md rule 2), with rule 5's per-face shade.

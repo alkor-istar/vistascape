@@ -25,6 +25,7 @@ import {
   ATMOSPHERE_VERTEX,
 } from '@/render/shaders/atmosphere';
 import { IMAGE_FRAGMENT, IMAGE_VERTEX } from '@/render/shaders/image';
+import { HOUSE_FRAGMENT, HOUSE_VERTEX } from '@/render/shaders/houses';
 import {
   SKY_FRAGMENT,
   SKY_VERTEX,
@@ -43,6 +44,8 @@ const SHADERS: Record<string, string> = {
   STAR_FRAGMENT,
   IMAGE_VERTEX,
   IMAGE_FRAGMENT,
+  HOUSE_VERTEX,
+  HOUSE_FRAGMENT,
   TERRAIN_VERTEX,
   TERRAIN_FRAGMENT,
   TERRAIN_COLOR_FRAGMENT,
