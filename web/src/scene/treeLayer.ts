@@ -15,6 +15,8 @@
  * map (placement reads the slots) and before the shade map (the tree stamp
  * marks the shade map), and the renderer draws from it.
  */
+import { currentFeatures, type FeatureFlags } from '@/render/features';
+
 import type { SceneDocument, SceneObject } from './document';
 import { houseCode } from './houseLayer';
 import { effectiveGridSpacing, type TerrainGrid } from './terrain';
@@ -125,6 +127,13 @@ export interface TreeParams {
   user_trees: [number, number, number][];
   /** The document's placed houses as `[col, row]` (they block auto-placement). */
   house_cells: [number, number][];
+  /**
+   * Enhanced Poisson-disk (blue-noise) placement (`POISSON_TREES`). When true
+   * the kernel replaces the per-cell Bernoulli draw with deterministic
+   * minimum-spacing selection at the same expected density; false is the
+   * classic pass byte for byte.
+   */
+  poisson: boolean;
 }
 
 /**
@@ -162,11 +171,16 @@ export interface TreeLayer {
  * 11), and the derived maps must be built for the same value the frame is drawn
  * with. `colorMaps.ts` owns the transient override and passes it here; callers
  * that want the document's own value omit it.
+ *
+ * `features` defaults to the live Enhanced flags (`currentFeatures()`); a test
+ * or preview can pass `resolveFeatures(true, { poissonTrees: true })` to force
+ * the Poisson-disk path while the default flag is still pending.
  */
 export function treeParams(
   document: SceneDocument,
   _grid: TerrainGrid,
   polygonSize?: number,
+  features: FeatureFlags = currentFeatures(),
 ): TreeParams {
   const settings = document.settings;
   const [gridDx, gridDy] = effectiveGridSpacing(document);
@@ -202,6 +216,7 @@ export function treeParams(
     random_seed: Number.isFinite(settings.random_seed) ? Math.trunc(settings.random_seed) : 0,
     user_trees: userTrees(document),
     house_cells: houseBlockCells(document),
+    poisson: features.poissonTrees,
   };
 }
 
@@ -209,8 +224,9 @@ export function treeParams(
  * What the tree *layer* (placement + the per-tree prologue) reads: the master
  * switch, the densities, the type lists, the sizes (the prologue's size
  * jitter), the cell spacing, the vertical scale (the slope test and the base),
- * the random seed (the stream placement continues), the user-placed trees and
- * the houses (they block their cells). Lens, 3D switch, detail, bend, leaves, texture
+ * the random seed (the stream placement continues), the user-placed trees, the
+ * houses (they block their cells) and the Enhanced Poisson-disk switch (it
+ * changes the placement pass). Lens, 3D switch, detail, bend, leaves, texture
  * and polygon size only change the templates, the draw or the stamp, so they
  * are not part of it.
  *
@@ -231,6 +247,7 @@ export function treeLayerKey(params: TreeParams, objectsRevision: number): strin
     params.random_seed,
     params.user_trees,
     params.house_cells,
+    params.poisson,
     objectsRevision,
   ]);
 }

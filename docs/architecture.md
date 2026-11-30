@@ -101,6 +101,27 @@ the kernel keeps no hidden module state.
 The same crate compiles natively, so `cargo test` exercises the codecs and
 algorithms without a browser.
 
+### Enhanced Poisson-disk trees
+
+Classic tree placement takes one independent Bernoulli draw per eligible cell
+with `p = density / 256`, so adjacent cells can clump. With the Enhanced
+`POISSON_TREES` flag the kernel keeps the same eligibility rules (under-tree
+slots, slope, zones, user trees and houses) and the same expected number of
+trees, but visits candidates in a seeded hash order and keeps only those at
+least an exclusion radius from every tree already kept:
+
+```text
+λ = p / (dx · dy)                         trees per m²
+r(p) = 0.45 / √λ = 0.45 · √(dx · dy / p)  metres
+```
+
+At the default 30 m cells and density 50 (`p ≈ 0.195`) the radius is ≈ 30.5 m,
+so orthogonal neighbours cannot both hold a tree. The target count is
+`round(Σ pᵢ)` over the eligible cells, which preserves the classic density;
+user trees also seed the spacing test so auto trees cannot be packed against
+them. A spatial hash answers the neighbour query in constant time. The flag is
+still off in the Enhanced defaults until the feature lands.
+
 ## Renderer
 
 `web/src/render/` is WebGL2. `renderer.ts` exposes a message-style API: the

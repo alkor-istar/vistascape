@@ -24,8 +24,10 @@
  */
 import { useSyncExternalStore } from 'react';
 
+import { subscribeFeatureSettings } from '@/app/featureSettings';
 import { GridRelay } from '@/kernel/relay';
 import { getKernelClient } from '@/kernel/singleton';
+import type { FeatureFlags } from '@/render/features';
 
 import { colorInputsKey, storedElevationRange } from './colorInputs';
 import type { PaintedCell, RoadCell, SceneDocument } from './document';
@@ -600,10 +602,15 @@ function sameBytes(a: Uint8Array | undefined, b: Uint8Array | undefined): boolea
  * document's own, with a running animation's forced `polygon_size` in place of
  * `settings.polygon_size` (docs/architecture.md rule 11). Every place that
  * builds or re-checks the tree params goes through here, so the queue and the
- * keys always agree with what the frame line draws.
+ * keys always agree with what the frame line draws. `features` is for tests and
+ * previews that force a flag; production reads the live Enhanced table.
  */
-export function derivedTreeParams(document: SceneDocument, grid: TerrainGrid): TreeParams {
-  return treeParams(document, grid, override?.polygonSize);
+export function derivedTreeParams(
+  document: SceneDocument,
+  grid: TerrainGrid,
+  features?: FeatureFlags,
+): TreeParams {
+  return treeParams(document, grid, override?.polygonSize, features);
 }
 
 /**
@@ -1002,6 +1009,8 @@ export function resetColorMaps(): void {
   emit();
 }
 
-// Page singleton: follow the store and the terrain runtime.
+// Page singleton: follow the store, the terrain runtime and the Enhanced
+// feature switches (the Poisson-disk flag changes the tree placement input).
 useSceneStore.subscribe(syncColorMaps);
 subscribeTerrainRuntime(syncColorMaps);
+subscribeFeatureSettings(syncColorMaps);

@@ -18,6 +18,7 @@
 use crate::grid::Grid;
 
 pub mod geometry;
+mod poisson;
 
 use geometry::irem;
 
@@ -120,7 +121,9 @@ pub struct TreeParams {
     pub tree_detail: i32,
     /// `tree_texture`: 0 = procedural blades, non-zero = textured billboards.
     pub tree_texture: i32,
-    /// Per zone (1–4) density, `p = density/256` per eligible cell.
+    /// Per zone (1–4) density. The classic pass reads it as `p = density/256`
+    /// per eligible cell; the Enhanced pass reads the same probability as its
+    /// expected coverage (`poisson`).
     pub tree_density: [i32; 4],
     /// Per species (palm, oak, cactus, pine) size in metres.
     pub tree_size: [i32; 4],
@@ -162,6 +165,11 @@ pub struct TreeParams {
     /// colour map's high byte (`0x48..=0x4b`, objects.md rule 1), so the auto
     /// pass skips its cell without taking a draw, like a user tree's.
     pub house_cells: Vec<[i32; 2]>,
+    /// Enhanced Poisson-disk placement (`POISSON_TREES`). When true the
+    /// per-cell Bernoulli draw is replaced by the deterministic blue-noise
+    /// selection in [`poisson::place`]; false is the classic pass, byte for
+    /// byte.
+    pub poisson: bool,
 }
 
 impl Default for TreeParams {
@@ -188,6 +196,7 @@ impl Default for TreeParams {
             random_seed: 0,
             user_trees: Vec::new(),
             house_cells: Vec::new(),
+            poisson: false,
         }
     }
 }
@@ -257,6 +266,12 @@ pub fn placement(grid: &Grid, color_map: &[u8], params: &TreeParams) -> Vec<u8> 
         return codes;
     }
     let occupied = apply_user_trees(&mut codes, rows, cols, params);
+    if params.poisson {
+        // Enhanced: the same eligibility rules, a deterministic blue-noise
+        // subset instead of the independent per-cell draw.
+        poisson::place(grid, color_map, params, &occupied, &mut codes);
+        return codes;
+    }
     let lists = params.zone_lists();
     let mut rng = Stream0::new(placement_seed(grid, color_map, params.random_seed) as i32);
     for row in 0..grid.height() {
