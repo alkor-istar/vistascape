@@ -37,6 +37,8 @@ import type { TerrainGrid } from './terrain';
 
 /** The renderer's Generate-clouds seed (`0x1e240`). */
 export const CLOUD_GENERATE_SEED = 123456;
+/** The largest seed the kernel's 32-bit render LCG accepts. */
+export const CLOUD_SEED_MAX = 0xffff_ffff;
 /** The default cloud feature divisor (medium, `cloud_size` 8). */
 export const DEFAULT_CLOUD_SIZE = 8;
 /** The pattern buffer's size: 256 × 256 density bytes. */
@@ -73,8 +75,25 @@ export async function loadCloudBytes(bytes: Uint8Array): Promise<void> {
 }
 
 /** Generate a cloud pattern for `size` (the feature divisor; 0 → 8). */
-export async function generateCloudPattern(size: number): Promise<void> {
-  await applyCloudPattern(await generatedCloudPattern(size));
+export async function generateCloudPattern(
+  size: number,
+  seed = CLOUD_GENERATE_SEED,
+): Promise<void> {
+  await applyCloudPattern(await generatedCloudPattern(size, seed));
+}
+
+/**
+ * A fresh random seed for the Sky screen's Randomize button: a `u32`, the
+ * range the render LCG reads.
+ */
+export function randomCloudSeed(): number {
+  const values = new Uint32Array(1);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(values);
+  } else {
+    values[0] = Math.floor(Math.random() * 0x1_0000_0000);
+  }
+  return values[0]!;
 }
 
 /**
@@ -94,8 +113,11 @@ export async function currentCloudPattern(): Promise<Uint8Array> {
 }
 
 /** The pattern *Generate clouds* makes for `size` (0 → 8), without storing it. */
-export function generatedCloudPattern(size: number): Promise<Uint8Array> {
-  return getKernelClient().cloudPattern(size || DEFAULT_CLOUD_SIZE, CLOUD_GENERATE_SEED);
+export function generatedCloudPattern(
+  size: number,
+  seed = CLOUD_GENERATE_SEED,
+): Promise<Uint8Array> {
+  return getKernelClient().cloudPattern(size || DEFAULT_CLOUD_SIZE, seed >>> 0);
 }
 
 /**

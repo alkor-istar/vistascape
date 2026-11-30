@@ -141,6 +141,15 @@ export interface UiState {
   setStarsMoonSkyHaze: (rgb: UiRgb | null) => void;
 
   /**
+   * The seed the Sky screen's cloud generator will use next, or null until the
+   * user changes it (`CLOUD_GENERATE_SEED` is the renderer's seed). Transient
+   * like the saved sky-haze colour: the generated bitmap is stored in the
+   * document, but the seed is only an input to Generate, not a `.V4S` field.
+   */
+  cloudSeed: number | null;
+  setCloudSeed: (seed: number) => void;
+
+  /**
    * Answer the renderer's "Embed textures or only their names?" save question:
    * write the texture pixels into a `.V4S` instead of names only. Transient —
    * the document keeps its pixels in the blob store either way.
@@ -186,6 +195,8 @@ export const useUiStore = create<UiState>()((set, get) => ({
   requestScreen: (requestedScreen) => set({ requestedScreen }),
   starsMoonSkyHaze: null,
   setStarsMoonSkyHaze: (starsMoonSkyHaze) => set({ starsMoonSkyHaze }),
+  cloudSeed: null,
+  setCloudSeed: (cloudSeed) => set({ cloudSeed: Math.trunc(cloudSeed) >>> 0 }),
   embedTextures: false,
   setEmbedTextures: (embedTextures) => set({ embedTextures }),
   fps: null,

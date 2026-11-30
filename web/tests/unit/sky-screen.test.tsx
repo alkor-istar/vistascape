@@ -24,6 +24,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   useSceneStore.getState().replaceDocument(createDefaultDocument());
   useUiStore.getState().setStarsMoonSkyHaze(null);
+  useUiStore.setState({ cloudSeed: null });
 });
 
 /** The Field wrapper whose label is `label` (the panel heading is not one). */
@@ -201,13 +202,28 @@ describe('Sky screen', () => {
     expect(settings().cloud_sharpness).toBe(0);
   });
 
-  it('toggles the cloud fractal detail (CloudTextureOn/Off)', async () => {
+  it('edits the cloud fractal detail depth (CloudTextureOn/Off)', async () => {
     const user = userEvent.setup();
     renderWithTheme(<SkyScreen />);
-    await user.click(within(fieldOf('Cloud texture')).getByRole('checkbox'));
+    const detail = screen.getByLabelText('Cloud fractal detail');
+    await user.clear(detail);
+    await user.type(detail, '10{Enter}');
+    expect(settings().cloud_detail).toEqual([10, 11]);
+    await user.clear(detail);
+    await user.type(detail, '0{Enter}');
     expect(settings().cloud_detail).toEqual([0, 11]);
-    await user.click(within(fieldOf('Cloud texture')).getByRole('checkbox'));
-    expect(settings().cloud_detail).toEqual([6, 11]);
+  });
+
+  it('edits and randomises the cloud generation seed', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<SkyScreen />);
+    const seed = screen.getByLabelText('Cloud seed');
+    await user.clear(seed);
+    await user.type(seed, '42{Enter}');
+    expect(useUiStore.getState().cloudSeed).toBe(42);
+
+    await user.click(screen.getByRole('button', { name: 'Randomize' }));
+    expect(useUiStore.getState().cloudSeed).not.toBe(42);
   });
 
   it('writes the cloud colour slot', () => {

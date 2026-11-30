@@ -124,6 +124,9 @@ declination and the fixed sun distance.
 
 Controls the sky, horizon, haze, clouds, sun, moon and stars. Cloud coverage,
 edge sharpness, altitude, edge brightness and feature size are edited here.
+The seed field sets the 32-bit seed used by Generate (123456 is the renderer's
+startup value) and Randomize picks a new one; the fractal detail slider sets
+the cloud subdivision depth (0 is off, 6 is the original CloudTextureOn depth).
 The cloud pattern can be generated, loaded from a `.CLD`, or imported from an
 ordinary image (PNG, JPEG, WebP, BMP, TGA or PCX); an imported picture is
 converted to a 256 × 256 density map by luminance, with transparency read as

@@ -1,10 +1,10 @@
 /**
  * Sky screen (docs/user-guide.md): the sky and horizon switches, haze
  * density, stars and moon, the sun and moon discs (direction, size, texture
- * rotation), the cloud layer (pattern, size, coverage, sharpness, altitude,
- * edge brightness, fractal detail, colour) and the two original dialogs —
- * Sky attributes (the dome's colours and gradient presets) and Sky colour
- * (the shared colour editor on the sky page).
+ * rotation), the cloud layer (pattern, generation seed, size, coverage,
+ * sharpness, altitude, edge brightness, fractal detail, colour) and the two
+ * original dialogs — Sky attributes (the dome's colours and gradient presets)
+ * and Sky colour (the shared colour editor on the sky page).
  *
  * Every control writes the document through the store, so the preview
  * re-renders and the edit is undoable. `stars_moon` is a pair
@@ -26,9 +26,12 @@ import {
   Vec3Field,
 } from '@/app/ui';
 import {
+  CLOUD_GENERATE_SEED,
+  CLOUD_SEED_MAX,
   applyLandscapeCloud,
   generateCloudPattern,
   landscapeCloudRange,
+  randomCloudSeed,
 } from '@/scene/cloudPattern';
 import { selectColours, selectSettings, useSceneStore } from '@/scene/store';
 import { useTerrainRuntime } from '@/scene/terrainRuntime';
@@ -81,6 +84,9 @@ const CLOUD_SIZES = [
 
 /** Haze density slider ceiling: the renderer's auto-haze clamp (10 000). */
 const HAZE_SLIDER_MAX = 10_000;
+
+/** Deepest cloud-fractal recursion the UI offers (CloudTextureOn is 6). */
+const CLOUD_DETAIL_MAX = 10;
 
 /**
  * The sky-haze colour the renderer's Stars and moon switch installs
@@ -148,6 +154,10 @@ export function SkyScreen() {
   );
   const [attributesOpen, setAttributesOpen] = useState(false);
   const [colourEditorOpen, setColourEditorOpen] = useState(false);
+  const storedCloudSeed = useUiStore((state) => state.cloudSeed);
+  const setCloudSeed = useUiStore((state) => state.setCloudSeed);
+  /** The seed Generate will use; null until the user changes it. */
+  const cloudSeed = storedCloudSeed ?? CLOUD_GENERATE_SEED;
   const [cloudStatus, setCloudStatus] = useState<CloudStatus>({
     busy: false,
     error: null,
@@ -373,7 +383,7 @@ export function SkyScreen() {
               disabled={cloudStatus.busy}
               onClick={() =>
                 void runCloudAction(async () => {
-                  await generateCloudPattern(settings.cloud_size);
+                  await generateCloudPattern(settings.cloud_size, cloudSeed);
                   return null;
                 })
               }
@@ -429,6 +439,25 @@ export function SkyScreen() {
               ))}
             </Row>
           </Field>
+          <Field
+            label="Seed"
+            help="Seed for Generate clouds (the renderer's startup pattern uses 123456). Randomize picks a new seed; press Generate to use it."
+          >
+            <Row>
+              <NumberField
+                value={cloudSeed}
+                min={0}
+                max={CLOUD_SEED_MAX}
+                step={1}
+                width={96}
+                ariaLabel="Cloud seed"
+                onChange={setCloudSeed}
+              />
+              <Button size="sm" onClick={() => setCloudSeed(randomCloudSeed())}>
+                Randomize
+              </Button>
+            </Row>
+          </Field>
           <Field label="Coverage" help="Fraction of the sky covered, 0–100 %.">
             <SliderNumber
               value={settings.cloud_coverage}
@@ -477,13 +506,28 @@ export function SkyScreen() {
             />
           </Field>
           <Field
-            label="Cloud texture"
-            inline
-            help="Fractal detail on the clouds (CloudTextureOn/Off: depth 6, 11 px screen threshold)."
+            label="Fractal detail"
+            help="Fractal detail added to the clouds: the recursion depth cap. 0 is off (CloudTextureOff); 6 is the renderer's CloudTextureOn. Higher values subdivide the nearest cloud cells further, down to the 11 px screen-size threshold."
           >
-            <FlagToggle
+            <SliderNumber
               value={settings.cloud_detail[0]}
-              onChange={(value) => apply({ cloud_detail: [value ? 6 : 0, 11] })}
+              min={0}
+              max={CLOUD_DETAIL_MAX}
+              width={52}
+              sliderAriaLabel="Cloud fractal detail slider"
+              ariaLabel="Cloud fractal detail"
+              onChange={(value) =>
+                apply(
+                  {
+                    cloud_detail: [
+                      value,
+                      // CloudTextureOn's threshold; off leaves the stored one.
+                      value === 0 ? settings.cloud_detail[1] : 11,
+                    ],
+                  },
+                  'cloud-detail',
+                )
+              }
             />
           </Field>
           <Field label="Cloud colour" help="Colour of the cloud layer (slot 0x4c).">

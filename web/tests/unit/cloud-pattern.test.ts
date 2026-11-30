@@ -10,7 +10,12 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { CLOUD_PATTERN_BYTES, cloudFilePattern } from '@/scene/cloudPattern';
+import {
+  CLOUD_PATTERN_BYTES,
+  CLOUD_SEED_MAX,
+  cloudFilePattern,
+  randomCloudSeed,
+} from '@/scene/cloudPattern';
 
 import { loadKernel } from './helpers/kernel';
 
@@ -56,6 +61,17 @@ describe('cloudFilePattern', () => {
     const snapshot = current.slice();
     cloudFilePattern(filled(100, 0x33), current);
     expect(current).toEqual(snapshot);
+  });
+});
+
+describe('randomCloudSeed', () => {
+  it('returns a seed in the kernel RNG’s unsigned 32-bit range', () => {
+    for (let i = 0; i < 64; i += 1) {
+      const seed = randomCloudSeed();
+      expect(Number.isInteger(seed)).toBe(true);
+      expect(seed).toBeGreaterThanOrEqual(0);
+      expect(seed).toBeLessThanOrEqual(CLOUD_SEED_MAX);
+    }
   });
 });
 
