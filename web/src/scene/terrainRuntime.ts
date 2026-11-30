@@ -311,8 +311,19 @@ export function isNonDestructiveStretchEnabled(): boolean {
  */
 export function setTerrainFeatureOverride(next: FeatureFlags | null): void {
   featureOverride = next;
+  dropPreviewIfNonDestructive();
   for (const listener of featureOverrideListeners) listener();
   if (armed && state.grid) scheduleDerive();
+}
+
+/**
+ * The Classic Stretch preview has no Apply/Cancel in the non-destructive UI, so
+ * it must not outlive the switch to that mode.
+ */
+function dropPreviewIfNonDestructive(): void {
+  if (stretchPreview === null || !terrainFeatures().nonDestructiveStretch) return;
+  stretchPreview = null;
+  setState({ stretchPreview: null });
 }
 
 function subscribeTerrainFeatureOverride(listener: () => void): () => void {
@@ -344,6 +355,7 @@ export function useNonDestructiveStretch(): boolean {
 // The switch is a preference, not document state: re-derive an open landscape
 // when it (or the feature's resolved flag) changes.
 subscribeFeatureSettings(() => {
+  dropPreviewIfNonDestructive();
   if (armed && state.grid) scheduleDerive();
 });
 
@@ -413,6 +425,7 @@ function syncFromStore(): void {
   const stretch = terrain.stretch ?? null;
   const stretchChanged =
     (stretch?.divisor ?? null) !== (state.stretch?.divisor ?? null) ||
+    (stretch?.afterEdit ?? null) !== (state.stretch?.afterEdit ?? null) ||
     (stretch === null) !== (state.stretch === null);
   // The valley globals are scene settings (shared with the colour pass), so the
   // Stretch parameters follow the document; a change re-derives while a
@@ -505,18 +518,21 @@ async function derive(): Promise<void> {
   // The persistent Enhanced Stretch is one extra edit at the end of the
   // *replayed* log (never the document's), exactly like a preview: the derived
   // grid, its hash and every map are the warped landscape while the edit log
-  // and Undo stay untouched. Classic (`nonDestructiveStretch` off) ignores the
-  // field, so its behaviour is the destructive path unchanged.
+  // and Undo stay untouched. It sits at the log position the stretch was set
+  // at (`StretchParams.afterEdit`), so later edits are not warped again. A
+  // stored field is applied in Classic too (the document decides the terrain,
+  // not the viewer's setting); Classic simply cannot add a destructive Stretch
+  // on top of it.
   const persistentEdit = persistentStretchEditFor(document);
+  const derivedEdits = effectiveEdits(document, persistentEdit);
   // The armed Stretch preview is one extra edit at the end of the *replayed*
   // log (never the document's): appending it there is exactly what Apply does
   // (`stretchEditFor` is the one builder for both), so the preview grid and the
   // applied grid are the same state — one key, one cache entry (terrain.md
-  // rule 8). A preview wins over the persistent parameter if both exist.
+  // rule 8). A preview cannot be armed while a persistent stretch is set.
   const previewEdit = stretchPreview === null ? null : stretchEditFor(stretchPreview);
   const stretchEdit = previewEdit ?? persistentEdit;
-  const logEdits = stretchEdit ? [...terrain.edits, stretchEdit] : terrain.edits;
-  const derivedEdits = persistentEdit ? [...terrain.edits, persistentEdit] : terrain.edits;
+  const logEdits = previewEdit ? [...derivedEdits, previewEdit] : derivedEdits;
   // The sea level is part of the derived grid (the renderer bakes it in), so
   // it belongs in the key: changing it re-derives from the replay cache, which
   // is a no-op for the base grid, not a regeneration. Its shore jitter reads
@@ -565,14 +581,14 @@ async function derive(): Promise<void> {
     // *after* the sea (`applySeaLevel`), not in the raw frame: a lake below the
     // sea surface would otherwise be clamped back to the level, and the sea
     // would re-classify the sea cells a tool's bank pass raised.
-    const sealed = postSeaCarveIndexes(terrain.edits);
+    const sealed = postSeaCarveIndexes(derivedEdits);
     const replayEdits =
-      sealed.size === 0 ? terrain.edits : terrain.edits.filter((_, index) => !sealed.has(index));
-    // The stretch edit is the last entry either way: Apply appends it after
-    // the (possibly filtered) log, so the preview replays the very same list.
+      sealed.size === 0 ? derivedEdits : derivedEdits.filter((_, index) => !sealed.has(index));
+    // A preview's stretch is the last entry: Apply appends it after the
+    // (possibly filtered) log, so the preview replays the very same list.
     const result = await replayTerrain(
       terrain.source,
-      stretchEdit ? [...replayEdits, stretchEdit] : replayEdits,
+      previewEdit ? [...replayEdits, previewEdit] : replayEdits,
       {
         kernel: getKernel(),
         cache,
@@ -1057,10 +1073,7 @@ export async function setSeaLevel(sea: number, options: SeaLevelOptions): Promis
   // The derived grid's log includes the persistent Enhanced Stretch (if any):
   // the raw key must match `derive`'s, and the sunk range must be scanned from
   // the warped grid the same way.
-  const stretchEdit = persistentStretchEditFor(document);
-  const derivedEdits = stretchEdit
-    ? [...document.terrain.edits, stretchEdit]
-    : document.terrain.edits;
+  const derivedEdits = effectiveEdits(document, persistentStretchEditFor(document));
   if (armed && hasLandscape && raw) {
     const key = await terrainStateHash(
       document.terrain.source,
@@ -1200,16 +1213,30 @@ function stretchEditForDocument(
 }
 
 /**
- * The persistent Enhanced Stretch as the one extra edit `derive` replays after
- * the document's log, or null when the feature is off or the field is unset.
- * It is never appended to `document.terrain.edits`.
+ * The persistent Stretch as the one extra edit `derive` replays inside the
+ * document's log, or null when the field is unset. It is never stored in
+ * `document.terrain.edits`, and it applies in Classic and Enhanced alike.
  */
 function persistentStretchEditFor(
   document: SceneDocument,
 ): Extract<TerrainEdit, { kind: 'stretch' }> | null {
-  if (!isNonDestructiveStretchEnabled()) return null;
   const stretch = document.terrain.stretch;
   return stretch ? stretchEditForDocument(document, stretch.divisor) : null;
+}
+
+/**
+ * The log `derive` replays: the document's edits with the persistent stretch
+ * inserted after the edits that existed when it was set (`afterEdit`; absent
+ * in older documents = after every edit, and clamped if the log has shrunk).
+ */
+function effectiveEdits(
+  document: SceneDocument,
+  stretchEdit: Extract<TerrainEdit, { kind: 'stretch' }> | null,
+): readonly TerrainEdit[] {
+  const edits = document.terrain.edits;
+  if (!stretchEdit) return edits;
+  const at = Math.min(document.terrain.stretch?.afterEdit ?? edits.length, edits.length);
+  return [...edits.slice(0, at), stretchEdit, ...edits.slice(at)];
 }
 
 /**
@@ -1222,6 +1249,9 @@ function persistentStretchEditFor(
 export function previewStretch(divisor: FeatureSize): void {
   if (!state.grid || state.status !== 'idle') return;
   if (!FEATURE_SIZES.includes(divisor)) return;
+  // A persistent stretch is already warping the grid; baking another on top
+  // would stack the two. Clear it first.
+  if (storeState().document.terrain.stretch) return;
   stretchPreview = divisor;
   setState({ stretchPreview: divisor });
   if (armed) scheduleDerive();
@@ -1262,9 +1292,13 @@ export function applyStretchPreview(): void {
 export function setStretch(divisor: FeatureSize): void {
   if (!state.grid || state.status !== 'idle') return;
   if (!FEATURE_SIZES.includes(divisor)) return;
-  if (storeState().document.terrain.stretch?.divisor === divisor) return;
+  const current = storeState().document.terrain.stretch;
+  const afterEdit = storeState().document.terrain.edits.length;
+  // Re-setting the same size on an unchanged log is a no-op; a new size, or
+  // edits made since, move the stretch to the end of the log again.
+  if (current?.divisor === divisor && (current.afterEdit ?? afterEdit) === afterEdit) return;
   storeState().update((document) => {
-    document.terrain.stretch = { divisor };
+    document.terrain.stretch = { divisor, afterEdit: document.terrain.edits.length };
   });
 }
 

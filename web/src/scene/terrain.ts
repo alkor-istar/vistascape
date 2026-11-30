@@ -39,11 +39,18 @@ export const FEATURE_SIZES: readonly FeatureSize[] = [1, 2, 4, 8];
 /**
  * A persistent Stretch parameter (`document.terrain.stretch`): the feature
  * size the Enhanced, non-destructive path warps the grid with at derive time.
- * The valley model stays live in `settings` (so changing it re-derives too),
- * and Classic ignores this field and keeps the destructive `stretch` edit.
+ * The valley model stays live in `settings` (so changing it re-derives too).
+ * It applies in Classic and Enhanced alike; while it is set the destructive
+ * Classic Stretch is refused (clear it first).
  */
 export interface StretchParams {
   divisor: FeatureSize;
+  /**
+   * How many entries of `terrain.edits` precede the stretch: it is replayed
+   * after those and before any later edit, so later edits are not warped again.
+   * Absent (older documents) = after every edit.
+   */
+  afterEdit?: number;
 }
 
 /**
