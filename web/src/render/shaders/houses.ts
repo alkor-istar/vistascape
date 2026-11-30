@@ -127,6 +127,9 @@ flat out vec3 vJitter;
 // **one view vector per house**, \`normalise(camera − (x, y, z + h/2))\`,
 // shared by every face — not the fragment's position.
 flat out vec3 vSpecNormal;
+// The face's geometric normal (rotated with the house), for the shadow bias:
+// a roof's fixed 45° specular normal would mis-scale it for other pitches.
+flat out vec3 vGeomNormal;
 flat out vec3 vViewDir;
 
 uint shadeAt(ivec2 c) {
@@ -240,6 +243,7 @@ void main() {
   float toCameraLength = length(toCamera);
   vViewDir = toCameraLength > 0.0 ? toCamera / toCameraLength : vec3(0.0, 0.0, 1.0);
   vSpecNormal = normalize(specNormal);
+  vGeomNormal = normalize(normal);
 
   vWorld = world;
   vUv = aUv;
@@ -273,6 +277,7 @@ flat in float vTexSlot;
 flat in vec3 vJitter;
 // O13: the face's specular normal and the house's one view vector.
 flat in vec3 vSpecNormal;
+flat in vec3 vGeomNormal;
 flat in vec3 vViewDir;
 
 uniform sampler2D uColorTable;
@@ -399,7 +404,7 @@ void main() {
   vec3 ambient = floor(m * uAmbient.rgb / 256.0);
   // The shadow map (SHADOW_MAPS) attenuates the direct terms only: ambient
   // stays, and the specular highlight is lost where the sun is blocked.
-  float shadow = shadowVisibility(vWorld, vSpecNormal);
+  float shadow = shadowVisibility(vWorld, vGeomNormal);
   vec3 diffuse = floor(m * vShade / 256.0) * uLight.rgb / 256.0 * shadow;
   vec3 specular = floor(uLight.rgb * spec / 65536.0) * shadow;
   vec3 v = ambient + diffuse + specular;

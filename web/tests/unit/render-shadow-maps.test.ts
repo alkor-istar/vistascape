@@ -47,11 +47,12 @@ import {
   SHADOW_DEPTH_FRAGMENT,
   SHADOW_SAMPLE_GLSL,
   TERRAIN_SHADOW_VERTEX,
+  TREE_SHADOW_FRAGMENT,
   TREE_SHADOW_VERTEX,
 } from '@/render/shaders/shadow';
 import { HOUSE_FRAGMENT, HOUSE_VERTEX } from '@/render/shaders/houses';
 import { TERRAIN_COLOR_FRAGMENT, TERRAIN_FRAGMENT } from '@/render/shaders/terrain';
-import { TREE_FRAGMENT } from '@/render/shaders/trees';
+import { TREE_FRAGMENT, TREE_VERTEX } from '@/render/shaders/trees';
 
 const BOX: ShadowBounds = { min: [-40, -30, -5], max: [60, 20, 70] };
 const SUN: Vec3 = normalize([0.4, 0.6, 0.7]);
@@ -382,7 +383,7 @@ describe('shadow shader source', () => {
       'shadowVisibility',
     );
     const house = preprocess(HOUSE_FRAGMENT, { SHADOW_MAPS: 1 });
-    expect(house).toContain('float shadow = shadowVisibility(vWorld, vSpecNormal);');
+    expect(house).toContain('float shadow = shadowVisibility(vWorld, vGeomNormal);');
     expect(house.split('\n').find((line) => line.includes('vec3 diffuse ='))).toContain('* shadow');
     expect(house.split('\n').find((line) => line.includes('vec3 specular ='))).toContain(
       '* shadow',
@@ -437,6 +438,28 @@ describe('shadow depth programs', () => {
     expect(SHADOW_DEPTH_FRAGMENT).toContain('void main() {}');
     // The lit vertex shaders are untouched variants of the same geometry.
     expect(HOUSE_VERTEX).toContain('aBase + local');
+  });
+
+  it('alpha-tests the textured billboard with the lit pass mip and class pick', () => {
+    expect(TREE_SHADOW_FRAGMENT).toContain('if (uBillboard > 0.5)');
+    expect(TREE_SHADOW_FRAGMENT).toContain('if (texel.a < 0.5) discard;');
+    expect(TREE_SHADOW_FRAGMENT).toContain('sampleTextureClass(int(entry.g)');
+    // The vertex stage computes the same mip as the lit vertex shader.
+    expect(TREE_SHADOW_VERTEX).toContain('billboardMip(aPos, aScale * uTreeSize)');
+    expect(TREE_SHADOW_VERTEX).toContain('vUv = aUv;');
+    expect(TREE_VERTEX).toContain('billboardMip(aPos, aScale * uTreeSize)');
+  });
+});
+
+describe('lit shader specular shadowing', () => {
+  it('attenuates the tree highlight by N.L and the shadow map', () => {
+    expect(TREE_FRAGMENT).toContain('step(0.0, dot(n, sun)) * shadowVisibility(vWorld, n)');
+    expect(TREE_FRAGMENT).toContain('spec * lit / 65536.0');
+  });
+
+  it('passes the geometric normal, not the fixed roof normal, to the house shadow bias', () => {
+    expect(HOUSE_FRAGMENT).toContain('shadowVisibility(vWorld, vGeomNormal)');
+    expect(HOUSE_FRAGMENT).not.toContain('shadowVisibility(vWorld, vSpecNormal)');
   });
 });
 
@@ -560,6 +583,40 @@ describe('shadow pass gate', () => {
     // The map is square at the final-render size.
     expect(allocations[0]![1][3]).toBe(SHADOW_MAP_FINAL);
     expect(allocations[0]![1][4]).toBe(SHADOW_MAP_FINAL);
+    renderer.dispose();
+  });
+
+  it('reuses the cached map on an unchanged frame and keeps one map per size', () => {
+    const fake = fakeGl();
+    const renderer = Renderer.create(fakeCanvas(fake.gl))!;
+    const terrain = grid(80, 80);
+    renderer.setScene(sceneWith(1), terrain, maps(terrain));
+    void fake.gl.FRAMEBUFFER_COMPLETE;
+    const features = resolveFeatures(true, { shadowMaps: true });
+    const clears = (from: number) =>
+      fake.calls.slice(from).filter(([name]) => name === 'clearDepth').length;
+
+    let start = fake.calls.length;
+    renderer.renderImage(320, 240, 'enhanced', { features });
+    expect(clears(start)).toBe(1);
+
+    // The same scene again (the next tile of a tiled render, a static frame):
+    // the depth pass is skipped and nothing is reallocated.
+    start = fake.calls.length;
+    renderer.renderImage(320, 240, 'enhanced', { features });
+    expect(clears(start)).toBe(0);
+    expect(depthAllocations(fake.gl, fake.calls.slice(start))).toHaveLength(0);
+
+    // A different sun invalidates it.
+    const base = sceneWith(1);
+    const moved = {
+      ...base,
+      settings: { ...base.settings, sun_azimuth: 120 },
+    } as unknown as SceneDocument;
+    renderer.setScene(moved, terrain, maps(terrain));
+    start = fake.calls.length;
+    renderer.renderImage(320, 240, 'enhanced', { features });
+    expect(clears(start)).toBe(1);
     renderer.dispose();
   });
 

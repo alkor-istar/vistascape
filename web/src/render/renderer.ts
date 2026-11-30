@@ -154,6 +154,7 @@ import {
   HOUSE_SHADOW_VERTEX,
   SHADOW_DEPTH_FRAGMENT,
   TERRAIN_SHADOW_VERTEX,
+  TREE_SHADOW_FRAGMENT,
   TREE_SHADOW_VERTEX,
 } from './shaders/shadow';
 import { currentFeatures, featureDefines, resolveFeatures, type FeatureFlags } from './features';
@@ -316,6 +317,14 @@ export interface RenderedImage {
   rgba: Uint8Array;
   /** True when `isCancelled` stopped the render before the last tile. */
   cancelled: boolean;
+}
+
+/** The frame's fitted shadow camera and its sampling parameters. */
+interface ShadowView {
+  viewProj: Mat4;
+  texel: number;
+  bias: number;
+  fit: [number, number, number];
 }
 
 /** What `renderImage` decided to draw (see `Renderer.renderPlan`). */
@@ -696,8 +705,13 @@ interface GpuResources {
   tiledClouds: DynamicColourMesh;
   trees: TreeRenderer;
   houses: HouseRenderer;
-  /** The direction-light depth map (Enhanced `shadowMaps`). */
+  /**
+   * The direction-light depth maps (Enhanced `shadowMaps`): one per target
+   * size, so switching between the preview and a final render never
+   * reallocates a texture and each keeps its own cached contents.
+   */
   shadow: ShadowMap;
+  shadowFinal: ShadowMap;
   /** The Image screen's background/foreground overlays. */
   background: Texture2D;
   foreground: Texture2D;
@@ -733,6 +747,7 @@ function createResources(gl: WebGL2RenderingContext): GpuResources {
     trees: new TreeRenderer(gl),
     houses: new HouseRenderer(gl),
     shadow: new ShadowMap(gl),
+    shadowFinal: new ShadowMap(gl),
     background: new Texture2D(gl),
     foreground: new Texture2D(gl),
     imageQuad: new ImageQuad(gl),
@@ -846,12 +861,17 @@ export class Renderer {
    * the pass did not run (the flag off, Shadows 0, no grid, a refused depth
    * texture). The lit passes bind the sampler only when this is set.
    */
-  private shadowView: {
-    viewProj: Mat4;
-    texel: number;
-    bias: number;
-    fit: [number, number, number];
-  } | null = null;
+  private shadowView: ShadowView | null = null;
+  /** The map `shadowView` was drawn into (preview and final have their own). */
+  private activeShadow: ShadowMap | null = null;
+  /**
+   * What each map currently holds: the key of the inputs it was drawn from and
+   * the view it produced. A static preview frame, or the next tile of a tiled
+   * final render, finds its key unchanged and skips the whole depth pass.
+   */
+  private readonly shadowCache = new WeakMap<ShadowMap, { key: string; view: ShadowView }>();
+  private readonly identities = new WeakMap<object, number>();
+  private nextIdentity = 1;
   /** Set after a context loss; every draw is a no-op until restored. */
   private suspended = false;
   private disposed = false;
@@ -941,6 +961,7 @@ export class Renderer {
     this.lastTemplateKey = '';
     this.lastHouseTemplateKey = '';
     this.shadowView = null;
+    this.activeShadow = null;
     // The preview's detail mesh lives in the lost GPU context too.
     this.cancelPreviewDetail();
     this.previewDetailKey = '';
@@ -2807,7 +2828,8 @@ export class Renderer {
     const grid = this.grid;
     if (!grid) return null;
     const size = shadowMapSize(request.target);
-    if (!gpu.shadow.ensure(size)) return null;
+    const shadow = request.target === 'final' ? gpu.shadowFinal : gpu.shadow;
+    if (!shadow.ensure(size)) return null;
     const camera = scene.document.settings.camera_position as Vec3;
     const bounds = terrainShadowBounds({
       width: grid.width,
@@ -2843,11 +2865,24 @@ export class Renderer {
   ): void {
     const gl = this.gl;
     const { fitted, size } = plan;
-    const shadow = gpu.shadow;
+    const shadow = request.target === 'final' ? gpu.shadowFinal : gpu.shadow;
     const camera = scene.document.settings.camera_position as Vec3;
     // The light's own frustum: casters behind the camera but inside the map
     // must still be drawn.
     const planes = frustumPlanes(fitted.viewProj);
+
+    // The map is a pure function of the sun, the fit, the terrain/object data
+    // and the tree LOD inputs, so a frame that changes none of them (a static
+    // preview, every tile of a tiled final render) reuses it as drawn.
+    const treeParams = this.treeDrawParams(scene, request, maxdim);
+    const houseParams = this.houseDrawParams(scene);
+    const cacheKey = this.shadowCacheKey(scene, size, fitted.viewProj, treeParams, houseParams);
+    const cached = this.shadowCache.get(shadow);
+    if (cached && cached.key === cacheKey) {
+      this.shadowView = cached.view;
+      this.activeShadow = shadow;
+      return;
+    }
 
     shadow.begin();
     gl.disable(gl.SCISSOR_TEST);
@@ -2859,9 +2894,9 @@ export class Renderer {
     gl.clearDepth(1);
     gl.clear(gl.DEPTH_BUFFER_BIT);
 
-    // Terrain: the coarse chunk mesh, at the frame's usual cells. A final
-    // render uses the full sample rate; the preview's smaller map cannot show
-    // the difference one step coarser makes.
+    // Terrain: a final render casts from the 7.5 m fine mesh; the preview's
+    // smaller map cannot show the difference, so it uses the 15 m mesh (a
+    // quarter of the triangles).
     const terrain = gpu.programs.get(
       'terrain-depth',
       TERRAIN_SHADOW_VERTEX,
@@ -2873,34 +2908,41 @@ export class Renderer {
     gl.uniform1f(terrain.uniform('uHeightScale'), scene.verticalScale);
     this.bindTiled(terrain, gpu.heights, 0, 'uHeights');
     const mesh = gpu.mesh;
-    // The 4x-per-cell fine mesh (7.5 m facets), not the coarse 30 m chunk
+    // The fine mesh (7.5 m facets at 4x per cell), not the coarse 30 m chunk
     // mesh: the lit terrain is the adaptive detail mesh, and a 30 m caster is
     // far enough from it that clearing the acne needs a bias as large as the
     // real shadows. The fine mesh follows the same bilinear heightfield.
     mesh.bindFine(terrain);
     const origin = terrain.uniform('uChunkOrigin');
+    const casterStep = request.target === 'final' ? 4 : 2;
     for (const index of this.visibleChunks(mesh, scene, camera, planes)) {
       const chunk = mesh.chunks[index]!;
       gl.uniform2f(origin, chunk.col0, chunk.row0);
-      mesh.drawChunkFine(4);
+      mesh.drawChunkFine(casterStep);
     }
     gl.bindVertexArray(null);
 
     // Trees: the depth program reads the same instance attributes as the lit
-    // one, so `draw` prepares the buffers and `drawUploaded` draws them.
+    // one, so `draw` prepares the buffers and `drawUploaded` draws them. The
+    // cull uses the *light* frustum: a tree just off-screen on the sun side
+    // still shadows visible ground. The lit pass later culls with the camera
+    // frustum (a different frame key), so it re-prepares its own buffers.
     const trees = scene.trees;
     if (trees && trees.count > 0 && scene.treeTemplates) {
       const program = gpu.programs.get(
         'trees-depth',
         TREE_SHADOW_VERTEX,
-        SHADOW_DEPTH_FRAGMENT,
+        TREE_SHADOW_FRAGMENT,
         programDefines(request),
       );
       program.use();
       gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, fitted.viewProj);
       const heading = (scene.document.settings.heading * Math.PI) / 180;
       gl.uniform2f(program.uniform('uBillboardRight'), Math.cos(heading), Math.sin(heading));
-      const params = this.treeDrawParams(scene, request, maxdim);
+      gl.uniform2f(program.uniform('uTreeLod'), scene.treeDraw.focal, scene.treeDraw.maxdim);
+      // The billboards' alpha test samples the lit pass's texture arrays.
+      this.bindTextureArrays(gpu, program, TREE_TEXTURE_UNIT);
+      const params: TreeDrawParams = { ...treeParams, planes };
       gpu.trees.draw(program, trees, params, { skipDraw: true });
       gpu.trees.drawUploaded(program, params);
       gl.bindVertexArray(null);
@@ -2918,7 +2960,7 @@ export class Renderer {
       );
       program.use();
       gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, fitted.viewProj);
-      const params = this.houseDrawParams(scene);
+      const params: HouseDrawParams = { ...houseParams, planes };
       gpu.houses.draw(program, houses, params, { skipDraw: true });
       gpu.houses.drawUploaded(program);
       gl.bindVertexArray(null);
@@ -2938,6 +2980,55 @@ export class Renderer {
       bias,
       fit: [fitted.halfSize, span / 2, fitted.texelSize],
     };
+    this.activeShadow = shadow;
+    this.shadowCache.set(shadow, { key: cacheKey, view: this.shadowView });
+  }
+
+  /** A stable small id for a GPU-side input object (reference identity). */
+  private identityOf(value: object | null): number {
+    if (!value) return 0;
+    let id = this.identities.get(value);
+    if (id === undefined) {
+      id = this.nextIdentity;
+      this.nextIdentity += 1;
+      this.identities.set(value, id);
+    }
+    return id;
+  }
+
+  /**
+   * Everything the depth map's contents depend on. The light camera (which
+   * carries the sun and the fitted region), the terrain data and spacing, the
+   * placed objects and their templates and textures, and the inputs of the
+   * tree LOD (camera, lens, sizes, billboards) that choose each tree's mesh.
+   */
+  private shadowCacheKey(
+    scene: SceneSnapshot,
+    size: number,
+    viewProj: Mat4,
+    trees: TreeDrawParams,
+    houses: HouseDrawParams,
+  ): string {
+    const { planes: _treePlanes, cellVisible: _mask, ...treeKey } = trees;
+    const { planes: _housePlanes, ...houseKey } = houses;
+    return JSON.stringify([
+      size,
+      Array.from(viewProj),
+      this.identityOf(this.grid),
+      this.identityOf(scene.trees),
+      this.identityOf(scene.houses),
+      this.identityOf(this.lastTextures),
+      this.lastTemplateKey,
+      this.lastHouseTemplateKey,
+      scene.dx,
+      scene.dy,
+      scene.verticalScale,
+      scene.renderRange,
+      scene.bbox,
+      scene.document.settings.heading,
+      { ...treeKey, billboards: trees.billboards.map((b) => (b ? [b.width, b.height] : null)) },
+      houseKey,
+    ]);
   }
 
   /**
@@ -3063,7 +3154,7 @@ export class Renderer {
     if (!shadow || !gpu) return;
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE0 + SHADOW_TEXTURE_UNIT);
-    gl.bindTexture(gl.TEXTURE_2D, gpu.shadow.texture);
+    gl.bindTexture(gl.TEXTURE_2D, (this.activeShadow ?? gpu.shadow).texture);
     gl.uniform1i(program.uniform('uShadowMap'), SHADOW_TEXTURE_UNIT);
     gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, shadow.viewProj);
     gl.uniform2f(program.uniform('uShadowTexel'), shadow.texel, shadow.texel);
