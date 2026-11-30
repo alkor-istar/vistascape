@@ -59,6 +59,9 @@ const IMPLEMENTED: EnhancedFeatureId[] = [
   'waterReflection',
   'cloudDetail',
   'continuousLod',
+  'nonDestructiveStretch',
+  'poissonTrees',
+  'starCatalogue',
 ];
 
 afterEach(() => {
@@ -74,9 +77,6 @@ describe('resolveFeatures', () => {
         .map(([id]) => id)
         .sort(),
     ).toEqual([...IMPLEMENTED].sort());
-    expect(DEFAULT_ENHANCED_FEATURES.nonDestructiveStretch).toBe(false);
-    expect(DEFAULT_ENHANCED_FEATURES.poissonTrees).toBe(false);
-    expect(DEFAULT_ENHANCED_FEATURES.starCatalogue).toBe(false);
     expect(resolveFeatures(true)).toEqual(DEFAULT_ENHANCED_FEATURES);
   });
 
@@ -86,8 +86,8 @@ describe('resolveFeatures', () => {
   });
 
   it('applies per-feature overrides on top of the defaults', () => {
-    const features = resolveFeatures(true, { starCatalogue: true, continuousLod: false });
-    expect(features.starCatalogue).toBe(true);
+    const features = resolveFeatures(true, { starCatalogue: false, continuousLod: false });
+    expect(features.starCatalogue).toBe(false);
     expect(features.continuousLod).toBe(false);
     // The landed defaults are not reset by an override.
     expect(features.toneMapping).toBe(true);
@@ -109,13 +109,14 @@ describe('featureDefines', () => {
     );
     expect(defines.WATER_REFLECTION).toBe(1);
     expect(defines.STAR_CATALOGUE).toBe(1);
-    // The landed features are on by default; unimplemented ones stay 0.
+    // Every landed feature is on by default in Enhanced.
     expect(defines.SHADOW_MAPS).toBe(1);
     expect(defines.TONE_MAPPING).toBe(1);
     expect(defines.AERIAL_PERSPECTIVE).toBe(1);
     expect(defines.CLOUD_DETAIL).toBe(1);
     expect(defines.CONTINUOUS_LOD).toBe(1);
-    expect(defines.NONDESTRUCTIVE_STRETCH).toBe(0);
+    expect(defines.NONDESTRUCTIVE_STRETCH).toBe(1);
+    expect(defines.POISSON_TREES).toBe(1);
   });
 
   it('is all zero when Enhanced is off', () => {

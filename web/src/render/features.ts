@@ -47,9 +47,9 @@ export const DEFAULT_ENHANCED_FEATURES: Readonly<FeatureFlags> = Object.freeze({
   waterReflection: true,
   cloudDetail: true,
   continuousLod: true,
-  nonDestructiveStretch: false,
-  poissonTrees: false,
-  starCatalogue: false,
+  nonDestructiveStretch: true,
+  poissonTrees: true,
+  starCatalogue: true,
 });
 
 /** The GLSL define each flag compiles as. Stable: feature shaders use these. */

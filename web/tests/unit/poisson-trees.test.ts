@@ -3,9 +3,8 @@
  * `POISSON_TREES` wiring.
  *
  * The kernel replacement is only active when the flag reaches `TreeParams`.
- * The flag still defaults off (that flip belongs to the feature's landing
- * commit), so the tests force it with `resolveFeatures(true, { poissonTrees:
- * true })` exactly as the feature preview does.
+ * The flag is on by default in Enhanced, and the tests can force it either way
+ * with `resolveFeatures(true, { poissonTrees: ... })`.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -23,15 +22,13 @@ afterEach(() => {
 });
 
 describe('Poisson tree parameter wiring', () => {
-  it('stays off while the feature flag is pending', () => {
+  it('is on by default in Enhanced', () => {
     const document = createDefaultDocument();
     // Enhanced off (the default setting).
     expect(treeParams(document, GRID).poisson).toBe(false);
-    // Enhanced on, but this feature's default is still false: the branch does
-    // not flip the table.
     setFeatureSettings({ enhanced: true });
-    expect(DEFAULT_ENHANCED_FEATURES.poissonTrees).toBe(false);
-    expect(treeParams(document, GRID).poisson).toBe(false);
+    expect(DEFAULT_ENHANCED_FEATURES.poissonTrees).toBe(true);
+    expect(treeParams(document, GRID).poisson).toBe(true);
   });
 
   it('passes a forced flag through to the kernel params', () => {
@@ -70,7 +67,10 @@ describe('Poisson tree parameter wiring', () => {
     expect(treeLayerKey(poisson, 0)).not.toBe(treeLayerKey(classic, 0));
     // The templates and stamp do not read the placement switch.
     expect(treeLayerKey(treeParams(document, GRID), 0)).toBe(
-      treeLayerKey(treeParams(document, GRID, undefined, resolveFeatures(true)), 0),
+      treeLayerKey(
+        treeParams(document, GRID, undefined, resolveFeatures(true, { poissonTrees: false })),
+        0,
+      ),
     );
   });
 });
