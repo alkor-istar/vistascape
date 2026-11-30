@@ -15,6 +15,7 @@ import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { DEFAULT_FEATURE_SETTINGS, setFeatureSettings } from '@/app/featureSettings';
 import { CreationScreen } from '@/screens/CreationScreen';
 import { createDefaultDocument } from '@/scene/document';
 import {
@@ -33,6 +34,7 @@ const settings = () => useSceneStore.getState().document.settings;
 const pastLength = () => useSceneStore.getState().past.length;
 
 afterEach(() => {
+  setFeatureSettings(DEFAULT_FEATURE_SETTINGS);
   useSceneStore.getState().replaceDocument(createDefaultDocument());
   resetTerrainRuntime();
   resetTerrainBrush();
@@ -88,6 +90,7 @@ describe('Creation screen size mode (T14)', () => {
   });
 
   it('treats the experimental OhMyGod tier as a size pick too', async () => {
+    setFeatureSettings({ experimental: true });
     const user = userEvent.setup();
     renderWithTheme(<CreationScreen />);
 

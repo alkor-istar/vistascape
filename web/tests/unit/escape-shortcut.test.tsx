@@ -154,8 +154,11 @@ describe('the App Escape shortcut', { timeout: 20000 }, () => {
   it('does not cancel while a number field reverts its draft', async () => {
     renderWithTheme(<App />);
     await screen.findByRole('menubar');
-    const field = screen.getAllByRole('spinbutton')[0]!;
     const user = userEvent.setup();
+    // Open a section with enabled fields (the worker is absent in unit tests,
+    // so the Creation controls are disabled).
+    await user.click(screen.getByRole('button', { name: 'Mountains' }));
+    const field = screen.getByRole('spinbutton', { name: 'Tree line' });
     await user.click(field);
     await user.keyboard('9{Escape}');
     expect(cancelGeneration).not.toHaveBeenCalled();

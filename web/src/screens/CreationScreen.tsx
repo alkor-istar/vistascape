@@ -1,5 +1,7 @@
+import { useEffect } from 'react';
 import styled from 'styled-components';
 
+import { useFeatureSettings } from '@/app/featureSettings';
 import { Button, Field, SelectField, Stack, Toggle } from '@/app/ui';
 import {
   LANDSCAPE_SIZE_AUTOMATIC,
@@ -62,7 +64,20 @@ const SIZE_MODE_OPTIONS: readonly { value: LandscapeSizeMode; label: string }[] 
  */
 export function CreationScreen() {
   const session = useTerrainRuntime();
+  const features = useFeatureSettings();
   const busy = session.status !== 'idle';
+  // The OhMyGod tier is experimental and hidden whenever the setting is off
+  // (File ▸ Settings…).
+  const showOhMyGod = features.experimental;
+
+  // Turning the setting off while OhMyGod is selected must not leave the hidden
+  // tier in the draft (the size dropdown has no option for it): fall back to
+  // Mega, the tier below it.
+  useEffect(() => {
+    if (!features.experimental && session.draft.size === 'ohmygod') {
+      updateSource({ size: 'mega' });
+    }
+  }, [features.experimental, session.draft.size]);
   // A document setting, not a draft field: a loaded scene's mode shows here
   // and every change is one undoable step.
   const sizeMode = useSceneStore((store) =>
@@ -114,12 +129,14 @@ export function CreationScreen() {
             disabled={busy}
             ariaLabel="Landscape size"
           />
-          <Toggle
-            checked={session.draft.size === 'ohmygod'}
-            onChange={(checked) => pickSize(checked ? 'ohmygod' : 'mega')}
-            label="OhMyGod 4098² (experimental, ~34 MB)"
-            disabled={busy}
-          />
+          {showOhMyGod ? (
+            <Toggle
+              checked={session.draft.size === 'ohmygod'}
+              onChange={(checked) => pickSize(checked ? 'ohmygod' : 'mega')}
+              label="OhMyGod 4098² (experimental, ~34 MB)"
+              disabled={busy}
+            />
+          ) : null}
         </Field>
 
         <Field

@@ -74,8 +74,9 @@ describe('screen registry', () => {
     }
   });
 
-  it('starts on a grouped screen', () => {
+  it('starts on Terrain ▸ Creation', () => {
+    expect(defaultScreenId).toBe('creation');
+    expect(screenGroups[0]?.screens[0]).toBe(defaultScreenId);
     expect(isGroupedScreen(defaultScreenId)).toBe(true);
-    expect(screenGroups.some((group) => group.screens.includes(defaultScreenId))).toBe(true);
   });
 });

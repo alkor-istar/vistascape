@@ -93,7 +93,7 @@ export const screenGroups: readonly ScreenGroup[] = [
 /** Every screen that appears as an accordion section, in page order. */
 export const groupedScreenIds: readonly ScreenId[] = screenGroups.flatMap((group) => group.screens);
 
-export const defaultScreenId: ScreenId = 'camera';
+export const defaultScreenId: ScreenId = 'creation';
 
 export function isGroupedScreen(id: ScreenId): boolean {
   return groupedScreenIds.includes(id);

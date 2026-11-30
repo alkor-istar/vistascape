@@ -146,6 +146,10 @@ export const menuDefinitions: readonly MenuDefinition[] = [
       action('Save Color Scheme…', 'save-scheme'),
       action('Run Script…', 'run-script'),
       separator,
+      // App-level feature switches (experimental / enhanced options). They are
+      // preferences, not part of the scene, so they live outside undo/save.
+      action('Settings…', 'settings'),
+      separator,
       // Alt-X is the renderer's only accelerator. The browser cannot close the
       // tab reliably, so the action closes the session instead. The menu shows
       // the accelerator from the shortcut registry (S2), not from a hardcoded

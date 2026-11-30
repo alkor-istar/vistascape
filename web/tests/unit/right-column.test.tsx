@@ -27,7 +27,7 @@ function renderLandscape(onScreenChange = vi.fn()) {
 }
 
 describe('RightColumn', () => {
-  it('stacks the group screens as open sections in page order', () => {
+  it('stacks the group screens as sections in page order, with only the first open', () => {
     renderLandscape();
 
     const labels = landscape.screens.map((id) =>
@@ -35,32 +35,32 @@ describe('RightColumn', () => {
     );
     expect(labels.map((header) => header.textContent)).toEqual([
       '▾Tree',
-      '▾Texture',
-      '▾Light',
-      '▾Sky',
-      '▾Objects',
+      '▸Texture',
+      '▸Light',
+      '▸Sky',
+      '▸Objects',
     ]);
-    for (const header of labels) expect(header).toHaveAttribute('aria-expanded', 'true');
+    expect(labels[0]).toHaveAttribute('aria-expanded', 'true');
+    for (const header of labels.slice(1)) {
+      expect(header).toHaveAttribute('aria-expanded', 'false');
+    }
     expect(labels[0]!.closest('section')).toHaveAttribute('aria-current', 'true');
   });
 
-  it('collapses one section without closing the others', async () => {
+  it('expands and collapses sections independently', async () => {
     const user = userEvent.setup();
     const onScreenChange = renderLandscape();
     const tree = screen.getByRole('button', { name: 'Tree' });
     const texture = screen.getByRole('button', { name: 'Texture' });
 
+    await user.click(texture);
+    expect(texture).toHaveAttribute('aria-expanded', 'true');
+    expect(tree).toHaveAttribute('aria-expanded', 'true');
+    // Opening a section makes it the current one.
+    expect(onScreenChange).toHaveBeenCalledWith('texture');
+
     await user.click(tree);
     expect(tree).toHaveAttribute('aria-expanded', 'false');
     expect(texture).toHaveAttribute('aria-expanded', 'true');
-    // Closing the current section does not move the Window-menu target.
-    expect(onScreenChange).not.toHaveBeenCalled();
-
-    await user.click(texture);
-    expect(texture).toHaveAttribute('aria-expanded', 'false');
-    await user.click(texture);
-    expect(texture).toHaveAttribute('aria-expanded', 'true');
-    // Opening a section makes it the current one.
-    expect(onScreenChange).toHaveBeenCalledWith('texture');
   });
 });

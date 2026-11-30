@@ -1,0 +1,124 @@
+/**
+ * File ▸ Settings… — app-level feature switches.
+ *
+ * Experimental gates the OhMyGod landscape tier (hidden by default); Enhanced
+ * is reserved for the Enhanced feature set and changes no UI yet.
+ */
+import { act, cleanup, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { SettingsDialog } from '@/app/SettingsDialog';
+import {
+  DEFAULT_FEATURE_SETTINGS,
+  getFeatureSettings,
+  setFeatureSettings,
+  subscribeFeatureSettings,
+} from '@/app/featureSettings';
+import { CreationScreen } from '@/screens/CreationScreen';
+import { createDefaultDocument } from '@/scene/document';
+import { useSceneStore } from '@/scene/store';
+import { resetTerrainRuntime } from '@/scene/terrainRuntime';
+
+import { renderWithTheme } from './helpers';
+
+const STORAGE_KEY = 'vistascape.feature-settings';
+const OH_MY_GOD = 'OhMyGod 4098² (experimental, ~34 MB)';
+
+afterEach(() => {
+  cleanup();
+  setFeatureSettings(DEFAULT_FEATURE_SETTINGS);
+  globalThis.localStorage?.removeItem(STORAGE_KEY);
+  useSceneStore.getState().replaceDocument(createDefaultDocument());
+  resetTerrainRuntime();
+});
+
+describe('feature settings store', () => {
+  it('starts with both switches off', () => {
+    expect(getFeatureSettings()).toEqual({ experimental: false, enhanced: false });
+  });
+
+  it('persists each switch to localStorage and notifies subscribers', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeFeatureSettings(listener);
+
+    setFeatureSettings({ experimental: true });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(getFeatureSettings()).toEqual({ experimental: true, enhanced: false });
+    expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({
+      experimental: true,
+      enhanced: false,
+    });
+
+    setFeatureSettings({ enhanced: true });
+    expect(getFeatureSettings()).toEqual({ experimental: true, enhanced: true });
+    expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({
+      experimental: true,
+      enhanced: true,
+    });
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    // An unchanged write notifies nobody.
+    setFeatureSettings({ enhanced: true });
+    expect(listener).toHaveBeenCalledTimes(2);
+    unsubscribe();
+  });
+});
+
+describe('Settings dialog', () => {
+  it('shows both switches off and turns them on independently', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<SettingsDialog open onClose={() => undefined} />);
+
+    const experimental = screen.getByRole('checkbox', {
+      name: 'Enable experimental features',
+    });
+    const enhanced = screen.getByRole('checkbox', { name: 'Enable enhanced features' });
+    expect(experimental).not.toBeChecked();
+    expect(enhanced).not.toBeChecked();
+
+    await user.click(experimental);
+    expect(experimental).toBeChecked();
+    expect(enhanced).not.toBeChecked();
+    expect(getFeatureSettings()).toEqual({ experimental: true, enhanced: false });
+
+    await user.click(enhanced);
+    expect(getFeatureSettings()).toEqual({ experimental: true, enhanced: true });
+  });
+
+  it('lists no enhanced options yet', () => {
+    renderWithTheme(<SettingsDialog open onClose={() => undefined} />);
+    expect(screen.getByText(/No enhanced options exist yet/)).toBeInTheDocument();
+  });
+});
+
+describe('Creation screen experimental tier', () => {
+  it('hides OhMyGod until experimental features are enabled', () => {
+    renderWithTheme(<CreationScreen />);
+    expect(screen.queryByLabelText(OH_MY_GOD)).toBeNull();
+    // The ordinary tiers stay available.
+    expect(screen.getByLabelText('Landscape size')).toHaveTextContent('Small 258×258');
+
+    act(() => setFeatureSettings({ experimental: true }));
+    expect(screen.getByLabelText(OH_MY_GOD)).toBeInTheDocument();
+
+    act(() => setFeatureSettings({ experimental: false }));
+    expect(screen.queryByLabelText(OH_MY_GOD)).toBeNull();
+  });
+
+  it('hides OhMyGod and falls back to Mega when the switch is turned off', async () => {
+    setFeatureSettings({ experimental: true });
+    const user = userEvent.setup();
+    renderWithTheme(<CreationScreen />);
+
+    await user.click(screen.getByLabelText(OH_MY_GOD));
+    expect(screen.getByLabelText(OH_MY_GOD)).toBeChecked();
+
+    act(() => setFeatureSettings({ experimental: false }));
+
+    // The tier is not merely hidden from the toggle: it also leaves the draft,
+    // so the size dropdown cannot show an option it does not offer.
+    expect(screen.queryByLabelText(OH_MY_GOD)).toBeNull();
+    expect(screen.getByLabelText('Landscape size')).toHaveTextContent('Mega 2050×2050');
+  });
+});

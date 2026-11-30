@@ -37,7 +37,20 @@ progress bar and can be stopped with **Escape**.
 | File ▸ Save Elevations Only… | Write the grid and header without colours, maps, clouds, textures or path. |
 | File ▸ Load/Save Color Scheme… | Read or write a legacy `.SCM` colour and attribute table. |
 | File ▸ Run Script… | Run a legacy `.SCR` command script. |
+| File ▸ Settings… | Enable experimental and enhanced feature switches. |
 | File ▸ Exit | Close the session and return to the gallery. |
+
+### Settings
+
+**File ▸ Settings…** holds two app-level switches. They are preferences, not
+scene data: they are stored in the browser, apply to every landscape and are
+not saved in a scene file or recorded in undo history.
+
+- **Experimental** reveals unfinished options that may be slow or use a lot of
+  memory. Today it adds the **OhMyGod 4098²** landscape size on the Creation
+  screen; with the switch off, that tier is hidden.
+- **Enhanced** reserves the Enhanced feature set. No enhanced options exist
+  yet, so it currently changes nothing.
 
 The legacy formats are read and written for interoperability. See
 [compatibility.md](compatibility.md) and the format specifications under

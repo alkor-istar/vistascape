@@ -20,7 +20,20 @@ const Scroller = styled(TabBody)`
   flex: 1 1 auto;
   height: auto;
   gap: 0;
-  padding: 0;
+  padding: 4px 0 0;
+  overflow: hidden;
+`;
+
+/**
+ * The actual scrolling viewport. The pad above stays on the non-scrolling
+ * frame, so switching tabs (which scrolls the active section into view) cannot
+ * pull the first accordion button up against the tab strip.
+ */
+const ScrollArea = styled.div`
+  ${stackCss}
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0;
   overflow-x: hidden;
   overflow-y: auto;
 `;
@@ -40,17 +53,22 @@ export interface RightColumnProps {
 }
 
 interface SectionsState {
-  /** Sections the user has closed; everything else starts open. */
+  /** Sections the user has closed; each group's first section starts open. */
   collapsed: ReadonlySet<ScreenId>;
   /** The active section the state was last reconciled with. */
   active: ScreenId;
 }
 
+/** Every group starts with only its first section expanded. */
+const INITIAL_COLLAPSED: ReadonlySet<ScreenId> = new Set(
+  screenGroups.flatMap((entry) => entry.screens.slice(1)),
+);
+
 /**
  * Right column: the renderer's 18 Select-panel screens, grouped into three
- * page tabs (port-plan §6). Within a page every screen is an accordion section,
- * all open by default, so Tree, Texture, Light, Sky and Objects read as one
- * stacked page rather than five sub-tabs.
+ * page tabs (port-plan §6). Within a page every screen is an accordion section;
+ * the group's first section starts open and the rest start collapsed, so the
+ * page does not open as a long wall of controls.
  */
 export function RightColumn({
   group,
@@ -58,9 +76,9 @@ export function RightColumn({
   onGroupChange,
   onScreenChange,
 }: RightColumnProps) {
-  // All sections start open; closing one leaves the rest in place.
+  // Only each group's first section starts open; the user expands the rest.
   const [sections, setSections] = useState<SectionsState>(() => ({
-    collapsed: new Set<ScreenId>(),
+    collapsed: INITIAL_COLLAPSED,
     active: activeScreenId,
   }));
 
@@ -105,27 +123,29 @@ export function RightColumn({
       </GroupTabs>
 
       <Scroller data-testid="screen-sections">
-        {group.screens.length === 0 ? (
-          <Empty>No screens in this group.</Empty>
-        ) : (
-          group.screens.map((id) => {
-            const Screen = screenDefinitions[id].component;
-            return (
-              <Accordion
-                key={id}
-                id={`screen-section-${id}`}
-                title={screenDefinitions[id].label}
-                open={!sections.collapsed.has(id)}
-                active={id === activeScreenId}
-                flush
-                data-screen-id={id}
-                onOpenChange={(open) => setOpen(id, open)}
-              >
-                <Screen />
-              </Accordion>
-            );
-          })
-        )}
+        <ScrollArea>
+          {group.screens.length === 0 ? (
+            <Empty>No screens in this group.</Empty>
+          ) : (
+            group.screens.map((id) => {
+              const Screen = screenDefinitions[id].component;
+              return (
+                <Accordion
+                  key={id}
+                  id={`screen-section-${id}`}
+                  title={screenDefinitions[id].label}
+                  open={!sections.collapsed.has(id)}
+                  active={id === activeScreenId}
+                  flush
+                  data-screen-id={id}
+                  onOpenChange={(open) => setOpen(id, open)}
+                >
+                  <Screen />
+                </Accordion>
+              );
+            })
+          )}
+        </ScrollArea>
       </Scroller>
     </Stack>
   );

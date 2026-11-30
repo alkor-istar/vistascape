@@ -26,6 +26,7 @@ describe('menu bar', () => {
       'Export',
       'Load Color Scheme…',
       'Save Color Scheme…',
+      'Settings…',
       'VistaScape Scene (.V4S)…',
       'Exit',
     ]) {
@@ -41,6 +42,11 @@ describe('menu bar', () => {
     const first = file?.items[0];
     expect(first?.kind === 'item' ? first.action : undefined).toBe('new-scene');
     expect(JSON.stringify(file?.items)).toContain('"label":"New Landscape","action":"new-scene"');
+  });
+
+  it('wires File ▸ Settings to the app-level feature switches', () => {
+    const file = menuDefinitions.find((menu) => menu.id === 'file');
+    expect(JSON.stringify(file?.items)).toContain('"label":"Settings…","action":"settings"');
   });
 
   it('wires File ▸ Save Elevations Only (T8)', () => {

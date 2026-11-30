@@ -13,6 +13,7 @@ import { RenderProgressDialog } from '@/app/RenderProgress';
 import { RunScriptDialog } from '@/app/RunScriptDialog';
 import { SceneSession } from '@/app/SceneSession';
 import { ScriptPauseDialog } from '@/app/ScriptPauseDialog';
+import { SettingsDialog } from '@/app/SettingsDialog';
 import { UnsavedChangesDialog } from '@/app/UnsavedChangesDialog';
 import { markTestBridgeReady } from '@/app/testMode';
 import { useBeforeUnloadPrompt } from '@/app/useBeforeUnloadPrompt';
@@ -162,6 +163,8 @@ export function App() {
   const [helpDialog, setHelpDialog] = useState<HelpDialogId | null>(null);
   // File ▸ Run Script…: the script picker plus the `-o` output controls (F9).
   const [runScriptOpen, setRunScriptOpen] = useState(false);
+  // File ▸ Settings…: the app-level feature switches.
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // Window ▸ Topographic Map / 3D View / … focus request; the effect below
   // runs after the drawer (or Image window) it may ask for has mounted.
   const [focusRequest, setFocusRequest] = useState<{
@@ -533,7 +536,14 @@ export function App() {
   const handleMenuAction = useCallback(
     (id: string, modifiers?: { shiftKey?: boolean }) => {
       const actions: Record<string, () => Promise<void>> = {
-        'new-scene': file.newScene,
+        // After a reset the workspace opens on Terrain ▸ Creation, like a
+        // fresh start. A cancelled New (an unsaved-changes answer) leaves the
+        // current section alone because no load took place.
+        'new-scene': async () => {
+          const loads = useSceneStore.getState().loads;
+          await file.newScene();
+          if (useSceneStore.getState().loads !== loads) selectScreen(defaultScreenId);
+        },
         'open-landscape': file.openLandscape,
         'open-region': file.openRegion,
         'save-landscape': file.saveLandscape,
@@ -543,6 +553,8 @@ export function App() {
         'save-scheme': file.saveColourScheme,
         // The dialog owns the script picker and the `-o` frame output (F9).
         'run-script': async () => setRunScriptOpen(true),
+        // Feature switches are preferences (localStorage), not scene edits.
+        settings: async () => setSettingsOpen(true),
         // File ▸ Exit: closes the session (see `requestExit`).
         exit: async () => requestExit(),
         'import-esri-ascii': async () => file.importHeightData('esri-ascii'),
@@ -607,6 +619,7 @@ export function App() {
       loadImage,
       requestExit,
       saveImage,
+      selectScreen,
     ],
   );
 
@@ -762,6 +775,7 @@ export function App() {
                     void file.runScriptFile(request);
                   }}
                 />
+                <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
                 <RenderProgressDialog
                   open={rendering}
                   progress={renderProgress}

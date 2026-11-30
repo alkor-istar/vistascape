@@ -10,6 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '@/app/App';
 import { HelpDialogs } from '@/app/HelpDialogs';
+import {
+  DEFAULT_FEATURE_SETTINGS,
+  getFeatureSettings,
+  setFeatureSettings,
+} from '@/app/featureSettings';
 import { PORT_HINTS } from '@/app/helpContent';
 import { SHORTCUTS } from '@/app/shortcuts';
 import { clearAutosave, loadAutosave, loadRestorePromptDisabled } from '@/io/autosave';
@@ -50,6 +55,15 @@ vi.mock('@/io/autosave', async (importOriginal) => {
   };
 });
 
+/** The screen id of the section the Window menu currently points at. */
+function currentSection(): string | null {
+  return (
+    globalThis.document
+      .querySelector('section[aria-current="true"]')
+      ?.getAttribute('data-screen-id') ?? null
+  );
+}
+
 /** Open a top-level menu and click one of its leaves by label. */
 async function choose(menuLabel: string, itemLabel: string): Promise<void> {
   const user = userEvent.setup();
@@ -59,6 +73,7 @@ async function choose(menuLabel: string, itemLabel: string): Promise<void> {
 }
 
 beforeEach(() => {
+  setFeatureSettings(DEFAULT_FEATURE_SETTINGS);
   useSceneStore.getState().replaceDocument(createDefaultDocument());
   setSceneBlobStore(new MemoryBlobStore());
   vi.mocked(loadAutosave).mockResolvedValue(null);
@@ -67,38 +82,39 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setFeatureSettings(DEFAULT_FEATURE_SETTINGS);
+  globalThis.localStorage?.removeItem('vistascape.feature-settings');
   setSceneBlobStore(null);
   useSceneStore.getState().replaceDocument(createDefaultDocument());
 });
 
 describe('Window menu (S1)', { timeout: 20000 }, () => {
   it('Next and Previous move the active screen section, wrapping at the ends', async () => {
-    /** The screen id of the section the Window menu currently points at. */
-    const currentSection = (): string | null =>
-      globalThis.document
-        .querySelector('section[aria-current="true"]')
-        ?.getAttribute('data-screen-id') ?? null;
-
     renderWithTheme(<App />);
     await screen.findByRole('menubar');
-    expect(currentSection()).toBe('camera');
-    expect(screen.getByRole('button', { name: 'Camera' })).toHaveAttribute('aria-expanded', 'true');
+    // A fresh session opens on Terrain ▸ Creation.
+    expect(currentSection()).toBe('creation');
+    expect(screen.getByRole('button', { name: 'Creation' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
 
     await choose('Window', 'Next');
-    await waitFor(() => expect(currentSection()).toBe('image'));
+    await waitFor(() => expect(currentSection()).toBe('manipulation'));
 
     await choose('Window', 'Previous');
-    await waitFor(() => expect(currentSection()).toBe('camera'));
-
-    // Camera is tenth, so four Next commands wrap to the first section
-    // (Creation) and switch to the Terrain page.
-    for (let step = 0; step < 4; step += 1) await choose('Window', 'Next');
     await waitFor(() => expect(currentSection()).toBe('creation'));
-    expect(screen.getByRole('tab', { name: 'Terrain' })).toHaveAttribute('aria-selected', 'true');
 
-    // Previous wraps backwards to the last section (Animation).
+    // Creation is first, so Previous wraps to the last section (Animation)
+    // and switches to the Render page.
     await choose('Window', 'Previous');
     await waitFor(() => expect(currentSection()).toBe('animation'));
+    expect(screen.getByRole('tab', { name: 'Render' })).toHaveAttribute('aria-selected', 'true');
+
+    // Next wraps from Animation back to Creation on the Terrain page.
+    await choose('Window', 'Next');
+    await waitFor(() => expect(currentSection()).toBe('creation'));
+    expect(screen.getByRole('tab', { name: 'Terrain' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('focuses the topographic map and the screen panel', async () => {
@@ -136,6 +152,10 @@ describe('File ▸ New Landscape (web port)', { timeout: 20000 }, () => {
     await screen.findByRole('menubar');
     expect(useSceneStore.getState().isDirty()).toBe(true);
 
+    // Move away from the default section so the reset is observable.
+    await choose('Window', 'Next');
+    await waitFor(() => expect(currentSection()).toBe('manipulation'));
+
     await choose('File', 'New Landscape');
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('New Landscape')).toBeInTheDocument();
@@ -152,6 +172,36 @@ describe('File ▸ New Landscape (web port)', { timeout: 20000 }, () => {
     expect(useSceneStore.getState().fileName).toBeNull();
     expect(useSceneStore.getState().isDirty()).toBe(false);
     expect(useSceneStore.getState().past).toHaveLength(0);
+    // New Landscape returns the workspace to Terrain ▸ Creation.
+    await waitFor(() => expect(currentSection()).toBe('creation'));
+    expect(screen.getByRole('tab', { name: 'Terrain' })).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+describe('File ▸ Settings (feature switches)', { timeout: 20000 }, () => {
+  it('opens the dialog and gates the OhMyGod tier on the experimental switch', async () => {
+    renderWithTheme(<App />);
+    await screen.findByRole('menubar');
+
+    // Hidden by default, including in the current Creation section.
+    expect(screen.queryByLabelText(/OhMyGod/)).toBeNull();
+
+    await choose('File', 'Settings…');
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    const experimental = within(dialog).getByRole('checkbox', {
+      name: 'Enable experimental features',
+    });
+    expect(experimental).not.toBeChecked();
+    expect(
+      within(dialog).getByRole('checkbox', { name: 'Enable enhanced features' }),
+    ).not.toBeChecked();
+
+    await userEvent.setup().click(experimental);
+    expect(experimental).toBeChecked();
+    expect(getFeatureSettings().experimental).toBe(true);
+
+    // The Creation section re-renders behind the dialog with the tier shown.
+    expect(screen.getByLabelText(/OhMyGod/)).toBeInTheDocument();
   });
 });
 

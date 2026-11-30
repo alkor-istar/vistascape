@@ -1,6 +1,7 @@
 import { forwardRef, useId, useState, type HTMLAttributes, type ReactNode } from 'react';
 import styled, { css } from 'styled-components';
 
+import { Button } from './Button';
 import { stackCss } from './Stack';
 
 const Section = styled.section<{ $active: boolean; $flush: boolean }>`
@@ -39,35 +40,36 @@ const Heading = styled.h2`
   text-transform: uppercase;
 `;
 
-const Toggle = styled.button<{ $active: boolean }>`
-  display: flex;
-  align-items: center;
+/**
+ * A react95 push button, so the header reads as something to click. The bevel
+ * is the affordance; the chevron still shows the section's open state.
+ */
+const Toggle = styled(Button)<{ $active: boolean }>`
+  justify-content: flex-start;
   gap: 6px;
   width: 100%;
-  padding: 6px;
-  border: 0;
-  background: transparent;
-  color: ${({ $active, theme }) => ($active ? theme.app.accent : theme.app.textMuted)};
-  text-align: left;
-  font: inherit;
+  padding: 0 8px;
+  color: ${({ $active, theme }) => ($active ? theme.app.accent : theme.materialText)};
+  font-size: 16px;
+  font-weight: 600;
   letter-spacing: inherit;
   text-transform: inherit;
-  cursor: pointer;
+  text-align: left;
+
+  &:active {
+    padding-top: 2px;
+  }
 
   &:focus-visible {
     outline: 1px dotted ${({ theme }) => theme.borderDarkest};
     outline-offset: -3px;
-  }
-
-  &:hover {
-    color: ${({ theme }) => theme.canvasText};
   }
 `;
 
 const Chevron = styled.span`
   flex: none;
   width: 9px;
-  font-size: 10px;
+  font-size: 16px;
 `;
 
 const Title = styled.span`
@@ -170,6 +172,7 @@ export const Accordion = forwardRef<HTMLElement, AccordionProps>(function Accord
             type="button"
             id={labelId}
             $active={active}
+            size="sm"
             aria-expanded={isOpen}
             aria-controls={bodyId}
             onClick={toggle}
