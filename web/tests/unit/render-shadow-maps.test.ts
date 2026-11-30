@@ -513,9 +513,11 @@ describe('shadow pass gate', () => {
       renderer.setScene(sceneWith(1), terrain, maps(terrain));
       void fake.gl.FRAMEBUFFER_COMPLETE;
       const start = fake.calls.length;
-      renderer.renderImage(320, 240, mode, {
-        features: resolveFeatures(mode === 'enhanced', { shadowMaps: false }),
-      });
+      // Enhanced resolves shadowMaps true by default now that the feature has
+      // landed, so the "flag off" arm has to force it.
+      const features =
+        mode === 'enhanced' ? resolveFeatures(true, { shadowMaps: false }) : resolveFeatures(false);
+      renderer.renderImage(320, 240, mode, { features });
       expect(depthAllocations(fake.gl, fake.calls.slice(start))).toHaveLength(0);
       renderer.dispose();
     }

@@ -49,24 +49,24 @@ const DEFINE_NAMES = [
   'STAR_CATALOGUE',
 ];
 
+/** The features whose implementation has landed (their flag defaults on). */
+const IMPLEMENTED: EnhancedFeatureId[] = ['shadowMaps', 'toneMapping', 'blinnPhong', 'triplanar'];
+
 afterEach(() => {
   setFeatureSettings(DEFAULT_FEATURE_SETTINGS);
 });
 
 describe('resolveFeatures', () => {
-  it('starts each Enhanced feature off until its branch flips the flag', () => {
-    // The four features Batch 1 has landed; the rest (including
-    // aerialPerspective) stay off until their own branch flips them.
-    const implemented: EnhancedFeatureId[] = [
-      'shadowMaps',
-      'toneMapping',
-      'blinnPhong',
-      'triplanar',
-    ];
+  it('enables exactly the landed features and leaves every pending one off', () => {
     expect(Object.keys(DEFAULT_ENHANCED_FEATURES).sort()).toEqual([...IDS].sort());
-    for (const id of IDS) {
-      expect(DEFAULT_ENHANCED_FEATURES[id], id).toBe(implemented.includes(id));
-    }
+    expect(
+      Object.entries(DEFAULT_ENHANCED_FEATURES)
+        .filter(([, on]) => on)
+        .map(([id]) => id)
+        .sort(),
+    ).toEqual([...IMPLEMENTED].sort());
+    expect(DEFAULT_ENHANCED_FEATURES.waterReflection).toBe(false);
+    expect(DEFAULT_ENHANCED_FEATURES.aerialPerspective).toBe(false);
     expect(resolveFeatures(true)).toEqual(DEFAULT_ENHANCED_FEATURES);
   });
 
@@ -76,11 +76,13 @@ describe('resolveFeatures', () => {
   });
 
   it('applies per-feature overrides on top of the defaults', () => {
-    const features = resolveFeatures(true, { aerialPerspective: true });
-    // A Batch-1 default stays on …
-    expect(features.shadowMaps).toBe(true);
-    // … while the explicit override turns the still-off feature on.
-    expect(features.aerialPerspective).toBe(true);
+    const features = resolveFeatures(true, { waterReflection: true, starCatalogue: true });
+    expect(features.waterReflection).toBe(true);
+    expect(features.starCatalogue).toBe(true);
+    // The landed defaults are not reset by an override.
+    expect(features.toneMapping).toBe(true);
+    expect(features.aerialPerspective).toBe(false);
+    expect(features.cloudDetail).toBe(false);
   });
 });
 
@@ -93,13 +95,15 @@ describe('featureDefines', () => {
 
   it('maps each flag to its shader name', () => {
     const defines = featureDefines(
-      resolveFeatures(true, { shadowMaps: true, starCatalogue: true }),
+      resolveFeatures(true, { waterReflection: true, starCatalogue: true }),
     );
-    expect(defines.SHADOW_MAPS).toBe(1);
+    expect(defines.WATER_REFLECTION).toBe(1);
     expect(defines.STAR_CATALOGUE).toBe(1);
-    // Batch 1's tone mapping is on by default; an unimplemented feature stays 0.
+    // Batch 1's tone mapping is on by default; unimplemented features stay 0.
+    expect(defines.SHADOW_MAPS).toBe(1);
     expect(defines.TONE_MAPPING).toBe(1);
     expect(defines.AERIAL_PERSPECTIVE).toBe(0);
+    expect(defines.CLOUD_DETAIL).toBe(0);
   });
 
   it('is all zero when Enhanced is off', () => {
