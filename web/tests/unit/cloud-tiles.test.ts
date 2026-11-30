@@ -82,6 +82,8 @@ function inputs(
     table: TABLE,
     hazeDensity: 30,
     hazeColour: [200, 200, 200],
+    sunDir: [0, 0, 1],
+    aerialPerspective: false,
     imageSize: [320, 240],
     light: { sun: [1, 1, 1], ambient: [0.2, 0.2, 0.2], gain: 1 },
     reference: 200,

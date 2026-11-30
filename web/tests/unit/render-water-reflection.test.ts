@@ -444,7 +444,9 @@ describe('water reflection pass gate', () => {
   });
 
   it('skips the pass when the flag is off, even in Enhanced', () => {
-    expect(renderGate(true, 300, resolveFeatures(true))).toHaveLength(0);
+    expect(renderGate(true, 300, resolveFeatures(true, { waterReflection: false }))).toHaveLength(
+      0,
+    );
   });
 
   it('skips the pass in Classic', () => {

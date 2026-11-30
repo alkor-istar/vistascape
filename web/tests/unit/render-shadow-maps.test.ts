@@ -506,22 +506,17 @@ describe('shadow pass gate', () => {
   });
 
   it('skips the pass in Classic and with the flag off', () => {
-    for (const [mode, features] of [
-      ['classic', resolveFeatures(false)],
+    for (const mode of ['classic', 'enhanced'] as const) {
       // Batch 1 turns shadowMaps on by default, so force it off for the
       // Enhanced "flag off" arm.
-      ['enhanced', resolveFeatures(true, { shadowMaps: false })],
-    ] as const) {
+      const features =
+        mode === 'enhanced' ? resolveFeatures(true, { shadowMaps: false }) : resolveFeatures(false);
       const fake = fakeGl();
       const renderer = Renderer.create(fakeCanvas(fake.gl))!;
       const terrain = grid(80, 80);
       renderer.setScene(sceneWith(1), terrain, maps(terrain));
       void fake.gl.FRAMEBUFFER_COMPLETE;
       const start = fake.calls.length;
-      // Enhanced resolves shadowMaps true by default now that the feature has
-      // landed, so the "flag off" arm has to force it.
-      const features =
-        mode === 'enhanced' ? resolveFeatures(true, { shadowMaps: false }) : resolveFeatures(false);
       renderer.renderImage(320, 240, mode, { features });
       expect(depthAllocations(fake.gl, fake.calls.slice(start))).toHaveLength(0);
       renderer.dispose();

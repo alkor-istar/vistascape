@@ -2674,6 +2674,8 @@ export class Renderer {
       table,
       hazeDensity: atmosphere.hazeDensity,
       hazeColour: scene.cloudsBeforeTerrain ? atmosphere.skyHazeLit : atmosphere.hazeLit,
+      sunDir: atmosphere.sunDir,
+      aerialPerspective: atmosphere.aerialPerspective,
       imageSize: atmosphere.imageSize,
       light: atmosphere,
       reference: atmosphere.reference,

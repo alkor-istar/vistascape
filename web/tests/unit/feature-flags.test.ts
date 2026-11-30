@@ -50,7 +50,16 @@ const DEFINE_NAMES = [
 ];
 
 /** The features whose implementation has landed (their flag defaults on). */
-const IMPLEMENTED: EnhancedFeatureId[] = ['shadowMaps', 'toneMapping', 'blinnPhong', 'triplanar'];
+const IMPLEMENTED: EnhancedFeatureId[] = [
+  'shadowMaps',
+  'toneMapping',
+  'blinnPhong',
+  'triplanar',
+  'aerialPerspective',
+  'waterReflection',
+  'cloudDetail',
+  'continuousLod',
+];
 
 afterEach(() => {
   setFeatureSettings(DEFAULT_FEATURE_SETTINGS);
@@ -65,8 +74,9 @@ describe('resolveFeatures', () => {
         .map(([id]) => id)
         .sort(),
     ).toEqual([...IMPLEMENTED].sort());
-    expect(DEFAULT_ENHANCED_FEATURES.waterReflection).toBe(false);
-    expect(DEFAULT_ENHANCED_FEATURES.aerialPerspective).toBe(false);
+    expect(DEFAULT_ENHANCED_FEATURES.nonDestructiveStretch).toBe(false);
+    expect(DEFAULT_ENHANCED_FEATURES.poissonTrees).toBe(false);
+    expect(DEFAULT_ENHANCED_FEATURES.starCatalogue).toBe(false);
     expect(resolveFeatures(true)).toEqual(DEFAULT_ENHANCED_FEATURES);
   });
 
@@ -76,13 +86,13 @@ describe('resolveFeatures', () => {
   });
 
   it('applies per-feature overrides on top of the defaults', () => {
-    const features = resolveFeatures(true, { waterReflection: true, starCatalogue: true });
-    expect(features.waterReflection).toBe(true);
+    const features = resolveFeatures(true, { starCatalogue: true, continuousLod: false });
     expect(features.starCatalogue).toBe(true);
+    expect(features.continuousLod).toBe(false);
     // The landed defaults are not reset by an override.
     expect(features.toneMapping).toBe(true);
-    expect(features.aerialPerspective).toBe(false);
-    expect(features.cloudDetail).toBe(false);
+    expect(features.aerialPerspective).toBe(true);
+    expect(features.cloudDetail).toBe(true);
   });
 });
 
@@ -99,11 +109,13 @@ describe('featureDefines', () => {
     );
     expect(defines.WATER_REFLECTION).toBe(1);
     expect(defines.STAR_CATALOGUE).toBe(1);
-    // Batch 1's tone mapping is on by default; unimplemented features stay 0.
+    // The landed features are on by default; unimplemented ones stay 0.
     expect(defines.SHADOW_MAPS).toBe(1);
     expect(defines.TONE_MAPPING).toBe(1);
-    expect(defines.AERIAL_PERSPECTIVE).toBe(0);
-    expect(defines.CLOUD_DETAIL).toBe(0);
+    expect(defines.AERIAL_PERSPECTIVE).toBe(1);
+    expect(defines.CLOUD_DETAIL).toBe(1);
+    expect(defines.CONTINUOUS_LOD).toBe(1);
+    expect(defines.NONDESTRUCTIVE_STRETCH).toBe(0);
   });
 
   it('is all zero when Enhanced is off', () => {
