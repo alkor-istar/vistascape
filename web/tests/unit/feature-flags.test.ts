@@ -54,9 +54,16 @@ afterEach(() => {
 });
 
 describe('resolveFeatures', () => {
-  it('starts every Enhanced feature off until its branch flips the flag', () => {
+  it('enables the merged batch-1 features and leaves the rest off', () => {
     expect(Object.keys(DEFAULT_ENHANCED_FEATURES).sort()).toEqual([...IDS].sort());
-    expect(Object.values(DEFAULT_ENHANCED_FEATURES).every((on) => on === false)).toBe(true);
+    for (const id of ['shadowMaps', 'toneMapping', 'blinnPhong', 'triplanar'] as const) {
+      expect(DEFAULT_ENHANCED_FEATURES[id]).toBe(true);
+    }
+    for (const id of IDS.filter(
+      (feature) => !['shadowMaps', 'toneMapping', 'blinnPhong', 'triplanar'].includes(feature),
+    )) {
+      expect(DEFAULT_ENHANCED_FEATURES[id]).toBe(false);
+    }
     expect(resolveFeatures(true)).toEqual(DEFAULT_ENHANCED_FEATURES);
   });
 
@@ -68,7 +75,7 @@ describe('resolveFeatures', () => {
   it('applies per-feature overrides on top of the defaults', () => {
     const features = resolveFeatures(true, { shadowMaps: true });
     expect(features.shadowMaps).toBe(true);
-    expect(features.toneMapping).toBe(false);
+    expect(features.aerialPerspective).toBe(false);
   });
 });
 
@@ -85,7 +92,7 @@ describe('featureDefines', () => {
     );
     expect(defines.SHADOW_MAPS).toBe(1);
     expect(defines.STAR_CATALOGUE).toBe(1);
-    expect(defines.TONE_MAPPING).toBe(0);
+    expect(defines.AERIAL_PERSPECTIVE).toBe(0);
   });
 
   it('is all zero when Enhanced is off', () => {
