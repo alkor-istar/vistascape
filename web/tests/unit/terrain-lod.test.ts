@@ -97,6 +97,21 @@ describe('coarse triangulated height', () => {
     }
   });
 
+  it('spans the shortened last cell when the grid edge is not a multiple of 4', () => {
+    // The mesh clamps its vertices to the grid edge, so on a 6-cell grid the
+    // last coarse cell is [4, 6]: a plane must stay exact there.
+    const g = grid(6, 6, (col, row) => 2 * col + 3 * row);
+    for (const [x, y] of [
+      [5, 1],
+      [4.5, 5.5],
+      [6, 6],
+      [5.25, 3],
+      [1, 5],
+    ] as const) {
+      expect(coarseHeightAt(g, x, y)).toBeCloseTo(2 * x + 3 * y, 5);
+    }
+  });
+
   it('uses the same c0–c3 diagonal and two triangles as the index buffer', () => {
     // A saddle: h00 = 0, h10 (4,0) = 10, h01 (0,4) = 10, h11 (4,4) = 0.
     // The two triangles each slope by 10·(fx − fy) / 10·(fy − fx); bilinear
