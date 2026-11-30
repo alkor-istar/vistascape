@@ -611,17 +611,13 @@ export function derivedTreeParams(document: SceneDocument, grid: TerrainGrid): T
  * grid. Shared by `syncColorMaps` and `drain`'s stale-result re-queue.
  */
 function currentJob(): Job | null {
-  const grid = getTerrainRuntime().grid;
+  const runtime = getTerrainRuntime();
+  const grid = runtime.grid;
   if (!grid) return null;
   const document = useSceneStore.getState().document;
-  const color = colorParams(document, getTerrainRuntime().stretchPreview !== null);
+  const color = colorParams(document, runtime.stretchPreview !== null || runtime.stretchApplied);
   const shade = shadeParams(document);
-  const overlay = combinedOverlay(
-    getTerrainRuntime().waterSlots,
-    document.roads,
-    document.paints,
-    grid,
-  );
+  const overlay = combinedOverlay(runtime.waterSlots, document.roads, document.paints, grid);
   const slots = overlay.slots;
   const cleared = overlay.cleared;
   const storedMap = getTerrainRuntime().storedColorMap;
@@ -907,10 +903,14 @@ async function drain(): Promise<void> {
       }
       const currentGrid = getTerrainRuntime().grid;
       const currentDocument = useSceneStore.getState().document;
+      const currentRuntime = getTerrainRuntime();
       if (
         currentGrid !== job.grid ||
         !sameJson(
-          colorParams(currentDocument, getTerrainRuntime().stretchPreview !== null),
+          colorParams(
+            currentDocument,
+            currentRuntime.stretchPreview !== null || currentRuntime.stretchApplied,
+          ),
           job.color,
         ) ||
         !sameJson(shadeParams(currentDocument), job.shade) ||

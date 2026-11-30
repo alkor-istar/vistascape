@@ -123,8 +123,9 @@ export function defaultCloudPattern(): Promise<Uint8Array> {
 export function landscapeCloudRange(
   document: SceneDocument,
   liveRange: readonly [number, number],
+  stretched = false,
 ): [number, number] {
-  const stored = storedElevationRange(document);
+  const stored = storedElevationRange(document, stretched);
   return stored ? [stored[0], stored[1]] : [liveRange[0], liveRange[1]];
 }
 

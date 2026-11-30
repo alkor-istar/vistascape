@@ -18,9 +18,11 @@
  */
 import { useSyncExternalStore } from 'react';
 
+import { getFeatureSettings, subscribeFeatureSettings } from '@/app/featureSettings';
 import { sceneBlobStore } from '@/io/blobStore';
 import { getKernelClient } from '@/kernel/singleton';
 import type { ElevationFormat } from '@/kernel/worker';
+import { resolveFeatures, type FeatureFlags } from '@/render/features';
 
 import type { GeneratedSource, SceneDocument, TerrainEdit, TerrainSource } from './document';
 import { generatedSourceFromSettings } from './document';
@@ -49,6 +51,7 @@ import {
   terrainStateHash,
   withReplaySlot,
   type FeatureSize,
+  type StretchParams,
   type TerrainGrid,
   type TerrainKernel,
   type ValleyParams,
@@ -103,6 +106,14 @@ export interface TerrainRuntimeState {
    * (`previewStretch`/`applyStretchPreview`, terrain.md rule 8).
    */
   stretchPreview: FeatureSize | null;
+  /**
+   * The document's persistent Enhanced Stretch parameter, or null. Mirrors
+   * `document.terrain.stretch` and is applied by `derive` (never appended to
+   * the edit log) when the `nonDestructiveStretch` feature is on.
+   */
+  stretch: StretchParams | null;
+  /** True when `derive` is currently warping the grid with `stretch`. */
+  stretchApplied: boolean;
   /** Elevation range of the derived grid. */
   minElevation: number;
   maxElevation: number;
@@ -171,6 +182,8 @@ function initialState(document: SceneDocument): TerrainRuntimeState {
     spacingY,
     valley: valleyFrom(document, spacingX, spacingY),
     stretchPreview: null,
+    stretch: document.terrain.stretch ?? null,
+    stretchApplied: false,
     minElevation: 0,
     maxElevation: 0,
     waterSlots: null,
@@ -239,6 +252,14 @@ let inFlight: Promise<void> | null = null;
  * not dirty the document, the undo history or a saved scene.
  */
 let stretchPreview: FeatureSize | null = null;
+/**
+ * The Enhanced feature flags a test (or the UI's settings) resolves, or null
+ * to read the live File ▸ Settings switch. `setTerrainFeatureOverride` is the
+ * seam tests use with `resolveFeatures(true, { nonDestructiveStretch: true })`
+ * before the feature's default flips on.
+ */
+let featureOverride: FeatureFlags | null = null;
+const featureOverrideListeners = new Set<() => void>();
 
 const listeners = new Set<() => void>();
 
@@ -269,6 +290,62 @@ export function getTerrainKernel(): TerrainKernel {
 export function setTerrainKernel(next: TerrainKernel | null): void {
   kernel = next;
 }
+
+/**
+ * The Enhanced feature flags the terrain derivation reads. A test override
+ * wins over the live switch; otherwise this is the File ▸ Settings state.
+ */
+function terrainFeatures(): FeatureFlags {
+  return featureOverride ?? resolveFeatures(getFeatureSettings().enhanced);
+}
+
+/** True when Enhanced's non-destructive Stretch is active. */
+export function isNonDestructiveStretchEnabled(): boolean {
+  return terrainFeatures().nonDestructiveStretch;
+}
+
+/**
+ * Test seam (and a preview of the feature before its default flips): force the
+ * resolved flags, or pass null to follow File ▸ Settings again. A change
+ * re-derives the open landscape so the mode switch is live.
+ */
+export function setTerrainFeatureOverride(next: FeatureFlags | null): void {
+  featureOverride = next;
+  for (const listener of featureOverrideListeners) listener();
+  if (armed && state.grid) scheduleDerive();
+}
+
+function subscribeTerrainFeatureOverride(listener: () => void): () => void {
+  featureOverrideListeners.add(listener);
+  return () => {
+    featureOverrideListeners.delete(listener);
+  };
+}
+
+function getTerrainFeatureOverride(): FeatureFlags | null {
+  return featureOverride;
+}
+
+/** React binding for the Stretch control: the active non-destructive mode. */
+export function useNonDestructiveStretch(): boolean {
+  const settings = useSyncExternalStore(
+    subscribeFeatureSettings,
+    getFeatureSettings,
+    getFeatureSettings,
+  );
+  const override = useSyncExternalStore(
+    subscribeTerrainFeatureOverride,
+    getTerrainFeatureOverride,
+    getTerrainFeatureOverride,
+  );
+  return (override ?? resolveFeatures(settings.enhanced)).nonDestructiveStretch;
+}
+
+// The switch is a preference, not document state: re-derive an open landscape
+// when it (or the feature's resolved flag) changes.
+subscribeFeatureSettings(() => {
+  if (armed && state.grid) scheduleDerive();
+});
 
 export function getTerrainRuntime(): TerrainRuntimeState {
   return state;
@@ -331,6 +408,12 @@ function syncFromStore(): void {
     (terrain.edits.some(editUsesSeed) || rawSea !== 0);
   lastSeed = document.settings.random_seed;
   const sameTerrain = !sourceChanged && !seedChanged && terrain.edits === state.edits;
+  // The Enhanced Stretch parameter is derived state too: setting, changing or
+  // clearing it re-derives (the log itself does not move).
+  const stretch = terrain.stretch ?? null;
+  const stretchChanged =
+    (stretch?.divisor ?? null) !== (state.stretch?.divisor ?? null) ||
+    (stretch === null) !== (state.stretch === null);
   // The valley globals are scene settings (shared with the colour pass), so the
   // Stretch parameters follow the document; a change re-derives while a
   // preview is armed, which is what makes the preview live.
@@ -344,6 +427,7 @@ function syncFromStore(): void {
     sameTerrain &&
     !seaChanged &&
     !valleyChanged &&
+    !stretchChanged &&
     baseSpacing === state.baseSpacing &&
     baseSpacingY === state.baseSpacingY &&
     canUndo === state.canUndo &&
@@ -357,6 +441,7 @@ function syncFromStore(): void {
   const patch: Partial<TerrainRuntimeState> = {
     source: terrain.source,
     edits: terrain.edits,
+    stretch,
     baseSpacing,
     baseSpacingY,
     spacing: spacingX,
@@ -417,13 +502,21 @@ async function derive(): Promise<void> {
   const sea = document.settings.sea_level;
   const scale = settingVerticalScale(document);
   const seed = document.settings.random_seed;
+  // The persistent Enhanced Stretch is one extra edit at the end of the
+  // *replayed* log (never the document's), exactly like a preview: the derived
+  // grid, its hash and every map are the warped landscape while the edit log
+  // and Undo stay untouched. Classic (`nonDestructiveStretch` off) ignores the
+  // field, so its behaviour is the destructive path unchanged.
+  const persistentEdit = persistentStretchEditFor(document);
   // The armed Stretch preview is one extra edit at the end of the *replayed*
   // log (never the document's): appending it there is exactly what Apply does
   // (`stretchEditFor` is the one builder for both), so the preview grid and the
   // applied grid are the same state — one key, one cache entry (terrain.md
-  // rule 8).
+  // rule 8). A preview wins over the persistent parameter if both exist.
   const previewEdit = stretchPreview === null ? null : stretchEditFor(stretchPreview);
-  const logEdits = previewEdit ? [...terrain.edits, previewEdit] : terrain.edits;
+  const stretchEdit = previewEdit ?? persistentEdit;
+  const logEdits = stretchEdit ? [...terrain.edits, stretchEdit] : terrain.edits;
+  const derivedEdits = persistentEdit ? [...terrain.edits, persistentEdit] : terrain.edits;
   // The sea level is part of the derived grid (the renderer bakes it in), so
   // it belongs in the key: changing it re-derives from the replay cache, which
   // is a no-op for the base grid, not a regeneration. Its shore jitter reads
@@ -434,6 +527,9 @@ async function derive(): Promise<void> {
   // one (and a seed change does not re-derive for the shore jitter either).
   const rawSea = rawSeaLevel(sea, scale);
   const rawKey = await terrainStateHash(terrain.source, logEdits, seed);
+  // The imported colour map's water slots still seed the overlay (a Stretch
+  // does not clear them, exactly like the destructive edit), but the map's
+  // land colours no longer describe a warped grid (see `storedColorMap`).
   const colormapBlobId = importedColormapBlob(document);
   const key = `${rawKey}|sea:${rawSea}${rawSea !== 0 ? `|seed:${seed}` : ''}|cm:${colormapBlobId ?? ''}`;
   if (seq !== deriveSeq) return;
@@ -444,14 +540,16 @@ async function derive(): Promise<void> {
       activeToken = null;
       setState({ status: 'idle', progress: null, message: 'Terrain unchanged' });
     }
+    const applied = persistentEdit !== null && previewEdit === null;
+    if (state.stretchApplied !== applied) setState({ stretchApplied: applied });
     return;
   }
 
   // "Generating" is the fractal generator with no edits; everything else is
-  // loading a blob or replaying a log. A preview is a replay, never a
-  // generation (the landscape it stretches already exists).
+  // loading a blob or replaying a log. A Stretch (preview or persistent) is a
+  // replay, never a generation (the landscape it stretches already exists).
   const generating =
-    !previewEdit && terrain.source.kind === 'generated' && terrain.edits.length === 0;
+    !stretchEdit && terrain.source.kind === 'generated' && terrain.edits.length === 0;
   const token = nextToken;
   nextToken += 1;
   activeToken = generating ? token : null;
@@ -470,11 +568,11 @@ async function derive(): Promise<void> {
     const sealed = postSeaCarveIndexes(terrain.edits);
     const replayEdits =
       sealed.size === 0 ? terrain.edits : terrain.edits.filter((_, index) => !sealed.has(index));
-    // The preview's edit is the last entry either way: Apply appends it after
+    // The stretch edit is the last entry either way: Apply appends it after
     // the (possibly filtered) log, so the preview replays the very same list.
     const result = await replayTerrain(
       terrain.source,
-      previewEdit ? [...replayEdits, previewEdit] : replayEdits,
+      stretchEdit ? [...replayEdits, stretchEdit] : replayEdits,
       {
         kernel: getKernel(),
         cache,
@@ -494,7 +592,7 @@ async function derive(): Promise<void> {
       result.grid,
       sea,
       seed,
-      terrain.edits,
+      derivedEdits,
       colormapBlobId,
       scale,
     );
@@ -506,12 +604,13 @@ async function derive(): Promise<void> {
     // it (KernelClient's private-grid contract).
     getKernel().shareGrid?.(result.grid);
     if (startedAt !== epoch || seq !== deriveSeq) return;
-    // A preview is an edit of the landscape, so the imported file's colour map
-    // no longer describes it: derive the colours like any edited landscape. A
-    // sea level only invalidates it when the kernel pass actually ran (raw sink
-    // non-zero, W10): a sub-raw sea leaves the imported grid untouched.
+    // A preview or persistent Stretch is an edit of the landscape, so the
+    // imported file's colour map no longer describes it: derive the colours
+    // like any edited landscape. A sea level only invalidates it when the
+    // kernel pass actually ran (raw sink non-zero, W10): a sub-raw sea leaves
+    // the imported grid untouched.
     const storedColorMap =
-      colormapBlobId && terrain.edits.length === 0 && rawSea === 0 && !previewEdit
+      colormapBlobId && terrain.edits.length === 0 && rawSea === 0 && !stretchEdit
         ? await importedColorSlots(colormapBlobId, derived.grid)
         : null;
     // The file's stored auto trees travel with the colour map: the renderer
@@ -539,15 +638,18 @@ async function derive(): Promise<void> {
       hash,
       status: 'idle',
       progress: null,
+      stretchApplied: persistentEdit !== null && previewEdit === null,
       minElevation: range.min,
       maxElevation: range.max,
       message: generating
         ? `Generated ${describeSource(terrain.source)}`
         : previewEdit
           ? `Stretch preview (feature size ${previewEdit.divisor}) — Apply to keep it, Cancel to discard`
-          : result.applied === 0
-            ? `Restored ${terrain.edits.length} edit${terrain.edits.length === 1 ? '' : 's'} from cache`
-            : `Replayed ${result.applied} edit${result.applied === 1 ? '' : 's'}`,
+          : persistentEdit
+            ? `Non-destructive stretch (feature size ${persistentEdit.divisor})`
+            : result.applied === 0
+              ? `Restored ${terrain.edits.length} edit${terrain.edits.length === 1 ? '' : 's'} from cache`
+              : `Replayed ${result.applied} edit${result.applied === 1 ? '' : 's'}`,
     });
   } catch (error) {
     if (startedAt !== epoch || seq !== deriveSeq) return;
@@ -952,10 +1054,17 @@ export async function setSeaLevel(sea: number, options: SeaLevelOptions): Promis
   let lines: { treeLine: number; snowLine: number } | null = null;
   const raw = rawGrid;
   const scale = settingVerticalScale(document);
+  // The derived grid's log includes the persistent Enhanced Stretch (if any):
+  // the raw key must match `derive`'s, and the sunk range must be scanned from
+  // the warped grid the same way.
+  const stretchEdit = persistentStretchEditFor(document);
+  const derivedEdits = stretchEdit
+    ? [...document.terrain.edits, stretchEdit]
+    : document.terrain.edits;
   if (armed && hasLandscape && raw) {
     const key = await terrainStateHash(
       document.terrain.source,
-      document.terrain.edits,
+      derivedEdits,
       document.settings.random_seed,
     );
     if (key === raw.key) {
@@ -963,7 +1072,7 @@ export async function setSeaLevel(sea: number, options: SeaLevelOptions): Promis
         raw.grid,
         level,
         document.settings.random_seed,
-        document.terrain.edits,
+        derivedEdits,
         null,
         scale,
       );
@@ -1079,9 +1188,28 @@ export function cancelTerrainGeneration(): void {
  * document inputs `derive` reads, so the two canonical keys cannot drift.
  */
 function stretchEditFor(divisor: FeatureSize): Extract<TerrainEdit, { kind: 'stretch' }> {
-  const document = storeState().document;
+  return stretchEditForDocument(storeState().document, divisor);
+}
+
+function stretchEditForDocument(
+  document: SceneDocument,
+  divisor: FeatureSize,
+): Extract<TerrainEdit, { kind: 'stretch' }> {
   const [spacingX, spacingY] = effectiveGridSpacing(document);
   return { kind: 'stretch', divisor, valley: valleyFrom(document, spacingX, spacingY) };
+}
+
+/**
+ * The persistent Enhanced Stretch as the one extra edit `derive` replays after
+ * the document's log, or null when the feature is off or the field is unset.
+ * It is never appended to `document.terrain.edits`.
+ */
+function persistentStretchEditFor(
+  document: SceneDocument,
+): Extract<TerrainEdit, { kind: 'stretch' }> | null {
+  if (!isNonDestructiveStretchEnabled()) return null;
+  const stretch = document.terrain.stretch;
+  return stretch ? stretchEditForDocument(document, stretch.divisor) : null;
 }
 
 /**
@@ -1122,6 +1250,31 @@ export function applyStretchPreview(): void {
   stretchPreview = null;
   setState({ stretchPreview: null });
   applyTerrainEdit(stretchEditFor(divisor));
+}
+
+/**
+ * Set the Enhanced, non-destructive Stretch parameter: one document edit (one
+ * undo step) that `derive` replays as a temporary `stretch` at the end of the
+ * log. The edit log itself does not move, and the valley model stays live, so
+ * later valley changes re-warp the same grid. Classic keeps the preview/Apply
+ * flow above (`applyStretchPreview` appends a destructive edit).
+ */
+export function setStretch(divisor: FeatureSize): void {
+  if (!state.grid || state.status !== 'idle') return;
+  if (!FEATURE_SIZES.includes(divisor)) return;
+  if (storeState().document.terrain.stretch?.divisor === divisor) return;
+  storeState().update((document) => {
+    document.terrain.stretch = { divisor };
+  });
+}
+
+/** Clear the non-destructive Stretch parameter (one undo step). */
+export function clearStretch(): void {
+  if (!state.grid || state.status !== 'idle') return;
+  if (!storeState().document.terrain.stretch) return;
+  storeState().update((document) => {
+    delete document.terrain.stretch;
+  });
 }
 
 /**

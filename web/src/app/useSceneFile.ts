@@ -303,7 +303,7 @@ export async function readSceneDocument(
   // 1/240; a colour scheme does not touch the landscape, so its range stays.
   const runtime = getTerrainRuntime();
   const live = runtime.grid ? ([runtime.minElevation, runtime.maxElevation] as const) : null;
-  applyLoadRange(document, base, live);
+  applyLoadRange(document, base, live, runtime.stretchApplied);
   // The file stores the background/foreground image *names* only; in
   // development the install route turns them into pixels.
   return resolveImportedImages(document);

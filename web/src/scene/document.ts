@@ -30,6 +30,7 @@ import {
   type FeatureSize,
   type GeneratedSource,
   type ImportedSource,
+  type StretchParams,
   type TerrainEdit,
   type TerrainSource,
 } from './terrain';
@@ -61,6 +62,13 @@ export interface ColoursState {
 export interface TerrainState {
   source: TerrainSource;
   edits: TerrainEdit[];
+  /**
+   * The Enhanced, non-destructive Stretch parameter: the feature size the
+   * derived grid is warped with at replay time, without an entry in `edits`.
+   * Absent in Classic scenes (and in documents saved before this field); a
+   * `.V4S` export carries no field for it.
+   */
+  stretch?: StretchParams;
   /**
    * Where a landscape imported into a **larger, fixed-size grid** was placed:
    * the working cell (`[column, row]`) of the imported grid's first sample
@@ -534,9 +542,25 @@ function migrateSource(raw: unknown, settings: SceneSettings): TerrainSource {
   };
 }
 
+/** Read the persistent Stretch parameter; anything but a feature size is dropped. */
+function migrateStretch(raw: unknown): StretchParams | undefined {
+  const divisor =
+    typeof raw === 'number'
+      ? raw
+      : typeof raw === 'object' && raw !== null
+        ? (raw as { divisor?: unknown }).divisor
+        : undefined;
+  return divisor === 1 || divisor === 2 || divisor === 4 || divisor === 8 ? { divisor } : undefined;
+}
+
 /** Read the terrain block: the source plus the edit log, dropping junk edits. */
 function migrateTerrain(raw: unknown, settings: SceneSettings): TerrainState {
-  const value = (raw ?? {}) as { source?: unknown; edits?: unknown; origin?: unknown };
+  const value = (raw ?? {}) as {
+    source?: unknown;
+    edits?: unknown;
+    origin?: unknown;
+    stretch?: unknown;
+  };
   const edits = Array.isArray(value.edits)
     ? (value.edits.filter(
         (edit) =>
@@ -548,12 +572,14 @@ function migrateTerrain(raw: unknown, settings: SceneSettings): TerrainState {
   const origin = Array.isArray(value.origin)
     ? terrainOrigin({ origin: value.origin as [number, number] })
     : undefined;
+  const stretch = migrateStretch(value.stretch);
+  const terrain: TerrainState = { source: migrateSource(value.source, settings), edits };
   // Absent and [0, 0] mean the same (the source is the whole grid); the field
   // is kept absent so a document that never used a placement round-trips
   // unchanged.
-  return origin
-    ? { source: migrateSource(value.source, settings), edits, origin }
-    : { source: migrateSource(value.source, settings), edits };
+  if (origin) terrain.origin = origin;
+  if (stretch) terrain.stretch = stretch;
+  return terrain;
 }
 
 /** One stored overlay image, or null when it is missing or malformed. */

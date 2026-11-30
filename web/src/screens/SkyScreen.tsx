@@ -392,10 +392,11 @@ export function SkyScreen() {
                 void runCloudAction(async () => {
                   const grid = terrain.grid;
                   if (!grid) throw new Error('no landscape to convert — generate one first');
-                  const [min, max] = landscapeCloudRange(useSceneStore.getState().document, [
-                    terrain.minElevation,
-                    terrain.maxElevation,
-                  ]);
+                  const [min, max] = landscapeCloudRange(
+                    useSceneStore.getState().document,
+                    [terrain.minElevation, terrain.maxElevation],
+                    terrain.stretchApplied || terrain.stretchPreview !== null,
+                  );
                   await applyLandscapeCloud(grid, min, max);
                   return null;
                 })
