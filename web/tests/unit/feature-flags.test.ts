@@ -54,9 +54,8 @@ afterEach(() => {
 });
 
 describe('resolveFeatures', () => {
-  it('starts every Enhanced feature off until its branch flips the flag', () => {
+  it('exposes every Enhanced feature and resolves to the current defaults', () => {
     expect(Object.keys(DEFAULT_ENHANCED_FEATURES).sort()).toEqual([...IDS].sort());
-    expect(Object.values(DEFAULT_ENHANCED_FEATURES).every((on) => on === false)).toBe(true);
     expect(resolveFeatures(true)).toEqual(DEFAULT_ENHANCED_FEATURES);
   });
 
@@ -66,9 +65,9 @@ describe('resolveFeatures', () => {
   });
 
   it('applies per-feature overrides on top of the defaults', () => {
-    const features = resolveFeatures(true, { shadowMaps: true });
-    expect(features.shadowMaps).toBe(true);
-    expect(features.toneMapping).toBe(false);
+    const features = resolveFeatures(true, { aerialPerspective: true });
+    expect(features.aerialPerspective).toBe(true);
+    expect(features.continuousLod).toBe(DEFAULT_ENHANCED_FEATURES.continuousLod);
   });
 });
 
@@ -81,7 +80,7 @@ describe('featureDefines', () => {
 
   it('maps each flag to its shader name', () => {
     const defines = featureDefines(
-      resolveFeatures(true, { shadowMaps: true, starCatalogue: true }),
+      resolveFeatures(true, { toneMapping: false, starCatalogue: true }),
     );
     expect(defines.SHADOW_MAPS).toBe(1);
     expect(defines.STAR_CATALOGUE).toBe(1);
