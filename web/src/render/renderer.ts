@@ -90,6 +90,7 @@ import { TERRAIN_COLOR_FRAGMENT, TERRAIN_FRAGMENT, TERRAIN_VERTEX } from './shad
 import { HOUSE_FRAGMENT, HOUSE_VERTEX } from './shaders/houses';
 import { IMAGE_FRAGMENT, IMAGE_VERTEX } from './shaders/image';
 import { TREE_FRAGMENT, TREE_VERTEX } from './shaders/trees';
+import { toneMapParams } from './shaders/toneMap';
 import {
   CHUNK_EDGES,
   CHUNK_QUADS,
@@ -2072,6 +2073,13 @@ export class Renderer {
     // The leaf zone picker's elevation range (docs/architecture.md rule 4): the same
     // working-area min/max the kernel's colour-map precompute bands by.
     uniforms.setVec4('uZoneParams', scene.zoneRange[0], scene.zoneRange[1], 0, 0);
+    // The Enhanced output transform (TONE_MAPPING): the renderer's gain already
+    // carries the scene exposure, so this is only the residual filmic trim plus
+    // the curve's knee/white point. Classic programs never read it.
+    uniforms.setVec4(
+      'uToneParams',
+      ...toneMapParams(settings.exposure, settings.auto_exposure !== 0),
+    );
     uniforms.bind();
   }
 

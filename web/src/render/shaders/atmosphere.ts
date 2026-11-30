@@ -21,6 +21,7 @@
  */
 import { MOON_SHADE_SCALE } from '../atmosphere';
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
+import { TONE_MAP_GLSL } from './toneMap';
 
 /**
  * A sun/moon disc (rule 6, / →  → ).
@@ -96,6 +97,8 @@ uniform float uDiscSlot;
 
 ${PER_FRAME_GLSL}
 
+${TONE_MAP_GLSL}
+
 layout(location = 1) out vec4 fragSlot;
 
 ivec3 evaluate(ivec3 material, int shade) {
@@ -135,7 +138,11 @@ void main() {
     ivec3 litSlot = evaluate(material, shade);
     out3 = (litTexel * alpha + litSlot * (255 - alpha)) / 255;
   }
+#if TONE_MAPPING
+  fragColor = vec4(clamp(toneMap(vec3(out3) / 255.0), 0.0, 1.0), 1.0);
+#else
   fragColor = vec4(vec3(out3) / 255.0, 1.0);
+#endif
   fragSlot = vec4(uDiscSlot / 255.0, 0.0, 0.0, 1.0);
 }
 `;
@@ -164,8 +171,16 @@ in vec3 vColour;
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragSlot;
 
+${PER_FRAME_GLSL}
+
+${TONE_MAP_GLSL}
+
 void main() {
+#if TONE_MAPPING
+  fragColor = vec4(toneMap(vColour), 1.0);
+#else
   fragColor = vec4(vColour, 1.0);
+#endif
   fragSlot = vec4(1.0 / 255.0, 0.0, 0.0, 1.0);
 }
 `;
@@ -264,6 +279,8 @@ vec3 cloudSpecular(vec3 world) {
   vec3 sunColour = (uLight.xyz / 255.0) * (uLight.w / 128.0);
   return sunColour * (CLOUD_SPECULAR_INTENSITY * pow(nDotH, CLOUD_SPECULAR_EXPONENT) * facing);
 }
+
+${TONE_MAP_GLSL}
 #endif
 
 void main() {
@@ -274,6 +291,11 @@ void main() {
   fragColor = vec4(vColour, vAlpha);
 #else
   fragColor = vec4(vColour + cloudSpecular(vWorld), vAlpha);
+#endif
+#if TONE_MAPPING
+  // Tone-map the colour only: the layer's alpha is its coverage, and touching
+  // it would change how it composites.
+  fragColor.rgb = toneMap(fragColor.rgb);
 #endif
   // Clouds carry the cloud slot; it has no flare attributes by default, but
   // the mark also says "a scene span wrote this pixel" (never index 0).
@@ -367,6 +389,11 @@ precision highp float;
 in vec3 vColour;
 in vec2 vStarLocal;
 uniform float uAntialias;
+
+${PER_FRAME_GLSL}
+
+${TONE_MAP_GLSL}
+
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragSlot;
 
@@ -386,7 +413,12 @@ void main() {
       alpha = ${STAR_SPLAT[2].alpha.toFixed(3)};
     }
   }
+#if TONE_MAPPING
+  // The star colour is tone-mapped; its coverage alpha is not.
+  fragColor = vec4(toneMap(colour), alpha);
+#else
   fragColor = vec4(colour, alpha);
+#endif
   fragSlot = vec4(1.0 / 255.0, 0.0, 0.0, 1.0);
 }
 `;

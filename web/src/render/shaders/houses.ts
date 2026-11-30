@@ -38,6 +38,7 @@
  */
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
 import { TEXEL_BLEND_GLSL } from './texelBlend';
+import { TONE_MAP_GLSL } from './toneMap';
 
 /**
  * The gabled roof quad's **shading** normal (row O10, objects.md rule 5).
@@ -286,6 +287,8 @@ uniform vec2 uTexClassSize[4];
 
 ${PER_FRAME_GLSL}
 
+${TONE_MAP_GLSL}
+
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragSlot;
 
@@ -389,7 +392,11 @@ void main() {
   }
 
   v = floor(v * uLight.w / 128.0);
+#if TONE_MAPPING
+  fragColor = vec4(clamp(toneMap(v / 255.0), 0.0, 1.0), 1.0);
+#else
   fragColor = vec4(clamp(v / 255.0, 0.0, 1.0), 1.0);
+#endif
   fragSlot = vec4(1.0 / 255.0, 0.0, 0.0, 1.0);
 }
 `;

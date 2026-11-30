@@ -20,6 +20,7 @@
  * texture table at the renderer's own distance-based mip level and alpha-tested.
  */
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
+import { TONE_MAP_GLSL } from './toneMap';
 
 export const TREE_VERTEX = `
 precision highp float;
@@ -182,6 +183,8 @@ uniform float uFlat;
 
 ${PER_FRAME_GLSL}
 
+${TONE_MAP_GLSL}
+
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragSlot;
 
@@ -270,7 +273,11 @@ void main() {
   }
 
   v = floor(v * uLight.w / 128.0);
+#if TONE_MAPPING
+  fragColor = vec4(clamp(toneMap(v / 255.0), 0.0, 1.0), 1.0);
+#else
   fragColor = vec4(clamp(v / 255.0, 0.0, 1.0), 1.0);
+#endif
   // Trees have their own colour slots; the catalogue gives none of them flare
   // attributes, so the flare index is the neutral 1 (never 0, which is the
   // background-only mark the dither reads).
