@@ -19,6 +19,7 @@
  * frame draws rather than by a separate proxy.
  */
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
+import { BILLBOARD_MIP_GLSL, TEXTURE_CLASS_SAMPLE_GLSL } from './billboard';
 
 /**
  * The lit shaders' shadow lookup, embedded once per fragment shader.
@@ -210,14 +211,28 @@ in float aYaw;
 uniform float uFlat;
 uniform float uBillboard;
 uniform vec2 uBillboardRight;
+// The billboard's mip inputs, exactly as the lit vertex shader sets them.
+uniform float uTreeSize;
+uniform vec2 uTexSize;
+uniform vec2 uTreeLod;
 uniform mat4 uLightViewProj;
 
 ${PER_FRAME_GLSL}
 
+out vec2 vUv;
+flat out float vSlot;
+flat out float vMip;
+
+${BILLBOARD_MIP_GLSL}
+
 void main() {
   vec3 local = aLocal;
+  vUv = aUv;
+  vSlot = aSlot;
+  vMip = 0.0;
   if (uBillboard > 0.5) {
     local = vec3(uBillboardRight * aLocal.x, aLocal.z);
+    vMip = billboardMip(aPos, aScale * uTreeSize);
   } else if (uFlat > 0.5) {
     float c = cos(radians(aYaw));
     float s = sin(radians(aYaw));
@@ -229,6 +244,42 @@ void main() {
   }
   vec3 world = aPos + local * aScale;
   gl_Position = uLightViewProj * vec4(world, 1.0);
+}
+`;
+
+/**
+ * Tree depth fragment stage. A textured billboard is a quad whose silhouette is
+ * its texture's alpha, so the depth pass applies the lit pass's own alpha test
+ * (same slot entry, size class, layer and mip, discard below 0.5); blades and
+ * 3D crowns write depth unconditionally.
+ */
+export const TREE_SHADOW_FRAGMENT = `
+precision highp float;
+precision highp int;
+precision highp sampler2DArray;
+precision highp usampler2D;
+
+in vec2 vUv;
+flat in float vSlot;
+flat in float vMip;
+
+uniform float uBillboard;
+uniform usampler2D uTexIndex;
+uniform sampler2DArray uTex0;
+uniform sampler2DArray uTex1;
+uniform sampler2DArray uTex2;
+uniform sampler2DArray uTex3;
+uniform int uTexClassCount;
+
+${TEXTURE_CLASS_SAMPLE_GLSL}
+
+void main() {
+  if (uBillboard > 0.5) {
+    uvec4 entry = texelFetch(uTexIndex, ivec2(int(vSlot + 0.5), 0), 0);
+    if (entry.a == 0u || int(entry.g) >= uTexClassCount) discard;
+    vec4 texel = sampleTextureClass(int(entry.g), vec3(vUv, float(entry.r)), vMip);
+    if (texel.a < 0.5) discard;
+  }
 }
 `;
 
