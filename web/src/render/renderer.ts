@@ -2008,10 +2008,13 @@ export class Renderer {
     // leaving a stale map or an unbound sampler behind. `shadowView` is
     // cleared every frame for the same reason.
     this.shadowView = null;
-    const shadowPlan =
-      requested.shadowMaps && scene.document.settings.shadows !== 0 && this.grid !== null
-        ? this.planShadowPass(gpu, scene, request)
-        : null;
+    const wantShadows =
+      requested.shadowMaps && scene.document.settings.shadows !== 0 && this.grid !== null;
+    const shadowPlan = wantShadows ? this.planShadowPass(gpu, scene, request) : null;
+    // Planning may allocate the depth map (`ShadowMap.ensure`), which leaves
+    // the default framebuffer bound: re-bind the frame's own target before the
+    // sky and anything else draws, or the first frame's first tile is lost.
+    if (wantShadows) this.restoreFrameTarget(request, width, height);
     const shadowsOn = shadowPlan !== null;
     const features = shadowsOn ? requested : { ...requested, shadowMaps: false };
     const frameRequest: RenderRequest = shadowsOn ? request : { ...request, features };
@@ -3066,12 +3069,15 @@ export class Renderer {
     }
 
     shadow.end();
-    // Depth bias is a small constant (a few tenths of a metre, normalised by the
-    // depth range); the lit shaders add a normal offset of ~1.25 texels scaled
-    // by (1 - N.L) and a receiver-plane slope per PCF tap (`shadowVisibility`),
-    // so contact shadows stay attached at low sun angles.
+    // Constant depth bias of two shadow texels (normalised by the depth range),
+    // not slope-multiplied: the caster is the smooth fine mesh while the lit
+    // surface is the noise-displaced detail mesh, and a smaller constant
+    // (measured at 0.15 texel) shows contour stripes on plains and dark
+    // blotches on lit rock. The lit shaders add a normal offset of ~1.25
+    // texels scaled by (1 - N.L) and a receiver-plane slope per PCF tap
+    // (`shadowVisibility`), which keep contact shadows attached at low sun.
     const span = Math.max(fitted.far - fitted.near, 1e-3);
-    const bias = Math.max(0.3, 0.15 * fitted.texelSize) / span;
+    const bias = Math.max(0.3, 2.0 * fitted.texelSize) / span;
     this.shadowView = {
       viewProj: fitted.viewProj,
       texel: 1 / size,
