@@ -1180,6 +1180,8 @@ export class Renderer {
       // feature switch as the lit shaders; `drawFrame` re-syncs this when a
       // request's explicit flags differ from the current settings.
       aerialPerspective: currentFeatures().aerialPerspective,
+      // Likewise the star field chooses the catalogue or the procedural table.
+      starCatalogue: currentFeatures().starCatalogue,
     };
     const slots = {
       sky: slotMaterial(document, SLOT_SKY),
@@ -1953,9 +1955,11 @@ export class Renderer {
     // a final render can pick different modes) rebuilds them once.
     if (
       this.atmosphereParams !== null &&
-      scene.atmosphere.aerialPerspective !== features.aerialPerspective
+      (scene.atmosphere.aerialPerspective !== features.aerialPerspective ||
+        scene.atmosphere.starCatalogue !== features.starCatalogue)
     ) {
       scene.atmosphere.aerialPerspective = features.aerialPerspective;
+      scene.atmosphere.starCatalogue = features.starCatalogue;
       this.buildAtmosphere(scene.atmosphere, scene.slots, this.atmosphereParams);
     }
     // Enhanced triplanar ground textures ask the arrays for trilinear +
@@ -2327,6 +2331,8 @@ export class Renderer {
       // The CPU sky/horizon/cloud/disc colours follow the aerial-perspective
       // feature, so a flag change must rebuild (and not reuse) them.
       atmosphere.aerialPerspective,
+      // The catalogue swap changes the star positions/colours/sizes.
+      atmosphere.starCatalogue,
       // The lens factor sets the disc tessellation and the cloud cull.
       atmosphere.factor,
       slots,
