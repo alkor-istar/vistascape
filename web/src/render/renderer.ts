@@ -2263,12 +2263,9 @@ export class Renderer {
     // working-area min/max the kernel's colour-map precompute bands by.
     uniforms.setVec4('uZoneParams', scene.zoneRange[0], scene.zoneRange[1], 0, 0);
     // The Enhanced output transform (TONE_MAPPING): the renderer's gain already
-    // carries the scene exposure, so this is only the residual filmic trim plus
-    // the curve's knee/white point. Classic programs never read it.
-    uniforms.setVec4(
-      'uToneParams',
-      ...toneMapParams(settings.exposure, settings.auto_exposure !== 0),
-    );
+    // carries the scene exposure, so this is only the curve's knee/white point.
+    // Classic programs never read it.
+    uniforms.setVec4('uToneParams', ...toneMapParams());
     // Enhanced aerial perspective: (scale height, extinction per metre per
     // haze unit, sunward glow, forward-scattering exponent). The remaining
     // inputs live in the existing block: uAmbient.w (Haze), uHazeColour.rgb/w,
