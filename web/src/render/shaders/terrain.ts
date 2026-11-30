@@ -166,6 +166,14 @@ flat out float vValley;
 flat out float vLeafShadow;
 flat out float vLeafSpec;
 flat out float vLeafGlint;
+#if BLINN_PHONG && MESH
+// Enhanced only: the Blinn-Phong half vector needs the leaf triangle's view
+// separately from the packed R·V. It is flat, taken from the triangle's
+// provoking corner, so a 25 m facet keeps one view direction exactly like the
+// Classic term (a per-fragment view would pick the highlight up pixel by
+// pixel).
+flat out vec3 vLeafView;
+#endif
 
 int heightAt(ivec2 c) {
   c = clamp(c, ivec2(0), ivec2(uGridMax));
@@ -252,6 +260,9 @@ void main() {
   vNoise = aNoise;
   vSubdiv = aSubdiv;
   vLeafNormal = aLeafNormal;
+#if BLINN_PHONG
+  vLeafView = normalize(uCameraPos.xyz - aPos);
+#endif
   // Unpack the two packed NF1 slots (detailMesh.ts): the water/beach class
   // carries the quad's self-shadow in its low 5 bits, and the specular float
   // carries R·V (15 bits) and the sky facing (9 bits). Both decodes are exact —
@@ -479,6 +490,10 @@ flat in float vValley;
 flat in float vLeafShadow;
 flat in float vLeafSpec;
 flat in float vLeafGlint;
+#if BLINN_PHONG
+// Enhanced only: the leaf triangle's flat view, for the Blinn-Phong half vector.
+flat in vec3 vLeafView;
+#endif
 #endif
 
 // Sub-quads per grid cell (1 on the coarse mesh); scales the texture mip.
@@ -1017,6 +1032,33 @@ void main() {
     vec3 view = normalize(uCameraPos.xyz - vWorld);
     vec3 reflected = reflect(-sun, normal);
     float specDot = clamp(dot(reflected, view), 0.001, 1.0);
+#endif
+#if BLINN_PHONG
+    // Enhanced: the Blinn-Phong half vector replaces the Phong reflect term
+    // for every non-water material — H = normalise(sun + view), so the
+    // highlight follows the facet's own normal directly. The sharpness byte
+    // stays the pow exponent, exactly as Classic uses it (the half-vector form
+    // is inherently a little broader than the reflect form at one exponent).
+    // Water keeps the Classic R·V below: its glint is a sky reflection, not a
+    // highlight, so the half-vector form would not describe it coherently.
+    if (slot < 0x33u || slot > 0x37u) {
+#if MESH
+      // Flat per triangle, like the Classic term: the leaf's facet normal and
+      // its own flat view, never a per-fragment camera vector — otherwise a
+      // 25 m facet picks the highlight up one pixel at a time.
+      vec3 facet = normalize(vLeafNormal);
+      vec3 halfSum = sun + vLeafView;
+#else
+      vec3 facet = normal;
+      vec3 halfSum = sun + view;
+#endif
+      // sun and view are unit, so the sum vanishes only when the sun lies
+      // exactly behind the view ray. normalise(0) is NaN and that direction
+      // takes no highlight, so the guard keeps the Classic floor (0.001).
+      float halfLen2 = dot(halfSum, halfSum);
+      vec3 halfDir = halfLen2 > 1e-8 ? halfSum * inversesqrt(halfLen2) : facet;
+      specDot = halfLen2 > 1e-8 ? clamp(dot(facet, halfDir), 0.001, 1.0) : 0.001;
+    }
 #endif
     spec = floor(256.0 * pow(specDot, attributes.g));
     // The water glint (docs/architecture.md rule 9): for water slots a second, much

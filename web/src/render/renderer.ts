@@ -475,6 +475,12 @@ const TREE_TEXTURE_SLOT = 0x22;
  */
 const TREE_TEXTURE_UNIT = 4;
 /**
+ * Texture unit the tree pass reads the colour-slot Phong attributes from (the
+ * Enhanced Blinn-Phong hilite). The tree pass's arrays occupy 4..8, so 9 is
+ * free; the house pass also uses 9, and the two share no draw.
+ */
+const TREE_ATTRIBUTES_UNIT = 9;
+/**
  * Texture units the house pass binds at: the four size-class arrays at 4..7
  * plus the slot index at 8 (the tree pass's units — the two passes share no
  * draw), and the colour-slot attributes at 9. The shade map is at 2 and the
@@ -3032,6 +3038,10 @@ export class Renderer {
     const program = gpu.programs.get('trees', TREE_VERTEX, TREE_FRAGMENT, programDefines(request));
     program.use();
     this.bindShadeLookup(gpu, program);
+    // The colour-slot Phong intensity/sharpness the Enhanced Blinn-Phong
+    // hilite reads, at the tree pass's own free unit.
+    gpu.attributes.bind(TREE_ATTRIBUTES_UNIT);
+    gl.uniform1i(program.uniform('uAttributes'), TREE_ATTRIBUTES_UNIT);
     // The billboard's texture (rule 6): the same slot index and size-class
     // arrays the terrain samples, at their own units.
     this.bindTextureArrays(gpu, program, TREE_TEXTURE_UNIT);

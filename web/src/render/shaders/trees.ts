@@ -171,6 +171,8 @@ flat in float vMode;
 flat in float vShadeWord;
 
 uniform sampler2D uColorTable;
+// The colour-slot Phong attributes the Enhanced hilite reads.
+uniform sampler2D uAttributes;
 // The billboard's texture (rule 6): the slot index plus the four size-class
 // arrays, bound exactly as the terrain pass binds them.
 uniform usampler2D uTexIndex;
@@ -253,14 +255,48 @@ void main() {
     m = clamp(base + vJitter, 0.0, 255.0);
   }
 
-  // The standard evaluator (docs/architecture.md rule 2), without specular: ambient +
-  // diffuse with the shade byte. The 2D blades and the billboard pass the
-  // cell's shade; the 3D branches and leaves shade per face (rule 8).
+  // The standard evaluator (docs/architecture.md rule 2): ambient + diffuse with
+  // the shade byte, plus the Enhanced-only Blinn-Phong hilite below. The 2D
+  // blades and the billboard pass the cell's shade; the 3D branches and leaves
+  // shade per face (rule 8).
   float shade = uBillboard > 0.5 || uFlat > 0.5 ? vShade : treeShade();
   vec3 ambient = floor(m * uAmbient.rgb / 256.0);
   // The shadow map (SHADOW_MAPS) attenuates the direct term only.
   vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0 * shadowVisibility(vWorld);
   vec3 v = ambient + diffuse;
+
+#if BLINN_PHONG
+  // Enhanced: the per-slot Blinn-Phong hilite on 3D tree faces. The tree
+  // colour slots carry the catalogue's own Phong attributes (0x22..0x25:
+  // intensity 75, sharpness 10), and the sharpness byte is the pow exponent —
+  // the same mapping Classic's terrain and house terms use. Classic evaluates
+  // no tree specular at all, and the 2D blades and textured billboard have no
+  // face normal (their "normal" is the camera's), so those paths stay as they
+  // are.
+  if (uShadeParams.z > 0.5 && uBillboard < 0.5 && uFlat < 0.5) {
+    vec4 attributes = floor(texelFetch(uAttributes, ivec2(int(vSlot + 0.5), 0), 0) * 255.0
+                            + 0.5);
+    if (attributes.r > 0.0) {
+      // A branch quad's face normal is turned toward the camera, exactly as
+      // treeShade does; a leaf ribbon keeps its own.
+      vec3 n = normalize(vNormal);
+      if (vMode <= 1.5 && dot(n, uCameraPos.xyz - vWorld) < 0.0) n = -n;
+      vec3 sun = normalize(uSunDir.xyz);
+      vec3 halfSum = sun + normalize(uCameraPos.xyz - vWorld);
+      // sun and view are unit, so the sum vanishes only when the sun lies
+      // exactly behind the view ray; normalise(0) is NaN and that direction
+      // takes no highlight, so the guard drops the dot to zero.
+      float halfLen2 = dot(halfSum, halfSum);
+      vec3 halfDir = halfLen2 > 1e-8 ? halfSum * inversesqrt(halfLen2) : n;
+      float specDot = halfLen2 > 1e-8 ? clamp(dot(n, halfDir), 0.0, 1.0) : 0.0;
+      float spec = floor(256.0 * pow(specDot, attributes.g));
+      // The 3D shade divides by 8 under the self-shadow bit, so the hilite
+      // follows the same attenuation.
+      if ((uint(vShadeWord + 0.5) & 0x100u) != 0u) spec = floor(spec / 8.0);
+      v += floor(uLight.rgb * attributes.r * spec / 65536.0);
+    }
+  }
+#endif
 
   // Haze (docs/architecture.md rule 6) — identical to the terrain's.
   float density = uAmbient.w;
