@@ -15,12 +15,19 @@
  * aerial-perspective code at all and Classic remains byte-for-byte the same
  * haze term.
  */
-import { AERIAL_MAX_OPTICAL_DEPTH, AERIAL_MIN_DISTANCE } from '../aerial';
+import {
+  AERIAL_DENSITY_EXPONENT,
+  AERIAL_DENSITY_REFERENCE,
+  AERIAL_MAX_OPTICAL_DEPTH,
+  AERIAL_MIN_DISTANCE,
+} from '../aerial';
 
 export const AERIAL_GLSL = `#if AERIAL_PERSPECTIVE
 // Enhanced aerial perspective: the Classic haze term's replacement.
 const float AERIAL_MAX_OPTICAL_DEPTH = ${AERIAL_MAX_OPTICAL_DEPTH.toFixed(1)};
 const float AERIAL_MIN_DISTANCE = ${AERIAL_MIN_DISTANCE.toExponential(1)};
+const float AERIAL_DENSITY_REFERENCE = ${AERIAL_DENSITY_REFERENCE.toFixed(1)};
+const float AERIAL_DENSITY_EXPONENT = ${AERIAL_DENSITY_EXPONENT.toFixed(2)};
 
 // g(x) = (1 - e^-x) / x, with the series 1 - x/2 + x^2/6 near zero, so a level
 // ray (x = 0) does not divide by zero. Positive for every finite x, which makes
@@ -52,7 +59,10 @@ vec3 aerialPerspective(vec3 lit, vec3 world, vec3 hazeColour) {
   float cameraDensity = exp(-clamp((uCameraPos.z - uHazeColour.w) / scaleHeight,
                                    -60.0, 60.0));
   float shape = aerialDepthShape((world.z - uCameraPos.z) / scaleHeight);
-  float depth = clamp(density * extinction * rayLength * cameraDensity * shape,
+  // Sub-linear in the Haze setting (aerialExtinction on the CPU).
+  float sigma = extinction * AERIAL_DENSITY_REFERENCE
+              * pow(density / AERIAL_DENSITY_REFERENCE, AERIAL_DENSITY_EXPONENT);
+  float depth = clamp(sigma * rayLength * cameraDensity * shape,
                       0.0, AERIAL_MAX_OPTICAL_DEPTH);
   float transmittance = exp(-depth);
 

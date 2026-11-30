@@ -11,7 +11,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  AERIAL_DENSITY_EXPONENT,
+  AERIAL_DENSITY_REFERENCE,
   AERIAL_EXTINCTION_SCALE,
+  aerialExtinction,
   AERIAL_MAX_OPTICAL_DEPTH,
   AERIAL_PARAMS,
   AERIAL_SCALE_HEIGHT,
@@ -23,7 +26,7 @@ import {
   aerialTransmittance,
   type AerialInputs,
 } from '@/render/aerial';
-import { evaluate } from '@/render/atmosphere';
+import { evaluate, hazeH, hazeWeight } from '@/render/atmosphere';
 import type { Vec3 } from '@/render/camera';
 import { PER_FRAME_FIELDS, PER_FRAME_GLSL } from '@/render/gpu/uniforms';
 import { DISC_FRAGMENT } from '@/render/shaders/atmosphere';
@@ -111,7 +114,7 @@ describe('the exponential atmosphere', () => {
     expect(Number.isFinite(depth)).toBe(true);
     // The level-ray limit is σ₀ · d · exp(-(z - base)/H).
     const expected =
-      DENSITY * AERIAL_EXTINCTION_SCALE * 5000 * Math.exp(-(500 - BASE) / AERIAL_SCALE_HEIGHT);
+      aerialExtinction(DENSITY) * 5000 * Math.exp(-(500 - BASE) / AERIAL_SCALE_HEIGHT);
     expect(depth).toBeCloseTo(expected, 8);
   });
 
@@ -119,6 +122,48 @@ describe('the exponential atmosphere', () => {
     const inputsOff = { ...inputs([0, 50_000, 500]), density: 0 };
     expect(aerialOpticalDepth(CAMERA, inputsOff.point, 0, BASE)).toBe(0);
     expect(aerialPerspective(LIT, inputsOff)).toEqual(LIT);
+  });
+});
+
+describe('comparability with the Classic haze (H11)', () => {
+  /** Classic's equivalent optical depth: the mix w/(w+256) is 1 - exp(-τ). */
+  function classicDepth(camera: Vec3, point: Vec3, density: number, base: number): number {
+    const weight = hazeWeight(density, hazeH(camera, point, base, density));
+    return Math.log((weight + 256) / 256);
+  }
+
+  it('is sub-linear in the Haze setting and exact at the reference density', () => {
+    expect(aerialExtinction(AERIAL_DENSITY_REFERENCE)).toBeCloseTo(
+      AERIAL_DENSITY_REFERENCE * AERIAL_EXTINCTION_SCALE,
+      12,
+    );
+    expect(aerialExtinction(476) / aerialExtinction(100)).toBeLessThan(4.76);
+    expect(aerialExtinction(476)).toBeGreaterThan(aerialExtinction(100));
+    expect(aerialExtinction(0)).toBe(0);
+  });
+
+  it('stays within 2x of Classic at long range for Haze 100 and 476 scenes', () => {
+    // mountain7-like (Haze 476, low camera) and mountain1/3-like (Haze 100).
+    const cases: Array<[Vec3, number, number, number]> = [
+      [[0, 0, -370], -897, 476, -300],
+      [[0, 0, 980], 111, 100, 1200],
+      [[0, 0, 500], 0, 100, 300],
+    ];
+    for (const [camera, base, density, z] of cases) {
+      for (const distance of [10_000, 20_000]) {
+        const point: Vec3 = [distance, 0, z];
+        const aerial = aerialOpticalDepth(camera, point, density, base);
+        const classic = classicDepth(camera, point, density, base);
+        expect(aerial / classic).toBeLessThan(2);
+        expect(aerial / classic).toBeGreaterThan(0.4);
+      }
+    }
+  });
+
+  it('keeps a near mountain mostly clear in a Haze 476 scene', () => {
+    // Before the calibration 1 km of this scene was already 26% haze.
+    const depth = aerialOpticalDepth([0, 0, -370], [1500, 0, -300], 476, -897);
+    expect(1 - aerialTransmittance(depth)).toBeLessThan(0.2);
   });
 });
 
@@ -232,6 +277,13 @@ describe('the per-frame wiring', () => {
       AERIAL_SUN_GLOW,
       AERIAL_SUN_POWER,
     ]);
+    expect(AERIAL_GLSL).toContain(
+      `const float AERIAL_DENSITY_REFERENCE = ${AERIAL_DENSITY_REFERENCE.toFixed(1)};`,
+    );
+    expect(AERIAL_GLSL).toContain(
+      `const float AERIAL_DENSITY_EXPONENT = ${AERIAL_DENSITY_EXPONENT.toFixed(2)};`,
+    );
+    expect(AERIAL_GLSL).toContain('pow(density / AERIAL_DENSITY_REFERENCE');
     expect(AERIAL_GLSL).toContain(`const float AERIAL_MAX_OPTICAL_DEPTH`);
     expect(AERIAL_GLSL).toContain(`${AERIAL_MAX_OPTICAL_DEPTH.toFixed(1)};`);
   });
