@@ -21,9 +21,7 @@ import { TREE_FRAGMENT } from '@/render/shaders/trees';
 import {
   TONE_MAP_GLSL,
   TONE_MAP_KNEE,
-  TONE_MAP_NEUTRAL_EXPOSURE,
   TONE_MAP_WHITE,
-  toneExposureScale,
   toneMapChannel,
   toneMapParams,
   toneMapRgb,
@@ -35,21 +33,24 @@ describe('toneMapChannel', () => {
     expect(toneMapChannel(-3)).toBe(0);
   });
 
-  it('leaves the linear midtones below the knee untouched', () => {
-    for (const x of [0, 0.05, 0.25, 0.5, 0.69, TONE_MAP_KNEE]) {
-      expect(toneMapChannel(x)).toBeCloseTo(x, 12);
+  it('leaves everything up to the knee untouched', () => {
+    for (const x of [0, 0.05, 0.25, 0.5, 0.9, TONE_MAP_KNEE]) {
+      expect(toneMapChannel(x)).toBe(x);
     }
   });
 
+  it('keeps display white essentially white (regression: it used to be 0.85)', () => {
+    expect(toneMapChannel(1)).toBeGreaterThan(0.96);
+    expect(toneMapChannel(1)).toBeLessThanOrEqual(1);
+    // A sky/cloud/snow highlight within ~10 levels of 255 stays near-white.
+    expect(Math.round(toneMapChannel(1) * 255)).toBeGreaterThanOrEqual(245);
+  });
+
   it('is continuous at the knee and keeps the linear slope there', () => {
-    expect(toneMapChannel(TONE_MAP_KNEE)).toBeCloseTo(TONE_MAP_KNEE, 12);
-    expect(toneMapChannel(TONE_MAP_KNEE - 1e-6)).toBeCloseTo(TONE_MAP_KNEE, 5);
-    expect(toneMapChannel(TONE_MAP_KNEE + 1e-6)).toBeCloseTo(TONE_MAP_KNEE, 5);
-    // The shoulder's derivative at the knee is 1: both finite differences meet.
-    const before = (toneMapChannel(TONE_MAP_KNEE) - toneMapChannel(TONE_MAP_KNEE - 1e-5)) / 1e-5;
-    const after = (toneMapChannel(TONE_MAP_KNEE + 1e-5) - toneMapChannel(TONE_MAP_KNEE)) / 1e-5;
-    expect(before).toBeCloseTo(1, 4);
-    expect(after).toBeCloseTo(1, 4);
+    expect(toneMapChannel(TONE_MAP_KNEE + 1e-9)).toBeCloseTo(TONE_MAP_KNEE, 7);
+    const h = 1e-6;
+    const after = (toneMapChannel(TONE_MAP_KNEE + h) - toneMapChannel(TONE_MAP_KNEE)) / h;
+    expect(after).toBeCloseTo(1, 3);
   });
 
   it('is monotonic over the whole input range', () => {
@@ -61,14 +62,11 @@ describe('toneMapChannel', () => {
     }
   });
 
-  it('rolls highlights off toward the white point instead of clipping', () => {
-    // The shoulder is active above the knee and the curve approaches, but never
-    // reaches, the white point.
-    expect(toneMapChannel(1)).toBeGreaterThan(TONE_MAP_KNEE);
-    expect(toneMapChannel(1)).toBeLessThan(TONE_MAP_WHITE);
-    expect(toneMapChannel(2)).toBeGreaterThan(toneMapChannel(1));
-    expect(toneMapChannel(1_000_000)).toBeCloseTo(TONE_MAP_WHITE, 5);
-    expect(toneMapChannel(1_000_000)).toBeLessThanOrEqual(TONE_MAP_WHITE);
+  it('compresses HDR overshoot smoothly up to the white point, never past 1', () => {
+    expect(toneMapChannel(1.5)).toBeGreaterThan(toneMapChannel(1));
+    expect(toneMapChannel(1.5)).toBeLessThan(1);
+    expect(toneMapChannel(TONE_MAP_WHITE)).toBeCloseTo(1, 12);
+    expect(toneMapChannel(1_000_000)).toBe(1);
   });
 
   it('keeps a neutral grey neutral', () => {
@@ -76,34 +74,9 @@ describe('toneMapChannel', () => {
     expect(g).toBe(r);
     expect(b).toBe(r);
   });
-});
 
-describe('tone exposure scale', () => {
-  it('is exactly 1 at the neutral exposure, manual or auto', () => {
-    expect(toneExposureScale(TONE_MAP_NEUTRAL_EXPOSURE, false)).toBe(1);
-    expect(toneExposureScale(TONE_MAP_NEUTRAL_EXPOSURE, true)).toBe(1);
-  });
-
-  it('rises with exposure and stays bounded', () => {
-    const low = toneExposureScale(0, false);
-    const mid = toneExposureScale(128, false);
-    const high = toneExposureScale(255, false);
-    expect(low).toBeLessThan(mid);
-    expect(mid).toBeLessThan(high);
-    expect(low).toBeGreaterThan(0.7);
-    expect(high).toBeLessThan(1.42);
-    // Auto exposure has already normalised the frame, so its trim is gentler.
-    expect(toneExposureScale(255, true)).toBeLessThan(high);
-    expect(toneExposureScale(0, true)).toBeGreaterThan(low);
-  });
-
-  it('packs the uniform as (exposure, knee, white, padding)', () => {
-    expect(toneMapParams(200, false)).toEqual([
-      toneExposureScale(200, false),
-      TONE_MAP_KNEE,
-      TONE_MAP_WHITE,
-      0,
-    ]);
+  it('packs the uniform as (reserved gain 1, knee, white, padding)', () => {
+    expect(toneMapParams()).toEqual([1, TONE_MAP_KNEE, TONE_MAP_WHITE, 0]);
   });
 });
 
@@ -117,7 +90,6 @@ const TONE_MAPPED = {
   CLOUD_FRAGMENT,
   DISC_FRAGMENT,
   STAR_FRAGMENT,
-  IMAGE_FRAGMENT,
 };
 
 /** The original Classic final write, which the `#else` arm must preserve. */
@@ -133,7 +105,6 @@ const CLASSIC_ARM: Record<keyof typeof TONE_MAPPED, string> = {
   CLOUD_FRAGMENT: 'fragColor = vec4(vColour, vAlpha);',
   DISC_FRAGMENT: 'fragColor = vec4(vec3(out3) / 255.0, 1.0);',
   STAR_FRAGMENT: 'fragColor = vec4(colour, alpha);',
-  IMAGE_FRAGMENT: 'fragColor = vec4(texel.rgb, uImageAlpha);',
 };
 
 describe('tone-map shader source', () => {
@@ -142,7 +113,7 @@ describe('tone-map shader source', () => {
     expect(TONE_MAP_GLSL).not.toMatch(/#\s*ifn?def\b/);
     expect(TONE_MAP_GLSL).toContain('uToneParams.y');
     expect(TONE_MAP_GLSL).toContain('uToneParams.z');
-    expect(TONE_MAP_GLSL).toContain('uToneParams.x');
+    expect(TONE_MAP_GLSL).not.toContain('uToneParams.x');
   });
 
   it('calls toneMap in every Enhanced fragment path, guarded by #if TONE_MAPPING', () => {
@@ -166,9 +137,14 @@ describe('tone-map shader source', () => {
     expect(TERRAIN_COLOR_FRAGMENT).toContain('fragColor = vec4(display, 1.0);');
   });
 
+  it('never tone-maps overlay images (preview must match the final composite)', () => {
+    expect(IMAGE_FRAGMENT).not.toContain('toneMap');
+    expect(IMAGE_FRAGMENT).not.toContain('TONE_MAPPING');
+    expect(IMAGE_FRAGMENT).toContain('fragColor = vec4(texel.rgb, uImageAlpha);');
+  });
+
   it('never tone-maps alpha or coverage', () => {
     expect(STAR_FRAGMENT).toContain('vec4(toneMap(colour), alpha)');
     expect(CLOUD_FRAGMENT).toContain('fragColor.rgb = toneMap(fragColor.rgb)');
-    expect(IMAGE_FRAGMENT).toContain('vec4(toneMap(texel.rgb), uImageAlpha)');
   });
 });
