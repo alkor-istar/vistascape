@@ -3002,8 +3002,15 @@ export class Renderer {
     // sun and moon are omitted: the reflection is sampled at half resolution
     // through a rippled Fresnel and a tessellated disc adds nothing a pixel
     // there could show.
+    //
+    // The horizon plane is deliberately **not** reflected. It is a flat disc at
+    // the terrain's minimum elevation — for a sea scene the water surface
+    // itself — and a stand-in for the far ground below the horizon, not a
+    // surface with an underside. The mirrored eye sits below the water plane,
+    // so from it the disc is an overhead lid: drawing it paints the horizon
+    // slot's green over the sky dome that the water should mirror. The main
+    // pass keeps drawing it exactly as before.
     if (scene.skyOn) this.drawAtmosphereMesh(gpu, gpu.dome, features);
-    if (scene.horizonOn) this.drawAtmosphereMesh(gpu, gpu.horizon, features);
     if (this.grid) {
       // Counters go into a scratch object: the reflection is not part of the
       // frame's reported triangle count.

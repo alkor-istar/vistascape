@@ -13,7 +13,7 @@
  *  - the terrain shader source: `#if WATER_REFLECTION` carries the sampler and
  *    the Fresnel composite, and the flag-off/Classic source has neither.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createDefaultDocument, type SceneDocument } from '@/scene/document';
 import type { DerivedMaps } from '@/scene/colorMaps';
@@ -427,6 +427,47 @@ function renderGate(water: boolean, zone: number, features: ReturnType<typeof re
   return allocations;
 }
 
+/**
+ * The meshes `drawAtmosphereMesh` is asked to draw, in call order, for one
+ * Enhanced frame with the sky and horizon on. The renderer's own method is
+ * spied on (rather than trying to tell the two vertex-coloured meshes apart in
+ * the fake GL call stream), so the assertion pins the *layer set* each pass
+ * asks for: the main pass must still draw the horizon, the reflection pass must
+ * not.
+ */
+function atmosphereDrawOrder(horizon: 0 | 1): {
+  meshes: unknown[];
+  dome: unknown;
+  horizon: unknown;
+} {
+  const fake = fakeGl();
+  const renderer = Renderer.create(fakeCanvas(fake.gl))!;
+  const terrain = grid(80, 80);
+  const document = sceneWith(300);
+  renderer.setScene(
+    {
+      ...document,
+      settings: { ...document.settings, sky: 1, horizon },
+    } as SceneDocument,
+    terrain,
+    maps(terrain, 0x33),
+  );
+  const internal = renderer as unknown as {
+    gpu: { dome: unknown; horizon: unknown };
+    drawAtmosphereMesh: (...args: unknown[]) => void;
+  };
+  const spy = vi.spyOn(internal, 'drawAtmosphereMesh');
+  renderer.renderImage(320, 240, 'enhanced', {
+    features: resolveFeatures(true, { waterReflection: true }),
+  });
+  const meshes = spy.mock.calls.map((call) => call[1]);
+  spy.mockRestore();
+  const dome = internal.gpu.dome;
+  const horizonMesh = internal.gpu.horizon;
+  renderer.dispose();
+  return { meshes, dome, horizon: horizonMesh };
+}
+
 describe('water reflection pass gate', () => {
   it('allocates the half-resolution target when the flag is on, water exists and the camera is above the plane', () => {
     const allocations = renderGate(true, 300, resolveFeatures(true, { waterReflection: true }));
@@ -451,6 +492,20 @@ describe('water reflection pass gate', () => {
 
   it('skips the pass in Classic', () => {
     expect(renderGate(true, 300, resolveFeatures(false))).toHaveLength(0);
+  });
+
+  it('does not draw the horizon plane in the reflection pass, but keeps it in the main pass', () => {
+    const { meshes, dome, horizon } = atmosphereDrawOrder(1);
+    // Label the meshes instead of comparing the objects: a failed expectation
+    // then prints two readable sequences rather than deep-inspecting the
+    // meshes' GL handles.
+    const layers = meshes.map((mesh) =>
+      mesh === dome ? 'dome' : mesh === horizon ? 'horizon' : 'other',
+    );
+    // Main pass: dome, then horizon. Reflection pass: dome only. A horizon
+    // draw in the reflected frame would put the disc's green between the
+    // mirrored eye and the sky (its underside), tinting the water green.
+    expect(layers).toEqual(['dome', 'horizon', 'dome']);
   });
 });
 
