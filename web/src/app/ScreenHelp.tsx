@@ -1,7 +1,7 @@
 /**
  * Per-screen help: the small `?` button in a screen's accordion header and the
  * dialog it opens. The copy comes from the screen registry, and the link points
- * at the matching local section of `docs/user-guide.md`.
+ * at the matching section of `guide.html` (the user guide rendered at build time).
  */
 import { useState } from 'react';
 import styled from 'styled-components';
@@ -80,9 +80,7 @@ export function ScreenHelp({ definition }: ScreenHelpProps) {
             >
               User guide: {definition.label}
             </Guide>
-            <GuideNote>
-              Opens the local guide (docs/user-guide.md) at this screen’s section.
-            </GuideNote>
+            <GuideNote>Opens the user guide at this screen’s section.</GuideNote>
           </div>
         </Body>
       </Dialog>

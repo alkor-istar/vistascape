@@ -205,9 +205,12 @@ export const screenDefinitions: Record<ScreenId, ScreenDefinition> = {
   },
 };
 
-/** The local user-guide link for a screen (a heading anchor in `docs/`). */
+/**
+ * The user-guide link for a screen: a heading anchor in `guide.html`, the page
+ * the build (and the dev server) renders from `docs/user-guide.md`.
+ */
 export function screenGuideHref(id: ScreenId): string {
-  return `docs/user-guide.md#${screenDefinitions[id].guideAnchor}`;
+  return `guide.html#${screenDefinitions[id].guideAnchor}`;
 }
 
 export interface ScreenGroup {

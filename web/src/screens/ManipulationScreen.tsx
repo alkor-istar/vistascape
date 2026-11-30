@@ -223,6 +223,15 @@ export function ManipulationScreen() {
                 </Button>
               ) : null}
             </>
+          ) : session.stretch ? (
+            <Button
+              onClick={() => clearStretch()}
+              disabled={busy}
+              data-testid="stretch-clear"
+              title="A persistent stretch is set; clear it before using Classic Stretch"
+            >
+              Clear stretch
+            </Button>
           ) : session.stretchPreview === null ? (
             <Button
               disabled={noGrid}
@@ -265,6 +274,13 @@ export function ManipulationScreen() {
             time to the derived grid; the edit log and Undo are untouched. Change the Terrain
             screen's valley settings to exaggerate it live, or clear it to restore the base
             landscape.
+          </Note>
+        ) : null}
+
+        {!nonDestructive && session.stretch ? (
+          <Note data-testid="stretch-classic-note">
+            This landscape carries a persistent stretch (feature size {session.stretch.divisor}),
+            applied at render time. Clear it to use Classic Stretch.
           </Note>
         ) : null}
 

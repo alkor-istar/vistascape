@@ -1751,6 +1751,7 @@ export class Renderer {
         height: plan.frameHeight,
         target: 'final',
         mode,
+        features: options.features,
         supersample: plan.supersample,
       },
       plan.frameWidth,
