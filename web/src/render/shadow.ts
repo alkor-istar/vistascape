@@ -86,6 +86,26 @@ export interface ShadowFitOptions {
   resolution: number;
   /** Extra world metres of margin on every side (defaults to 0). */
   padding?: number;
+  /**
+   * The whole terrain's box. Only the depth range uses it: the near plane is
+   * pulled toward the sun far enough that a ridge outside `bounds` (the
+   * clipped region) on the sun side still casts into it.
+   */
+  terrainBounds?: ShadowBounds;
+}
+
+/** Quarter-octave steps: the square's half-size only ever takes these values. */
+const HALF_SIZE_STEPS_PER_OCTAVE = 4;
+
+/**
+ * Round `value` up to the next quarter-octave step, so the light square (and
+ * with it the texel size) stays constant while edge clipping makes the fitted
+ * region grow and shrink continuously.
+ */
+export function quantiseHalfSize(value: number): number {
+  if (!(value > 0)) return value;
+  const step = Math.ceil(Math.log2(value) * HALF_SIZE_STEPS_PER_OCTAVE - 1e-9);
+  return 2 ** (step / HALF_SIZE_STEPS_PER_OCTAVE);
 }
 
 /** The shadow map's edge for a render target (the preview draws a smaller map). */
@@ -194,8 +214,25 @@ export function fitShadowCamera(options: ShadowFitOptions): ShadowCamera | null 
     if (z < minZ) minZ = z;
     if (z > maxZ) maxZ = z;
   }
-  const halfSize = Math.max(maxX - minX, maxY - minY) / 2 + padding;
-  const near = minZ - padding;
+  const needed = Math.max(maxX - minX, maxY - minY) / 2 + padding;
+  // One extra texel of room, because snapping the centre moves it by up to
+  // half a texel on each axis.
+  const halfSize = quantiseHalfSize(needed * (1 + 2 / resolution));
+  let near = minZ - padding;
+  if (options.terrainBounds) {
+    const tmin = options.terrainBounds.min;
+    const tmax = options.terrainBounds.max;
+    for (const corner of boundsCorners({
+      min: [Math.min(tmin[0], tmax[0]), Math.min(tmin[1], tmax[1]), Math.min(tmin[2], tmax[2])],
+      max: [Math.max(tmin[0], tmax[0]), Math.max(tmin[1], tmax[1]), Math.max(tmin[2], tmax[2])],
+    })) {
+      const z =
+        forward[0] * (corner[0] - centre[0]) +
+        forward[1] * (corner[1] - centre[1]) +
+        forward[2] * (corner[2] - centre[2]);
+      if (Number.isFinite(z) && z - padding < near) near = z - padding;
+    }
+  }
   const far = maxZ + padding;
   // A box with no screen-space extent has no meaningful square (the padding
   // alone would make one, but every corner would share its edge).
@@ -203,10 +240,15 @@ export function fitShadowCamera(options: ShadowFitOptions): ShadowCamera | null 
   if (!(halfSize > 0) || !(far > near) || !Number.isFinite(halfSize)) return null;
 
   const texelSize = (2 * halfSize) / resolution;
-  // Snap the centre on the two screen-space axes only: `forward` is orthogonal
-  // to both, so the depth range is unchanged by the shift.
-  const snapX = Math.round((minX + maxX) / 2 / texelSize) * texelSize;
-  const snapY = Math.round((minY + maxY) / 2 / texelSize) * texelSize;
+  // Snap in *absolute* light space: project the centre onto right/up, round
+  // those coordinates to whole texels and rebuild the centre. (Snapping the
+  // offset from the box's own midpoint is always ~0, since the corners are
+  // symmetric about it.) `forward` is orthogonal to both axes, so the depth
+  // range is unchanged by the shift.
+  const absX = right[0] * centre[0] + right[1] * centre[1] + right[2] * centre[2];
+  const absY = up[0] * centre[0] + up[1] * centre[1] + up[2] * centre[2];
+  const snapX = Math.round(absX / texelSize) * texelSize - absX;
+  const snapY = Math.round(absY / texelSize) * texelSize - absY;
   const snapped: Vec3 = [
     centre[0] + right[0] * snapX + up[0] * snapY,
     centre[1] + right[1] * snapX + up[1] * snapY,
@@ -330,8 +372,9 @@ export class ShadowMap {
         gl.UNSIGNED_INT,
         null,
       );
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      // LINEAR on a comparison sampler is hardware 2x2 PCF per tap.
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       // The comparison sampler: `texture(uShadowMap, vec3(uv, z))` returns 1

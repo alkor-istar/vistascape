@@ -146,6 +146,7 @@ import {
   ShadowMap,
   clipShadowBounds,
   fitShadowCamera,
+  type ShadowCamera,
   shadowMapSize,
   terrainShadowBounds,
 } from './shadow';
@@ -845,7 +846,12 @@ export class Renderer {
    * the pass did not run (the flag off, Shadows 0, no grid, a refused depth
    * texture). The lit passes bind the sampler only when this is set.
    */
-  private shadowView: { viewProj: Mat4; texel: number; bias: number } | null = null;
+  private shadowView: {
+    viewProj: Mat4;
+    texel: number;
+    bias: number;
+    fit: [number, number, number];
+  } | null = null;
   /** Set after a context loss; every draw is a no-op until restored. */
   private suspended = false;
   private disposed = false;
@@ -1945,8 +1951,17 @@ export class Renderer {
     // `SHADOW_MAPS 0`: no shadow sampler is bound, so the frame is the
     // Classic/flag-off frame exactly rather than a map sampled from a
     // half-initialised texture.
-    const shadowsOn =
-      requested.shadowMaps && scene.document.settings.shadows !== 0 && this.grid !== null;
+    // The light camera is fitted *here*, before the features are chosen, so a
+    // pass that cannot run (a refused depth texture, no bounds, a sun at or
+    // below the horizon) compiles the frame without `SHADOW_MAPS` instead of
+    // leaving a stale map or an unbound sampler behind. `shadowView` is
+    // cleared every frame for the same reason.
+    this.shadowView = null;
+    const shadowPlan =
+      requested.shadowMaps && scene.document.settings.shadows !== 0 && this.grid !== null
+        ? this.planShadowPass(gpu, scene, request)
+        : null;
+    const shadowsOn = shadowPlan !== null;
     const features = shadowsOn ? requested : { ...requested, shadowMaps: false };
     const frameRequest: RenderRequest = shadowsOn ? request : { ...request, features };
     // The CPU-generated atmosphere colours are baked into one mesh per frame
@@ -1991,7 +2006,7 @@ export class Renderer {
     // the frame's colour and depth attachments are untouched; the target and
     // viewport are restored immediately after.
     if (shadowsOn) {
-      this.drawShadowPass(gpu, scene, frameRequest, maxdim);
+      this.drawShadowPass(gpu, scene, frameRequest, maxdim, shadowPlan!);
       this.restoreFrameTarget(request, width, height);
     }
 
@@ -2780,22 +2795,19 @@ export class Renderer {
    * for this frame (`skipDraw`), so their draws here and in the lit pass share
    * one CPU cull and one upload; the lit pass then redraws the same buffers.
    *
-   * A skipped pass (no grid, a refused texture, a degenerate sun) leaves
-   * `shadowView` null, and the lit shaders were compiled without
-   * `SHADOW_MAPS` for that frame.
+   * A pass that cannot run (no grid, a refused texture, a degenerate sun) is
+   * rejected up front by `planShadowPass`; the frame then compiles its lit
+   * programs without `SHADOW_MAPS` and `shadowView` stays null.
    */
-  private drawShadowPass(
+  private planShadowPass(
     gpu: GpuResources,
     scene: SceneSnapshot,
     request: RenderRequest,
-    maxdim: number,
-  ): void {
-    const gl = this.gl;
+  ): { fitted: ShadowCamera; size: number } | null {
     const grid = this.grid;
-    if (!grid) return;
+    if (!grid) return null;
     const size = shadowMapSize(request.target);
-    const shadow = gpu.shadow;
-    if (!shadow.ensure(size)) return;
+    if (!gpu.shadow.ensure(size)) return null;
     const camera = scene.document.settings.camera_position as Vec3;
     const bounds = terrainShadowBounds({
       width: grid.width,
@@ -2807,7 +2819,7 @@ export class Renderer {
       maxElevation: this.gridMaxElevation,
       objectHeight: SHADOW_OBJECT_HEIGHT,
     });
-    if (!bounds) return;
+    if (!bounds) return null;
     const radius = Math.min(
       scene.renderRange > 0 ? scene.renderRange : DEFAULT_SHADOW_RADIUS,
       MAX_SHADOW_RADIUS,
@@ -2817,8 +2829,22 @@ export class Renderer {
       sunDir: scene.atmosphere.sunDir,
       bounds: region,
       resolution: size,
+      terrainBounds: bounds,
     });
-    if (!fitted) return;
+    return fitted ? { fitted, size } : null;
+  }
+
+  private drawShadowPass(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    maxdim: number,
+    plan: { fitted: ShadowCamera; size: number },
+  ): void {
+    const gl = this.gl;
+    const { fitted, size } = plan;
+    const shadow = gpu.shadow;
+    const camera = scene.document.settings.camera_position as Vec3;
     // The light's own frustum: casters behind the camera but inside the map
     // must still be drawn.
     const planes = frustumPlanes(fitted.viewProj);
@@ -2900,15 +2926,18 @@ export class Renderer {
     }
 
     shadow.end();
-    // The base depth bias, about 2 texels of the map's own depth range. The
-    // lit shaders scale it by the surface slope (shaders/shadow.ts
-    // `shadowBias`): a surface the sun sees edge-on needs several times this,
-    // while a flat plain at 45° needs ~2×. The extra half-texel over the old
-    // 1.5 covers the fine caster's remaining sub-cell error; the base alone is
-    // still small enough to keep a tree's contact shadow attached to its trunk.
+    // Depth bias is a small constant (a few tenths of a metre, normalised by the
+    // depth range); the lit shaders add a normal offset of ~1.25 texels scaled
+    // by (1 - N.L) and a receiver-plane slope per PCF tap (`shadowVisibility`),
+    // so contact shadows stay attached at low sun angles.
     const span = Math.max(fitted.far - fitted.near, 1e-3);
-    const bias = Math.min(0.004, Math.max(0.0002, (2.0 * fitted.texelSize) / span));
-    this.shadowView = { viewProj: fitted.viewProj, texel: 1 / size, bias };
+    const bias = Math.max(0.3, 0.15 * fitted.texelSize) / span;
+    this.shadowView = {
+      viewProj: fitted.viewProj,
+      texel: 1 / size,
+      bias,
+      fit: [fitted.halfSize, span / 2, fitted.texelSize],
+    };
   }
 
   /**
@@ -3039,6 +3068,7 @@ export class Renderer {
     gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, shadow.viewProj);
     gl.uniform2f(program.uniform('uShadowTexel'), shadow.texel, shadow.texel);
     gl.uniform1f(program.uniform('uShadowBias'), shadow.bias);
+    gl.uniform4f(program.uniform('uShadowFit'), shadow.fit[0], shadow.fit[1], shadow.fit[2], 0);
   }
 
   private drawTerrain(
