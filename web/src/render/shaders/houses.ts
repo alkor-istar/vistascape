@@ -399,7 +399,7 @@ void main() {
   vec3 ambient = floor(m * uAmbient.rgb / 256.0);
   // The shadow map (SHADOW_MAPS) attenuates the direct terms only: ambient
   // stays, and the specular highlight is lost where the sun is blocked.
-  float shadow = shadowVisibility(vWorld);
+  float shadow = shadowVisibility(vWorld, vSpecNormal);
   vec3 diffuse = floor(m * vShade / 256.0) * uLight.rgb / 256.0 * shadow;
   vec3 specular = floor(uLight.rgb * spec / 65536.0) * shadow;
   vec3 v = ambient + diffuse + specular;

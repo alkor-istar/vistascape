@@ -311,7 +311,7 @@ describe('shadow shader source', () => {
     for (const [name, source] of Object.entries(LIT_FRAGMENTS)) {
       const on = preprocess(source, { SHADOW_MAPS: 1 });
       expect(on, `${name} declares no shadow sampler`).toContain('sampler2DShadow uShadowMap');
-      expect(on, `${name} never calls the lookup`).toContain('shadowVisibility(vWorld)');
+      expect(on, `${name} never calls the lookup`).toContain('shadowVisibility(vWorld, ');
       expect(on).toContain('texture(uShadowMap');
     }
   });
@@ -333,14 +333,14 @@ describe('shadow shader source', () => {
     expect(ambient).toBeDefined();
     expect(ambient).not.toContain('shadowVisibility');
     const diffuse = terrain.split('\n').find((line) => line.includes('vec3 diffuse ='));
-    expect(terrain).toContain('float shadow = shadowVisibility(vWorld);');
+    expect(terrain).toContain('float shadow = shadowVisibility(vWorld, normal);');
     expect(diffuse).toContain('* shadow');
     const tree = preprocess(TREE_FRAGMENT, { SHADOW_MAPS: 1 });
     expect(tree.split('\n').find((line) => line.includes('vec3 diffuse ='))).toContain(
       'shadowVisibility',
     );
     const house = preprocess(HOUSE_FRAGMENT, { SHADOW_MAPS: 1 });
-    expect(house).toContain('float shadow = shadowVisibility(vWorld);');
+    expect(house).toContain('float shadow = shadowVisibility(vWorld, vSpecNormal);');
     expect(house.split('\n').find((line) => line.includes('vec3 diffuse ='))).toContain('* shadow');
     expect(house.split('\n').find((line) => line.includes('vec3 specular ='))).toContain(
       '* shadow',
@@ -349,9 +349,27 @@ describe('shadow shader source', () => {
 
   it('compiles the lookup to a constant 1.0 when the flag is off', () => {
     const off = preprocess(SHADOW_SAMPLE_GLSL, { SHADOW_MAPS: 0 });
-    expect(off).toContain('float shadowVisibility(vec3 world)');
+    expect(off).toContain('float shadowVisibility(vec3 world, vec3 normal)');
     expect(off).toContain('return 1.0;');
     expect(off).not.toContain('texture(');
+  });
+
+  it('scales the depth bias by the surface slope', () => {
+    // A fixed 1.5-texel bias leaves diagonal acne on flat ground at the common
+    // 45° sun: the 3x3 corner taps are sqrt2 texels away and the depth gradient
+    // per texel is tan(theta). The lookup must take the geometric normal and
+    // scale the base bias by (1 + tan(theta)).
+    const on = preprocess(SHADOW_SAMPLE_GLSL, { SHADOW_MAPS: 1 });
+    expect(on).toContain('float shadowBias(vec3 normal)');
+    expect(on).toContain('uSunDir.xyz');
+    expect(on).toContain('uShadowBias * (1.0 + slope)');
+    expect(on).toContain('float depth = light.z * 0.5 + 0.5 - shadowBias(normal);');
+    // Every lookup passes a normal, so no lit fragment falls back to the
+    // unscaled constant.
+    for (const [name, source] of Object.entries(LIT_FRAGMENTS)) {
+      const lit = preprocess(source, { SHADOW_MAPS: 1 });
+      expect(lit, `${name} still uses the flat bias`).not.toContain('shadowVisibility(vWorld)');
+    }
   });
 });
 

@@ -474,7 +474,7 @@ void main() {
   // Placeholder only: shown for the frame or two before the kernel maps
   // arrive. The real evaluator is TERRAIN_COLOR_FRAGMENT. A shadow map
   // attenuates the direct fraction (0.65) only; the 0.35 ambient stays.
-  float light = 0.35 + 0.65 * lambert * shadowVisibility(vWorld);
+  float light = 0.35 + 0.65 * lambert * shadowVisibility(vWorld, normalize(vNormal));
   vec3 colour = base * light;
 
 #if AERIAL_PERSPECTIVE
@@ -1297,7 +1297,7 @@ void main() {
   // Shadow maps (SHADOW_MAPS) attenuate the *direct* terms only: ambient
   // stays, so a shadowed slope keeps the sky's contribution; shadowVisibility
   // is 1.0 on the Classic/flag-off path (it compiles to a constant there).
-  float shadow = shadowVisibility(vWorld);
+  float shadow = shadowVisibility(vWorld, normal);
   vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0 * shadow;
   vec3 specular = floor(uLight.rgb * intensity * spec / 65536.0) * shadow;
   vec3 v = ambient + diffuse + specular;

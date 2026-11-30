@@ -3,10 +3,13 @@
  *
  * `SHADOW_SAMPLE_GLSL` is the sampling half every lit fragment shader embeds:
  * it projects the fragment into the light camera, rejects the light frustum's
- * outside, and averages nine hardware depth comparisons (a 3×3 PCF). The
- * `#else` branch defines the same function as 1.0 and never declares a shadow
- * sampler, so a Classic program (or an Enhanced frame whose pass was skipped)
- * has no shadow state at all.
+ * outside, and averages nine hardware depth comparisons (a 3×3 PCF). The depth
+ * bias is *slope-scaled from the fragment's normal*: a surface seen at a
+ * glancing angle by the sun changes depth much faster across one shadow texel,
+ * so a fixed bias only clears flat ground under a high sun. The `#else` branch
+ * defines the same function as 1.0 and never declares a shadow sampler, so a
+ * Classic program (or an Enhanced frame whose pass was skipped) has no shadow
+ * state at all.
  *
  * The depth pass itself uses three minimal vertex shaders — terrain, trees and
  * houses — that write `uLightViewProj * world` and an empty fragment stage.
@@ -33,12 +36,43 @@ uniform sampler2DShadow uShadowMap;
 uniform mat4 uLightViewProj;
 // One shadow texel in uv units: (1/size, 1/size).
 uniform vec2 uShadowTexel;
-// Normalised-depth bias (the shadow map's own 0..1 depth range).
+// Normalised-depth base bias: about 1.5 shadow texels of the light's own depth
+// range. The lookup scales it by the surface slope (below).
 uniform float uShadowBias;
 
 /**
+ * The normal-scaled depth bias, in normalised light depth.
+ *
+ * One shadow texel of map space covers a slab of surface whose depth span is
+ * tan(theta) texels, where theta is the angle between the surface normal and
+ * the direction toward the sun: a surface the light sees edge-on sweeps through
+ * depth quickly. The 3×3 PCF's corner taps sit sqrt2 texels from the centre, so
+ * the flat-ground gradient is about 1.4·tan(theta) texels — a fixed 1.5-texel
+ * bias is only clear while tan(theta) < ~1.06 (a sun above ~43°). At the common
+ * 45° it sits within a few percent of the gradient and leaves diagonal acne
+ * bands across open ground; a lower sun is much worse.
+ *
+ * Scaling the base by (1 + tan(theta)) gives a flat plain 2× at 45° and ~2.7×
+ * at a 60° sun. A face already turned away from the light gets no direct term
+ * anyway, so the slope caps at 8 instead of growing without bound at grazing.
+ */
+float shadowBias(vec3 normal) {
+  float n2 = dot(normal, normal);
+  float s2 = dot(uSunDir.xyz, uSunDir.xyz);
+  if (!(n2 > 1e-12) || !(s2 > 1e-12)) return uShadowBias;
+  float ndl = clamp(
+    dot(normal * inversesqrt(n2), uSunDir.xyz * inversesqrt(s2)),
+    0.0,
+    1.0
+  );
+  float slope = min(sqrt(max(1.0 - ndl * ndl, 0.0)) / max(ndl, 1e-3), 8.0);
+  return uShadowBias * (1.0 + slope);
+}
+
+/**
  * 1.0 where the direct sun reaches the world position, 0.0 fully shadowed
- * (the average of a 3×3 PCF).
+ * (the average of a 3×3 PCF). The normal argument is the surface's geometric
+ * normal; it only selects the slope-scaled bias.
  *
  * The light camera is orthographic, so the projected w is 1 and the depth is
  * a linear [0, 1] value. Fragments outside the light frustum — beyond the
@@ -46,11 +80,11 @@ uniform float uShadowBias;
  * camera's neighbourhood, not the whole world, and an unshadowed far field is
  * less wrong than a hard edge at the map's border.
  */
-float shadowVisibility(vec3 world) {
+float shadowVisibility(vec3 world, vec3 normal) {
   vec4 light = uLightViewProj * vec4(world, 1.0);
   vec2 uv = light.xy * 0.5 + 0.5;
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 1.0;
-  float depth = light.z * 0.5 + 0.5 - uShadowBias;
+  float depth = light.z * 0.5 + 0.5 - shadowBias(normal);
   if (depth <= 0.0 || depth >= 1.0) return 1.0;
   float sum = 0.0;
   for (int y = -1; y <= 1; y += 1) {
@@ -63,7 +97,7 @@ float shadowVisibility(vec3 world) {
 #else
 // Classic, or the flag off: the direct term is unattenuated and this variant
 // has no shadow sampler.
-float shadowVisibility(vec3 world) {
+float shadowVisibility(vec3 world, vec3 normal) {
   return 1.0;
 }
 #endif

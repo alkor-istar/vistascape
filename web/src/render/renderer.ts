@@ -2900,8 +2900,10 @@ export class Renderer {
     }
 
     shadow.end();
-    // A depth bias of about a texel in the map's own depth range: enough to
-    // clear the ortho rasteriser's coplanar acne, small enough to keep a
+    // The base depth bias, about 1.5 texels of the map's own depth range. The
+    // lit shaders scale it by the surface slope (shaders/shadow.ts
+    // `shadowBias`): a surface the sun sees edge-on needs several times this,
+    // while a flat plain at 45° needs ~2×. The base alone was chosen to keep a
     // tree's contact shadow attached to its trunk.
     const span = Math.max(fitted.far - fitted.near, 1e-3);
     const bias = Math.min(0.004, Math.max(0.0002, (1.5 * fitted.texelSize) / span));

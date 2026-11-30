@@ -264,7 +264,7 @@ void main() {
   float shade = uBillboard > 0.5 || uFlat > 0.5 ? vShade : treeShade();
   vec3 ambient = floor(m * uAmbient.rgb / 256.0);
   // The shadow map (SHADOW_MAPS) attenuates the direct term only.
-  vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0 * shadowVisibility(vWorld);
+  vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0 * shadowVisibility(vWorld, vNormal);
   vec3 v = ambient + diffuse;
 
 #if BLINN_PHONG
