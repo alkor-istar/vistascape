@@ -118,7 +118,7 @@ for (const { width, height } of [
       expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
       await expect(
         dialog.getByRole('link', { name: 'Open the user guide: Creation' }),
-      ).toHaveAttribute('href', 'docs/user-guide.md#creation');
+      ).toHaveAttribute('href', 'guide.html#creation');
       await page.keyboard.press('Escape');
     } else {
       await expect(page.getByTestId('right-column')).toBeVisible();
