@@ -110,8 +110,19 @@ describe('atmosphere geometry cache', () => {
     const uploaded = (array: Float32Array) =>
       fake.calls.some(([name, args]) => name === 'bufferData' && args[1] === array);
 
+    // The Classic layer is built on demand by the Classic cloud draw, so an
+    // Enhanced frame that takes the tiled path never pays for it: `setScene`
+    // alone builds nothing, and `ensure` stands in for the draw.
+    const internals = renderer as unknown as {
+      gpu: unknown;
+      ensureClassicClouds(gpu: unknown): void;
+    };
+    const ensure = (): void => internals.ensureClassicClouds(internals.gpu);
+
     const grid = flatGrid(64);
     renderer.setScene(cloudyScene([3000, 9000, 1500]), grid, null, assets);
+    expect(builds).toHaveLength(0);
+    ensure();
     expect(builds).toHaveLength(1);
     const north = builds[0]!;
     expect(north.mesh.triangles).toBeGreaterThan(0);
@@ -119,11 +130,14 @@ describe('atmosphere geometry cache', () => {
 
     // Same scene again: nothing is rebuilt.
     renderer.setScene(cloudyScene([3000, 9000, 1500]), grid, null, assets);
+    ensure();
     expect(builds).toHaveLength(1);
 
     // Heading change only (same position): the clouds follow the view.
     const callsBefore = fake.calls.length;
     renderer.setScene(cloudyScene([3000, -3000, 1500]), grid, null, assets);
+    expect(builds).toHaveLength(1);
+    ensure();
     expect(builds).toHaveLength(2);
     const south = builds[1]!;
     expect(south.inputs.frame.forward[1]).toBeLessThan(0);
@@ -136,6 +150,7 @@ describe('atmosphere geometry cache', () => {
 
     // Focal change only: the cull and the discs are rebuilt.
     renderer.setScene(cloudyScene([3000, -3000, 1500], 0.5), grid, null, assets);
+    ensure();
     expect(builds).toHaveLength(3);
     expect(builds[2]!.inputs.factor).toBe(0.5);
     expect(builds[2]!.mesh.triangles).toBeGreaterThan(south.mesh.triangles);

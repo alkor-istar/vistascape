@@ -19,6 +19,7 @@ import {
   CLOUD_PATCH,
   TiledCloudLayerCache,
   cloudCellAt,
+  cloudDomeZ,
   cloudDrawPass,
   cloudFadeRange,
   cloudTileAt,
@@ -26,10 +27,14 @@ import {
   cloudTiles,
   cloudLayer,
   mirrorCloudCell,
+  mirrorHashOffset,
   tiledCloudLayer,
   wrapCloudCell,
   type CloudInputs,
 } from '@/render/clouds';
+import { evaluate, hazeH, hazeWeight } from '@/render/atmosphere';
+import type { AerialInputs } from '@/render/aerial';
+import type { Rgb } from '@/render/lighting';
 import { CLOUD_FRAGMENT } from '@/render/shaders/atmosphere';
 
 const SPACING = 30;
@@ -133,16 +138,36 @@ describe('tile enumeration', () => {
     }
   });
 
-  it('mirror-repeats without a density step at every tile seam', () => {
-    for (let tile = -4; tile <= 4; tile += 1) {
-      const seam = tile * CLOUD_PATCH;
-      expect(mirrorCloudCell(seam)).toBe(mirrorCloudCell(seam - 1));
-    }
-    for (let cell = -1024; cell <= 1024; cell += 13) {
+  it('mirror-repeats without a density step or a duplicated seam row', () => {
+    // Neighbouring corners always differ by exactly one pattern texel: the
+    // seam texel (255, and 0 on the other side) is visited once, so no tile
+    // edge has two identical corner rows (a flat 480 m band).
+    for (let cell = -2048; cell <= 2048; cell += 1) {
+      expect(Math.abs(mirrorCloudCell(cell + 1) - mirrorCloudCell(cell))).toBe(1);
       const mirrored = mirrorCloudCell(cell);
       expect(mirrored).toBeGreaterThanOrEqual(0);
       expect(mirrored).toBeLessThan(CLOUD_PATCH);
     }
+    // The home patch is the identity and the period is consistent.
+    expect(mirrorCloudCell(0)).toBe(0);
+    expect(mirrorCloudCell(255)).toBe(255);
+    expect(mirrorCloudCell(256)).toBe(254);
+    expect(mirrorCloudCell(510)).toBe(0);
+    expect(mirrorCloudCell(-1)).toBe(1);
+    for (let cell = -600; cell <= 600; cell += 7) {
+      expect(mirrorCloudCell(cell + 510)).toBe(mirrorCloudCell(cell));
+    }
+  });
+
+  it('varies the noise hash per mirror copy but keeps the home copy classic', () => {
+    for (let x = 0; x < 510; x += 51) {
+      for (let y = 0; y < 510; y += 51) expect(mirrorHashOffset(x, y)).toBe(0);
+    }
+    const offsets = new Set<number>();
+    for (let cx = -3; cx <= 3; cx += 1) {
+      for (let cy = -3; cy <= 3; cy += 1) offsets.add(mirrorHashOffset(cx * 510, cy * 510));
+    }
+    expect(offsets.size).toBeGreaterThan(4);
   });
 
   it('fades out before the nearest tile edge', () => {
@@ -203,17 +228,158 @@ describe('tiled cloud layer', () => {
     expect(cache.lastBuiltCells).toBeGreaterThan(0);
 
     // Less than one cell in every axis (and inside the same quantisation
-    // bucket): the geometry key is unchanged.
+    // bucket): the cached leaves are kept. The cull follows the real camera,
+    // so only the few cells that newly enter the view are built.
+    const culled = cache.lastCullCells;
     const near = [CAMERA[0] + 100, CAMERA[1] + 100, CAMERA[2] + 20] as Vec3;
     const second = cache.build(inputs(near));
     expect(second.triangles).toBeGreaterThan(0);
-    expect(cache.lastBuiltCells).toBe(0);
+    expect(cache.lastBuiltCells).toBeLessThan(culled * 0.1);
     expect(new Set(cells(second)).size).toBe(cells(second).length);
+    // A pure turn builds nothing new beyond the newly visible cells either.
+    const again = cache.build(inputs(near));
+    expect(again.triangles).toBe(second.triangles);
+    expect(cache.lastBuiltCells).toBe(0);
 
     // Exactly one cell: the key changes, so the geometry is rebuilt.
     const across = [CAMERA[0] + CELL, CAMERA[1], CAMERA[2]] as Vec3;
     cache.build(inputs(across));
     expect(cache.lastBuiltCells).toBeGreaterThan(0);
+  });
+
+  it('does not quantise the geometry: a 2 m move across a cell boundary is continuous', () => {
+    // The boundary the old snapped camera stepped at.
+    const edge = Math.ceil(CAMERA[0] / CELL) * CELL;
+    const before = [edge - 1, CAMERA[1], CAMERA[2]] as Vec3;
+    const after = [edge + 1, CAMERA[1], CAMERA[2]] as Vec3;
+    const cache = new TiledCloudLayerCache();
+    const a = cache.build(inputs(before));
+    const first = new Map<string, [number, number, number]>();
+    for (let v = 0; v < a.triangles * 3; v += 1) {
+      first.set(`${a.positions[v * 3]},${a.positions[v * 3 + 1]}`, [
+        a.positions[v * 3 + 2]!,
+        a.colours[v * 3]!,
+        a.alphas[v]!,
+      ]);
+    }
+    const b = cache.build(inputs(after));
+    let compared = 0;
+    let worstZ = 0;
+    let worstColour = 0;
+    for (let v = 0; v < b.triangles * 3; v += 1) {
+      const match = first.get(`${b.positions[v * 3]},${b.positions[v * 3 + 1]}`);
+      if (!match) continue;
+      compared += 1;
+      worstZ = Math.max(worstZ, Math.abs(b.positions[v * 3 + 2]! - match[0]));
+      worstColour = Math.max(worstColour, Math.abs(b.colours[v * 3]! - match[1]));
+    }
+    expect(compared).toBeGreaterThan(1000);
+    // The dome sag moves by well under a metre for a 2 m camera move (the
+    // quantised camera stepped up to 48 m); colours move by about one level.
+    expect(worstZ).toBeLessThanOrEqual(1);
+    expect(worstColour).toBeLessThanOrEqual(2 / 255 + 1e-6);
+  });
+
+  it('culls with the real camera: the cell right overhead is kept', () => {
+    // 50 m under a 3000 m deck, near the far corner of cell (120, 120).
+    const camera: Vec3 = [470, 470, 2950];
+    const overhead: CloudInputs = {
+      ...inputs(camera),
+      altitude: 3000,
+      frame: cameraFrame(camera, [472, 471, 5000]),
+    };
+    const mesh = tiledCloudLayer(overhead);
+    expect(cells(mesh)).toContain('120,120');
+  });
+
+  it('shades with the real camera exactly as the evaluator does', () => {
+    for (const aerialPerspective of [false, true]) {
+      const camera: Vec3 = [-89700, -70000, 1500];
+      const base: CloudInputs = {
+        ...inputs(camera),
+        aerialPerspective,
+        sunDir: [0.3, 0.2, 0.93],
+        light: { sun: [200, 190, 180], ambient: [60, 70, 80], gain: 128 },
+      };
+      const mesh = tiledCloudLayer(base);
+      // Vertex 0 of a detail-0 cell is its (i, j) corner.
+      const x = mesh.positions[0]!;
+      const y = mesh.positions[1]!;
+      const z = mesh.positions[2]!;
+      const gx = Math.round(x / CELL) + 120;
+      const gy = Math.round(y / CELL) + 120;
+      const density = PATTERN[mirrorCloudCell(gx) + mirrorCloudCell(gy) * CLOUD_PATCH]!;
+      const rgb: Rgb = [TABLE[density * 4]!, TABLE[density * 4 + 1]!, TABLE[density * 4 + 2]!];
+      const aerial: AerialInputs | undefined = aerialPerspective
+        ? {
+            camera,
+            point: [x, y, z],
+            density: base.hazeDensity,
+            hazeColour: base.hazeColour,
+            sunDir: base.sunDir,
+            sun: base.light.sun,
+            ambient: base.light.ambient,
+            baseAltitude: base.minElevation,
+          }
+        : undefined;
+      const h = hazeH(camera, [x, y, base.maxElevation], base.minElevation, base.hazeDensity);
+      const expected = evaluate(
+        rgb,
+        base.reference,
+        0,
+        0,
+        hazeWeight(base.hazeDensity, h),
+        base.hazeColour,
+        base.light,
+        aerial,
+      );
+      expect(z).toBe(cloudDomeZ(x, y, camera, base.altitude, base.minElevation, SPACING));
+      for (let c = 0; c < 3; c += 1) {
+        expect(Math.abs(mesh.colours[c]! * 255 - expected[c]!)).toBeLessThanOrEqual(1.01);
+      }
+      expect(mesh.alphas[0]).toBeCloseTo(density / 255, 6);
+    }
+  });
+
+  it('aerial perspective changes the tiled colours (it is no longer ignored)', () => {
+    const flat = tiledCloudLayer(inputs());
+    const aerial = tiledCloudLayer({
+      ...inputs(),
+      aerialPerspective: true,
+      light: { sun: [200, 200, 200], ambient: [60, 60, 60], gain: 128 },
+    });
+    const plain = tiledCloudLayer({
+      ...inputs(),
+      light: { sun: [200, 200, 200], ambient: [60, 60, 60], gain: 128 },
+    });
+    expect(flat.triangles).toBe(aerial.triangles);
+    expect(aerial.colours).not.toEqual(plain.colours);
+  });
+
+  it('reuses its output buffers between frames', () => {
+    const cache = new TiledCloudLayerCache();
+    const a = cache.build(inputs());
+    const b = cache.build({ ...inputs(), frame: frameAt(CAMERA, 20) });
+    expect(b.positions.buffer).toBe(a.positions.buffer);
+    expect(b.colours.buffer).toBe(a.colours.buffer);
+    expect(b.alphas.buffer).toBe(a.alphas.buffer);
+    // A view of exactly the written vertices, not the whole buffer.
+    expect(b.positions.length).toBe(b.triangles * 9);
+  });
+
+  it('draws the cells near-to-far', () => {
+    const mesh = tiledCloudLayer(inputs());
+    let previous = -1;
+    let inversions = 0;
+    for (let v = 0; v < mesh.triangles * 3; v += 6) {
+      const dx = mesh.positions[v * 3]! - CAMERA[0];
+      const dy = mesh.positions[v * 3 + 1]! - CAMERA[1];
+      const distance = Math.hypot(dx, dy);
+      // The sort key is the cell centre, so allow one cell of slack.
+      if (distance + 2 * CELL < previous) inversions += 1;
+      previous = Math.max(previous, distance);
+    }
+    expect(inversions).toBe(0);
   });
 
   it('keeps the classic single patch unchanged', () => {

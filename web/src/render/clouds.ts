@@ -14,7 +14,12 @@
  * optionally subdivided by the screen-size metric (`cloud_detail`), with the
  * midpoint noise the renderer uses. Everything here is deterministic.
  */
-import type { AerialInputs } from './aerial';
+import {
+  aerialInscatter,
+  aerialOpticalDepth,
+  aerialTransmittance,
+  type AerialInputs,
+} from './aerial';
 import type { CameraFrame, Vec3 } from './camera';
 import { evaluate, hazeH, hazeWeight, type AtmosphereInputs } from './atmosphere';
 import type { AlphaMesh } from './atmosphereMesh';
@@ -63,13 +68,31 @@ export function wrapCloudCell(cell: number): number {
 }
 
 /**
- * A mirrored pattern index: 0…255, then 255…0, repeating with period 512.
- * Handles negative world cells through a positive modulo.
+ * A mirrored pattern index: 0…255, then 254…1, repeating with period 510.
+ * The seam cell (255) is visited once, so no two neighbouring corners share a
+ * pattern texel (a duplicated seam row would make a flat 480 m band along
+ * every tile edge). Handles negative world cells through a positive modulo.
  */
 export function mirrorCloudCell(cell: number): number {
-  const period = CLOUD_PATCH * 2;
+  const period = (CLOUD_PATCH - 1) * 2;
   const remainder = ((cell % period) + period) % period;
-  return remainder < CLOUD_PATCH ? remainder : period - 1 - remainder;
+  return remainder < CLOUD_PATCH ? remainder : period - remainder;
+}
+
+/**
+ * A per-mirror-copy offset for the midpoint-noise hash, so the fractal detail
+ * of a mirrored copy differs from its neighbour's (the base densities are
+ * mirror images; the subdivision noise is not). Zero for the home copy
+ * `(0, 0)`, so the central patch matches the classic one. It is a function of
+ * the corner alone, so both cells sharing a corner agree and the join stays
+ * continuous.
+ */
+export function mirrorHashOffset(cell: number, other: number): number {
+  const period = (CLOUD_PATCH - 1) * 2;
+  const copy = Math.floor(cell / period);
+  const otherCopy = Math.floor(other / period);
+  const mixed = (((copy * 7 + otherCopy * 13) % 16) + 16) % 16;
+  return mixed * CLOUD_PATCH;
 }
 
 /** The world cell index (`-(CENTRE … )`) holding a coordinate. */
@@ -614,23 +637,41 @@ export class CloudLayerCache {
   }
 }
 
-/** One cell of a tiled layer: the tile that owns it and its local indices. */
-interface TiledCell {
-  tile: CloudTile;
-  i: number;
-  j: number;
-  /** Squared horizontal distance to the camera, for the near-first order. */
-  distance: number;
-}
+/** Cells per cull block: a tile is rejected, then its blocks, then its cells. */
+const CULL_BLOCK = 16;
+/** Corners per tile side (cells + 1): the per-frame corner grid. */
+const TILE_CORNERS = CLOUD_PATCH + 1;
+/** Floats per cached leaf: four corners of `(u, v, density)`. */
+const LEAF_FLOATS = 12;
+/** The leaf store is cleared (cheap compaction) above this many leaves. */
+const MAX_STORE_LEAVES = 1_000_000;
+/** The tile map (with its per-frame corner grids) is cleared above this. */
+const MAX_TILES = 48;
+/** Sort key layout: `distance · 4` above, the visible-cell index below. */
+const SORT_INDEX_RANGE = 2 ** 22;
 
-/** Per-tile geometry ranges in the shared triangle store. */
+/** Per-tile cached geometry ranges plus the per-frame corner grid. */
 interface TileCells {
+  /** The leaf range `[start, end)` in the leaf store, per cell. */
   start: Int32Array;
   end: Int32Array;
   built: Uint8Array;
+  /** Frame stamp of each corner's `cornerZ` / `cornerH` (0 = never). */
+  cornerStamp: Uint32Array;
+  cornerZ: Float64Array;
+  cornerH: Float64Array;
+  /** Aerial `T, Lr, Lg, Lb` per corner (Enhanced aerial perspective only). */
+  cornerAir: Float32Array;
+  originX: number;
+  originY: number;
 }
 
-/** The camera snapped to whole cells, so small moves reuse the built cells. */
+/**
+ * The camera snapped to whole cells. Only the *cell-reuse bookkeeping* uses
+ * it: the subdivision depth of a cached cell is measured from this point. The
+ * dome sag, haze, colour and the cull all use the real camera, so nothing on
+ * screen steps when the snapped value changes.
+ */
 function tiledCamera(inputs: CloudInputs): Vec3 {
   const cellX = CLOUD_INDEX_SCALE * (inputs.spacingX || 1);
   const cellY = CLOUD_INDEX_SCALE * (inputs.spacingY || 1);
@@ -642,109 +683,164 @@ function tiledCamera(inputs: CloudInputs): Vec3 {
   ];
 }
 
-/** Everything a tiled cell's geometry depends on, with the camera quantised. */
+/**
+ * Everything a cached cell's *flat* geometry depends on, with the camera
+ * quantised: the subdivision (distance metric, depth, threshold, step) and the
+ * density it reads. Z, haze, colour, alpha and lighting are applied per frame,
+ * so they are not part of it.
+ */
 function tiledCellKey(inputs: CloudInputs, camera: Vec3): string {
   return JSON.stringify([
     camera,
-    inputs.minElevation,
     inputs.maxElevation,
-    inputs.altitude,
     inputs.detail,
     inputs.detailScale,
     inputs.polygonSize,
     inputs.spacingX,
     inputs.spacingY,
-    inputs.hazeDensity,
-    inputs.hazeColour,
     inputs.imageSize,
-    inputs.light.sun,
-    inputs.light.ambient,
-    inputs.light.gain,
-    inputs.reference,
   ]);
+}
+
+/** A numeric tile key (tile coordinates stay far inside ±2048). */
+function tileKey(x: number, y: number): number {
+  return (x + 2048) * 4096 + (y + 2048);
 }
 
 /**
  * The tiled Enhanced cloud layer builder.
  *
- * Geometry is cached per tile cell and keyed by the camera **snapped to a
- * whole cell** (`tiledCamera`), so walking a few metres does not rebuild the
- * layer; crossing a cell boundary does. A heading/pitch/bank or lens change
- * only re-runs the cull. The visible cells are assembled near-to-far: with the
- * terrain's depth buffer kept, the nearest cell writes first and farther cells
- * fail `LEQUAL`, so a cloud cell cannot blend over another one.
+ * What is cached per tile cell is the *flat* leaf structure: the subdivision
+ * (chosen from the camera snapped to a whole cell, `tiledCamera`) and each leaf
+ * corner's density and position inside its cell. Every frame then evaluates
+ * the dome sag, the haze or aerial perspective and the colour with the **real**
+ * camera, so the layer never steps when the snapped camera changes; only the
+ * level of detail is quantised. A heading, pitch or lens change re-runs the
+ * cull and the colour pass but builds no cell.
+ *
+ * The cull works tile → block → cell within the radial fade distance, the
+ * corner values are shared between neighbouring cells through a per-tile grid,
+ * and the output arrays are reused between frames (the returned mesh is a
+ * view of them: it is valid until the next `build`). The visible cells are
+ * assembled near-to-far: with the terrain's depth buffer kept, the nearest
+ * cell writes first and farther cells fail `LEQUAL`, so a cloud cell cannot
+ * blend over another one.
+ *
+ * The cached leaf store is bounded: past `MAX_STORE_LEAVES` (or `MAX_TILES`
+ * tiles) it is cleared at the start of the next build and refills with the
+ * cells in view.
  */
 export class TiledCloudLayerCache {
   private key: string | null = null;
   private pattern: Uint8Array | null = null;
-  private table: Uint8Array | null = null;
-  private store = new Builder();
-  private readonly tiles = new Map<string, TileCells>();
+  private leaves = new Float32Array(LEAF_FLOATS * 4096);
+  private leafCount = 0;
+  private readonly tiles = new Map<number, TileCells>();
+  private frameStamp = 0;
+  /** The visible cells of the current build (reused arrays). */
+  private readonly visTile: TileCells[] = [];
+  private readonly visI: number[] = [];
+  private readonly visJ: number[] = [];
+  private readonly visDistance: number[] = [];
+  private order = new Float64Array(0);
+  private outPositions = new Float32Array(0);
+  private outColours = new Float32Array(0);
+  private outAlphas = new Float32Array(0);
   /** Cells built (not reused) by the last `build` call. */
   lastBuiltCells = 0;
   /** Cells that survived the cull in the last `build` call. */
   lastCullCells = 0;
 
+  /** The leaves currently cached (for tests and diagnostics). */
+  get cachedLeaves(): number {
+    return this.leafCount;
+  }
+
+  /**
+   * Build the mesh for one frame. The returned arrays are views of buffers the
+   * cache reuses: they are valid until the next `build`.
+   */
   build(inputs: CloudInputs): AlphaMesh {
-    const camera = tiledCamera(inputs);
-    const key = tiledCellKey(inputs, camera);
-    if (key !== this.key || inputs.pattern !== this.pattern || inputs.table !== this.table) {
+    const snapped = tiledCamera(inputs);
+    const key = tiledCellKey(inputs, snapped);
+    if (
+      key !== this.key ||
+      inputs.pattern !== this.pattern ||
+      this.leafCount > MAX_STORE_LEAVES ||
+      this.tiles.size > MAX_TILES
+    ) {
       this.key = key;
       this.pattern = inputs.pattern;
-      this.table = inputs.table;
-      this.store = new Builder();
+      this.leafCount = 0;
       this.tiles.clear();
     }
     this.lastBuiltCells = 0;
+    this.frameStamp = (this.frameStamp + 1) >>> 0 || 1;
 
     const step = Math.max(1, Math.trunc(inputs.polygonSize));
-    const visible = this.visibleCells(inputs, camera, step);
-    this.lastCullCells = visible.length;
-    const builder = this.makeCellBuilder(inputs, camera, step);
+    this.cull(inputs, step);
+    const count = this.visTile.length;
+    this.lastCullCells = count;
 
-    let vertices = 0;
-    for (const cell of visible) {
-      const storage = this.storage(cell.tile);
-      const index = cell.j * CLOUD_PATCH + cell.i;
-      if (storage.built[index] !== 1) {
-        const start = this.store.count;
-        builder(cell.tile, cell.i, cell.j);
-        storage.start[index] = start;
-        storage.end[index] = this.store.count;
-        storage.built[index] = 1;
+    // Near first, by a numeric sort of `(distance, index)` keys.
+    if (this.order.length < count) this.order = new Float64Array(Math.max(count, 1024) * 2);
+    const order = this.order.subarray(0, count);
+    for (let k = 0; k < count; k += 1) {
+      order[k] = Math.floor(this.visDistance[k]! * 4) * SORT_INDEX_RANGE + (k % SORT_INDEX_RANGE);
+    }
+    order.sort();
+
+    const builder = this.makeCellBuilder(inputs, snapped, step);
+    let leaves = 0;
+    for (let k = 0; k < count; k += 1) {
+      const cell = order[k]! % SORT_INDEX_RANGE;
+      const tile = this.visTile[cell]!;
+      const i = this.visI[cell]!;
+      const j = this.visJ[cell]!;
+      const index = j * CLOUD_PATCH + i;
+      if (tile.built[index] !== 1) {
+        const start = this.leafCount;
+        builder(tile, i, j);
+        tile.start[index] = start;
+        tile.end[index] = this.leafCount;
+        tile.built[index] = 1;
         this.lastBuiltCells += 1;
       }
-      vertices += storage.end[index]! - storage.start[index]!;
+      leaves += tile.end[index]! - tile.start[index]!;
     }
 
-    const positions = new Float32Array(vertices * 3);
-    const colours = new Float32Array(vertices * 3);
-    const alphas = new Float32Array(vertices);
-    const store = this.store;
-    let out = 0;
-    for (const cell of visible) {
-      const storage = this.storage(cell.tile);
-      const index = cell.j * CLOUD_PATCH + cell.i;
-      const start = storage.start[index]!;
-      const end = storage.end[index]!;
-      const n = end - start;
-      if (n <= 0) continue;
-      positions.set(store.positions.subarray(start * 3, end * 3), out * 3);
-      colours.set(store.colours.subarray(start * 3, end * 3), out * 3);
-      alphas.set(store.alphas.subarray(start, end), out);
-      out += n;
-    }
-    return { positions, colours, alphas, triangles: Math.floor(vertices / 3) };
+    this.ensureOutput(leaves * 6);
+    const written = this.emit(inputs, step, order);
+    return {
+      positions: this.outPositions.subarray(0, written * 3),
+      colours: this.outColours.subarray(0, written * 3),
+      alphas: this.outAlphas.subarray(0, written),
+      triangles: Math.floor(written / 3),
+    };
   }
 
-  private storage(tile: CloudTile): TileCells {
-    const key = `${tile.x},${tile.y}`;
+  private ensureOutput(vertices: number): void {
+    if (this.outAlphas.length >= vertices) return;
+    const size = Math.max(vertices, Math.ceil(this.outAlphas.length * 1.5), 4096);
+    this.outPositions = new Float32Array(size * 3);
+    this.outColours = new Float32Array(size * 3);
+    this.outAlphas = new Float32Array(size);
+  }
+
+  private storage(tx: number, ty: number): TileCells {
+    const key = tileKey(tx, ty);
     let storage = this.tiles.get(key);
     if (!storage) {
       storage = {
         start: new Int32Array(CELLS),
         end: new Int32Array(CELLS),
         built: new Uint8Array(CELLS),
+        cornerStamp: new Uint32Array(TILE_CORNERS * TILE_CORNERS),
+        cornerZ: new Float64Array(TILE_CORNERS * TILE_CORNERS),
+        cornerH: new Float64Array(TILE_CORNERS * TILE_CORNERS),
+        cornerAir: new Float32Array(TILE_CORNERS * TILE_CORNERS * 4),
+        originX: tx * CLOUD_PATCH,
+        originY: ty * CLOUD_PATCH,
       };
       this.tiles.set(key, storage);
     }
@@ -752,134 +848,169 @@ export class TiledCloudLayerCache {
   }
 
   /**
-   * The cull, then a radial reject and a near-to-far sort. The radial reject
-   * is the same fade the shader applies: a cell whose nearest point is past
-   * the fade end contributes no visible pixels.
+   * The cull, with the **real** camera: tiles within the fade distance, then
+   * 16 × 16-cell blocks (distance and view pyramid on the block's four
+   * corners, valid because the flat layer plane is convex), then cells. Fills
+   * the `vis*` arrays.
    */
-  private visibleCells(inputs: CloudInputs, camera: Vec3, step: number): TiledCell[] {
+  private cull(inputs: CloudInputs, step: number): void {
     const sx = inputs.spacingX || 1;
     const sy = inputs.spacingY || 1;
     const cellX = CLOUD_INDEX_SCALE * sx;
     const cellY = CLOUD_INDEX_SCALE * sy;
-    const { frame } = inputs;
+    const { frame, camera } = inputs;
     const depthScale = 1 / (inputs.factor > 0 ? inputs.factor : 1);
-    const fadeEnd = cloudFadeRange(sx, sy)[1];
-    const radius = step * Math.max(cellX, cellY) * Math.SQRT1_2;
+    const reach = cloudFadeRange(sx, sy)[1] + step * Math.max(cellX, cellY) * Math.SQRT1_2;
+    const dz = inputs.altitude - camera[2];
+    const blockCells = step * Math.ceil(CULL_BLOCK / step);
 
-    const visible: TiledCell[] = [];
+    this.visTile.length = 0;
+    this.visI.length = 0;
+    this.visJ.length = 0;
+    this.visDistance.length = 0;
+
+    /** Horizontal distance from the camera to a world rectangle. */
+    const rectDistance = (x0: number, y0: number, x1: number, y1: number): number => {
+      const ex = Math.max(x0 - camera[0], 0, camera[0] - x1);
+      const ey = Math.max(y0 - camera[1], 0, camera[1] - y1);
+      return Math.hypot(ex, ey);
+    };
+    const project = (x: number, y: number, out: Float32Array, at: number): void => {
+      const dx = x - camera[0];
+      const dy = y - camera[1];
+      out[at] = dx * frame.right[0] + dy * frame.right[1] + dz * frame.right[2];
+      out[at + 1] = dx * frame.up[0] + dy * frame.up[1] + dz * frame.up[2];
+      out[at + 2] =
+        (dx * frame.forward[0] + dy * frame.forward[1] + dz * frame.forward[2]) * depthScale;
+    };
+
+    const quadA = new Float32Array(6);
+    const quadB = new Float32Array(6);
+    const side = blockCells / step + 1;
+    let rowA = new Float32Array(side * 3);
+    let rowB = new Float32Array(side * 3);
+
     for (const tile of cloudTiles(camera, sx, sy)) {
       const originX = tile.x * CLOUD_PATCH;
       const originY = tile.y * CLOUD_PATCH;
-      const projectRow = (row: number, out: Float32Array): void => {
-        for (let col = 0; col <= CLOUD_PATCH; col += 1) {
-          const x = (originX + col - CLOUD_CENTRE) * cellX;
-          const y = (originY + row - CLOUD_CENTRE) * cellY;
-          const dx = x - camera[0];
-          const dy = y - camera[1];
-          const dz = inputs.altitude - camera[2];
-          out[col * 3] = dx * frame.right[0] + dy * frame.right[1] + dz * frame.right[2];
-          out[col * 3 + 1] = dx * frame.up[0] + dy * frame.up[1] + dz * frame.up[2];
-          out[col * 3 + 2] =
-            (dx * frame.forward[0] + dy * frame.forward[1] + dz * frame.forward[2]) * depthScale;
-        }
-      };
+      const worldX0 = (originX - CLOUD_CENTRE) * cellX;
+      const worldY0 = (originY - CLOUD_CENTRE) * cellY;
+      const span = rectDistance(
+        worldX0,
+        worldY0,
+        worldX0 + CLOUD_PATCH * cellX,
+        worldY0 + CLOUD_PATCH * cellY,
+      );
+      if (span > reach) continue;
+      let storage: TileCells | null = null;
+      for (let bj = 0; bj + step <= CLOUD_PATCH; bj += blockCells) {
+        const bj1 = Math.min(bj + blockCells, CLOUD_PATCH);
+        for (let bi = 0; bi + step <= CLOUD_PATCH; bi += blockCells) {
+          const bi1 = Math.min(bi + blockCells, CLOUD_PATCH);
+          const x0 = (originX + bi - CLOUD_CENTRE) * cellX;
+          const x1 = (originX + bi1 - CLOUD_CENTRE) * cellX;
+          const y0 = (originY + bj - CLOUD_CENTRE) * cellY;
+          const y1 = (originY + bj1 - CLOUD_CENTRE) * cellY;
+          if (rectDistance(x0, y0, x1, y1) > reach) continue;
+          project(x0, y0, quadA, 0);
+          project(x1, y0, quadA, 3);
+          project(x0, y1, quadB, 0);
+          project(x1, y1, quadB, 3);
+          if (culled(quadA, quadB, 0, 1)) continue;
 
-      let rowA = new Float32Array((CLOUD_PATCH + 1) * 3);
-      let rowB = new Float32Array((CLOUD_PATCH + 1) * 3);
-      projectRow(0, rowA);
-      for (let j = 0; j + step <= CLOUD_PATCH; j += step) {
-        projectRow(j + step, rowB);
-        for (let i = 0; i + step <= CLOUD_PATCH; i += step) {
-          if (culled(rowA, rowB, i, step)) continue;
-          const centreX = (originX + i + step / 2 - CLOUD_CENTRE) * cellX;
-          const centreY = (originY + j + step / 2 - CLOUD_CENTRE) * cellY;
-          const dx = centreX - camera[0];
-          const dy = centreY - camera[1];
-          const distance = dx * dx + dy * dy;
-          if (Math.sqrt(distance) > fadeEnd + radius) continue;
-          visible.push({ tile, i, j, distance });
+          // The per-cell pass over the surviving block's corner rows.
+          for (let col = 0; bi + col <= bi1; col += step) {
+            project((originX + bi + col - CLOUD_CENTRE) * cellX, y0, rowA, (col / step) * 3);
+          }
+          for (let j = bj; j + step <= bj1; j += step) {
+            const yNext = (originY + j + step - CLOUD_CENTRE) * cellY;
+            for (let col = 0; bi + col <= bi1; col += step) {
+              project((originX + bi + col - CLOUD_CENTRE) * cellX, yNext, rowB, (col / step) * 3);
+            }
+            const cy = (originY + j + step / 2 - CLOUD_CENTRE) * cellY;
+            for (let i = bi; i + step <= bi1; i += step) {
+              if (culled(rowA, rowB, (i - bi) / step, 1)) continue;
+              const cx = (originX + i + step / 2 - CLOUD_CENTRE) * cellX;
+              const distance = Math.hypot(cx - camera[0], cy - camera[1]);
+              if (distance > reach) continue;
+              storage ??= this.storage(tile.x, tile.y);
+              this.visTile.push(storage);
+              this.visI.push(i);
+              this.visJ.push(j);
+              this.visDistance.push(distance);
+            }
+            const swap = rowA;
+            rowA = rowB;
+            rowB = swap;
+          }
         }
-        const swap = rowA;
-        rowA = rowB;
-        rowB = swap;
       }
     }
-    // Near first: a nearer cell writes the depth buffer before a farther one,
-    // so the farther fragment is rejected instead of blended over it.
-    visible.sort((a, b) => a.distance - b.distance);
-    return visible;
   }
 
-  /** A function that appends cell `(i, j)` of `tile` to the store. */
+  /** Append cell `(i, j)` of a tile's flat leaves to the store. */
   private makeCellBuilder(
     inputs: CloudInputs,
-    camera: Vec3,
+    snapped: Vec3,
     step: number,
-  ): (tile: CloudTile, i: number, j: number) => void {
-    const builder = this.store;
+  ): (tile: TileCells, i: number, j: number) => void {
     const maxDim = Math.max(inputs.imageSize[0], inputs.imageSize[1]);
     const cellX = CLOUD_INDEX_SCALE * (inputs.spacingX || 1);
     const cellY = CLOUD_INDEX_SCALE * (inputs.spacingY || 1);
+    const pattern = inputs.pattern;
 
-    const corner = (globalX: number, globalY: number, size: number): Float64Array => {
-      const record = new Float64Array(RECORD);
+    // Record: [0] u, [1] v (position inside the cell), [2] distance to the
+    // snapped camera, [3] hash, [4] density.
+    const corner = (
+      tile: TileCells,
+      gi: number,
+      gj: number,
+      u: number,
+      v: number,
+    ): Float64Array => {
+      const globalX = tile.originX + gi;
+      const globalY = tile.originY + gj;
       const x = (globalX - CLOUD_CENTRE) * cellX;
       const y = (globalY - CLOUD_CENTRE) * cellY;
       const patternX = mirrorCloudCell(globalX);
       const patternY = mirrorCloudCell(globalY);
-      const z = cloudDomeZ(
-        x,
-        y,
-        camera,
-        inputs.altitude,
-        inputs.minElevation,
-        inputs.spacingX || 1,
+      const dx = x - snapped[0];
+      const dy = y - snapped[1];
+      const dz = inputs.maxElevation - snapped[2];
+      const record = new Float64Array(RECORD);
+      record[0] = u;
+      record[1] = v;
+      record[2] = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      record[3] = cloudHash(
+        patternX + mirrorHashOffset(globalX, globalY),
+        patternY + mirrorHashOffset(globalY, globalX),
       );
-      const h = hazeH(camera, [x, y, inputs.maxElevation], inputs.minElevation, inputs.hazeDensity);
-      const dx = x - camera[0];
-      const dy = y - camera[1];
-      const dz = inputs.maxElevation - camera[2];
-      record[0] = x;
-      record[1] = y;
-      record[2] = z;
-      record[3] = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      record[4] = h;
-      record[5] = cloudHash(patternX, patternY);
-      record[6] = inputs.pattern[patternX + patternY * CLOUD_PATCH] ?? 0;
-      record[7] = size;
+      record[4] = pattern[patternX + patternY * CLOUD_PATCH] ?? 0;
       return record;
     };
 
-    const emitVertex = (record: Float64Array): void => {
-      const index = Math.min(255, Math.max(0, Math.trunc(record[6]!)));
-      const base = index * 4;
-      const rgb: Rgb = [
-        inputs.table[base] ?? 0,
-        inputs.table[base + 1] ?? 0,
-        inputs.table[base + 2] ?? 0,
-      ];
-      const alpha = (inputs.table[base + 3] ?? 0) / 255;
-      const weight = hazeWeight(inputs.hazeDensity, record[4]!);
-      const colour = evaluate(rgb, inputs.reference, 0, 0, weight, inputs.hazeColour, inputs.light);
-      builder.vertex(record[0]!, record[1]!, record[2]!, colour, alpha);
-    };
-
     const emitLeaf = (a: Float64Array, b: Float64Array, c: Float64Array, d: Float64Array): void => {
-      emitVertex(a);
-      emitVertex(b);
-      emitVertex(d);
-      emitVertex(a);
-      emitVertex(d);
-      emitVertex(c);
+      if ((this.leafCount + 1) * LEAF_FLOATS > this.leaves.length) {
+        const grown = new Float32Array(this.leaves.length * 2);
+        grown.set(this.leaves);
+        this.leaves = grown;
+      }
+      let at = this.leafCount * LEAF_FLOATS;
+      for (const record of [a, b, c, d]) {
+        this.leaves[at] = record[0]!;
+        this.leaves[at + 1] = record[1]!;
+        this.leaves[at + 2] = record[4]!;
+        at += 3;
+      }
+      this.leafCount += 1;
     };
 
-    const midpoint = (a: Float64Array, b: Float64Array, size: number): Float64Array => {
+    const midpoint = (a: Float64Array, b: Float64Array): Float64Array => {
       const out = new Float64Array(RECORD);
-      for (let k = 0; k < 7; k += 1) out[k] = (a[k]! + b[k]!) / 2;
-      const seed = Math.trunc((a[5]! + b[5]!) / 2);
-      const amplitude = Math.abs(a[6]! - b[6]!) + 0.01;
-      out[6] = (a[6]! + b[6]!) / 2 + noise(seed, amplitude);
-      out[7] = size;
+      for (let k = 0; k < 4; k += 1) out[k] = (a[k]! + b[k]!) / 2;
+      const seed = Math.trunc((a[3]! + b[3]!) / 2);
+      const amplitude = Math.abs(a[4]! - b[4]!) + 0.01;
+      out[4] = (a[4]! + b[4]!) / 2 + noise(seed, amplitude);
       return out;
     };
 
@@ -888,15 +1019,13 @@ export class TiledCloudLayerCache {
       b: Float64Array,
       c: Float64Array,
       d: Float64Array,
-      size: number,
     ): Float64Array => {
       const out = new Float64Array(RECORD);
-      for (let k = 0; k < 7; k += 1) out[k] = (a[k]! + b[k]! + c[k]! + d[k]!) / 4;
-      const seed = Math.trunc((a[5]! + b[5]! + c[5]! + d[5]!) / 4);
-      const min = Math.min(a[6]!, b[6]!, c[6]!, d[6]!);
-      const max = Math.max(a[6]!, b[6]!, c[6]!, d[6]!);
-      out[6] = out[6]! + noise(seed, max - min + 0.01);
-      out[7] = size;
+      for (let k = 0; k < 5; k += 1) out[k] = (a[k]! + b[k]! + c[k]! + d[k]!) / 4;
+      const seed = Math.trunc((a[3]! + b[3]! + c[3]! + d[3]!) / 4);
+      const min = Math.min(a[4]!, b[4]!, c[4]!, d[4]!);
+      const max = Math.max(a[4]!, b[4]!, c[4]!, d[4]!);
+      out[4] = out[4]! + noise(seed, max - min + 0.01);
       return out;
     };
 
@@ -908,37 +1037,211 @@ export class TiledCloudLayerCache {
       size: number,
       depth: number,
     ): void => {
-      const sum = a[3]! + b[3]! + c[3]! + d[3]!;
+      const sum = a[2]! + b[2]! + c[2]! + d[2]!;
       const metric = inputs.detail === 0 || sum === 0 ? -1 : (maxDim * size * 2 * 16) / (sum * 8);
       if (inputs.detailScale > metric || depth > inputs.detail) {
         emitLeaf(a, b, c, d);
         return;
       }
       const half = size / 2;
-      const ab = midpoint(a, b, half);
-      const ac = midpoint(a, c, half);
-      const bd = midpoint(b, d, half);
-      const cd = midpoint(c, d, half);
-      const centre = centrePoint(a, b, c, d, half);
+      const ab = midpoint(a, b);
+      const ac = midpoint(a, c);
+      const bd = midpoint(b, d);
+      const cd = midpoint(c, d);
+      const centre = centrePoint(a, b, c, d);
       subdivide(a, ab, ac, centre, half, depth + 1);
       subdivide(ab, b, centre, bd, half, depth + 1);
       subdivide(ac, centre, c, cd, half, depth + 1);
       subdivide(centre, bd, cd, d, half, depth + 1);
     };
 
-    return (tile: CloudTile, i: number, j: number): void => {
-      const originX = tile.x * CLOUD_PATCH;
-      const originY = tile.y * CLOUD_PATCH;
-      // The level's cell size (the renderer reads it from the block's fifth
-      // slot, not from a corner record).
+    return (tile: TileCells, i: number, j: number): void => {
       const size = step * cellX;
-      const c0 = corner(originX + i, originY + j, size);
-      const c1 = corner(originX + i + step, originY + j, size);
-      const c2 = corner(originX + i, originY + j + step, size);
-      const c3 = corner(originX + i + step, originY + j + step, size);
-      if (Number.isNaN(c0[2]! + c1[2]! + c2[2]! + c3[2]!)) return;
+      const c0 = corner(tile, i, j, 0, 0);
+      const c1 = corner(tile, i + step, j, 1, 0);
+      const c2 = corner(tile, i, j + step, 0, 1);
+      const c3 = corner(tile, i + step, j + step, 1, 1);
       subdivide(c0, c1, c2, c3, size, 0);
     };
+  }
+
+  /**
+   * The per-frame pass: for each visible cell (near to far) evaluate the base
+   * corners' dome z and haze with the real camera, then place, shade and emit
+   * every cached leaf. Returns the vertex count written.
+   */
+  private emit(inputs: CloudInputs, step: number, order: Float64Array): number {
+    const cellX = CLOUD_INDEX_SCALE * (inputs.spacingX || 1);
+    const cellY = CLOUD_INDEX_SCALE * (inputs.spacingY || 1);
+    const spacingX = inputs.spacingX || 1;
+    const { camera, light, table, reference } = inputs;
+    const stamp = this.frameStamp;
+    const leaves = this.leaves;
+    const positions = this.outPositions;
+    const colours = this.outColours;
+    const alphas = this.outAlphas;
+
+    // The lit material before haze, per table index: `ambient + diffuse`.
+    const lit = new Int32Array(256 * 3);
+    for (let index = 0; index < 256; index += 1) {
+      for (let c = 0; c < 3; c += 1) {
+        const m = table[index * 4 + c] ?? 0;
+        const ambient = (m * light.ambient[c]!) >> 8;
+        const diffuse = Math.trunc((((m * reference) >> 8) * light.sun[c]!) / 256);
+        lit[index * 3 + c] = ambient + diffuse;
+      }
+    }
+    const point: [number, number, number] = [0, 0, 0];
+    const aerial: AerialInputs | undefined = inputs.aerialPerspective
+      ? {
+          camera,
+          point,
+          density: inputs.hazeDensity,
+          hazeColour: inputs.hazeColour,
+          sunDir: inputs.sunDir,
+          sun: light.sun,
+          ambient: light.ambient,
+          baseAltitude: inputs.minElevation,
+        }
+      : undefined;
+    const gain = light.gain;
+    const hazeColour = inputs.hazeColour;
+    const density = inputs.hazeDensity;
+
+    // The four leaf corners' shaded vertex data, written then replayed in the
+    // `a b d a d c` triangle order.
+    const cornerPos = new Float32Array(12);
+    const cornerCol = new Float32Array(12);
+    const cornerAlpha = new Float32Array(4);
+    const replay = [0, 1, 3, 0, 3, 2];
+    const hazePoint: [number, number, number] = [0, 0, inputs.maxElevation];
+
+    const cornerValue = (tile: TileCells, gi: number, gj: number): number => {
+      const at = gj * TILE_CORNERS + gi;
+      if (tile.cornerStamp[at] !== stamp) {
+        const x = (tile.originX + gi - CLOUD_CENTRE) * cellX;
+        const y = (tile.originY + gj - CLOUD_CENTRE) * cellY;
+        tile.cornerZ[at] = cloudDomeZ(x, y, camera, inputs.altitude, inputs.minElevation, spacingX);
+        if (aerial === undefined) {
+          hazePoint[0] = x;
+          hazePoint[1] = y;
+          tile.cornerH[at] = hazeH(camera, hazePoint, inputs.minElevation, density);
+        } else {
+          // The aerial blend at the base corner, with the real camera; the
+          // leaves interpolate it across the cell like the GPU's Gouraud
+          // (the optical depth is smooth over a cell, and Classic does the
+          // same through its haze weight).
+          point[0] = x;
+          point[1] = y;
+          point[2] = tile.cornerZ[at]!;
+          const depth = aerialOpticalDepth(camera, point, density, inputs.minElevation);
+          const air = tile.cornerAir;
+          if (depth > 0) {
+            const t = aerialTransmittance(depth);
+            const scatter = aerialInscatter(aerial);
+            air[at * 4] = t;
+            air[at * 4 + 1] = scatter[0] * (1 - t);
+            air[at * 4 + 2] = scatter[1] * (1 - t);
+            air[at * 4 + 3] = scatter[2] * (1 - t);
+          } else {
+            air[at * 4] = 1;
+            air[at * 4 + 1] = 0;
+            air[at * 4 + 2] = 0;
+            air[at * 4 + 3] = 0;
+          }
+        }
+        tile.cornerStamp[at] = stamp;
+      }
+      return at;
+    };
+
+    let out = 0;
+    for (let k = 0; k < order.length; k += 1) {
+      const cell = order[k]! % SORT_INDEX_RANGE;
+      const tile = this.visTile[cell]!;
+      const i = this.visI[cell]!;
+      const j = this.visJ[cell]!;
+      const index = j * CLOUD_PATCH + i;
+      const first = tile.start[index]!;
+      const last = tile.end[index]!;
+      if (first === last) continue;
+
+      const a0 = cornerValue(tile, i, j);
+      const a1 = cornerValue(tile, i + step, j);
+      const a2 = cornerValue(tile, i, j + step);
+      const a3 = cornerValue(tile, i + step, j + step);
+      const z0 = tile.cornerZ[a0]!;
+      const z1 = tile.cornerZ[a1]!;
+      const z2 = tile.cornerZ[a2]!;
+      const z3 = tile.cornerZ[a3]!;
+      // A NaN z means the cell is beyond the dome's radius: skip it.
+      if (Number.isNaN(z0 + z1 + z2 + z3)) continue;
+      const h0 = tile.cornerH[a0]!;
+      const h1 = tile.cornerH[a1]!;
+      const h2 = tile.cornerH[a2]!;
+      const h3 = tile.cornerH[a3]!;
+      const air = tile.cornerAir;
+      const x0 = (tile.originX + i - CLOUD_CENTRE) * cellX;
+      const y0 = (tile.originY + j - CLOUD_CENTRE) * cellY;
+      const width = step * cellX;
+      const height = step * cellY;
+
+      for (let leaf = first; leaf < last; leaf += 1) {
+        for (let corner = 0; corner < 4; corner += 1) {
+          const at = leaf * LEAF_FLOATS + corner * 3;
+          const u = leaves[at]!;
+          const v = leaves[at + 1]!;
+          const dens = leaves[at + 2]!;
+          const x = x0 + u * width;
+          const y = y0 + v * height;
+          const z = (1 - v) * ((1 - u) * z0 + u * z1) + v * ((1 - u) * z2 + u * z3);
+          const idx = Math.min(255, Math.max(0, Math.trunc(dens)));
+          const a = (1 - u) * (1 - v);
+          const b = u * (1 - v);
+          const c2 = (1 - u) * v;
+          const d = u * v;
+          if (aerial !== undefined) {
+            const t = a * air[a0 * 4]! + b * air[a1 * 4]! + c2 * air[a2 * 4]! + d * air[a3 * 4]!;
+            for (let c = 0; c < 3; c += 1) {
+              const scatter =
+                a * air[a0 * 4 + 1 + c]! +
+                b * air[a1 * 4 + 1 + c]! +
+                c2 * air[a2 * 4 + 1 + c]! +
+                d * air[a3 * 4 + 1 + c]!;
+              const value = lit[idx * 3 + c]! * t + scatter;
+              cornerCol[corner * 3 + c] =
+                Math.min(255, Math.max(0, Math.trunc((value * gain) / 128))) / 255;
+            }
+          } else {
+            const weight = hazeWeight(density, a * h0 + b * h1 + c2 * h2 + d * h3);
+            for (let c = 0; c < 3; c += 1) {
+              let value = lit[idx * 3 + c]!;
+              if (weight !== 0) {
+                value = Math.trunc((value * 256 + hazeColour[c]! * weight) / (weight + 256));
+              }
+              cornerCol[corner * 3 + c] =
+                Math.min(255, Math.max(0, Math.trunc((value * gain) / 128))) / 255;
+            }
+          }
+          cornerPos[corner * 3] = x;
+          cornerPos[corner * 3 + 1] = y;
+          cornerPos[corner * 3 + 2] = z;
+          cornerAlpha[corner] = (table[idx * 4 + 3] ?? 0) / 255;
+        }
+        for (let n = 0; n < 6; n += 1) {
+          const from = replay[n]!;
+          positions[out * 3] = cornerPos[from * 3]!;
+          positions[out * 3 + 1] = cornerPos[from * 3 + 1]!;
+          positions[out * 3 + 2] = cornerPos[from * 3 + 2]!;
+          colours[out * 3] = cornerCol[from * 3]!;
+          colours[out * 3 + 1] = cornerCol[from * 3 + 1]!;
+          colours[out * 3 + 2] = cornerCol[from * 3 + 2]!;
+          alphas[out] = cornerAlpha[from]!;
+          out += 1;
+        }
+      }
+    }
+    return out;
   }
 }
 
