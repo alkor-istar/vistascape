@@ -13,6 +13,7 @@
 import { aerialChannel, type AerialInputs } from './aerial';
 import { dot, normalize, type CameraFrame, type Vec3 } from './camera';
 import type { Rgb } from './lighting';
+import { catalogueStarField } from './starCatalogue';
 
 /** The per-frame inputs every atmosphere pass shares. */
 export interface AtmosphereInputs {
@@ -50,6 +51,11 @@ export interface AtmosphereInputs {
    * replaces the Classic haze mix with the `render/aerial.ts` model.
    */
   aerialPerspective: boolean;
+  /**
+   * True when the Enhanced star catalogue replaces the procedural star table.
+   * False keeps `starField` on the kernel's `star_map` bytes exactly.
+   */
+  starCatalogue: boolean;
 }
 
 /** One colour slot as the atmosphere passes need it. */
@@ -385,6 +391,12 @@ export interface StarField {
   positions: Float32Array;
   colours: Float32Array;
   count: number;
+  /**
+   * Per-star point-size multiplier, only set by the catalogue path. The star
+   * shader reads it under `#if STAR_CATALOGUE`; the procedural path leaves it
+   * absent so the Classic draw is unchanged.
+   */
+  sizes?: Float32Array;
 }
 
 /**
@@ -439,8 +451,15 @@ export function starQuadrantLevel(
  * Each star sits at `(camx + x, camy + y, camz + z)` — camera-relative in all
  * three axes — and is drawn with its packed byte colour, *not* through the
  * evaluator (no exposure, no haze).
+ *
+ * With the Enhanced `starCatalogue` flag on, the procedural table is ignored
+ * and the curated catalogue (`render/starCatalogue.ts`) supplies positions,
+ * B−V colours and magnitude-scaled point sizes instead. The sprite coverage
+ * and the antialiased 2×2 splat are unchanged: only the source of the stars
+ * differs.
  */
 export function starField(inputs: AtmosphereInputs, table: Uint8Array): StarField {
+  if (inputs.starCatalogue) return catalogueStarField(inputs.camera);
   const count = Math.floor(table.length / 10);
   const positions = new Float32Array(count * 3);
   const colours = new Float32Array(count * 3);

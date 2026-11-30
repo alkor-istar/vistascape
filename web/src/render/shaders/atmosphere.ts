@@ -358,6 +358,14 @@ precision highp float;
 
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aColour;
+#if STAR_CATALOGUE
+// Per-star magnitude size multiplier (render/starCatalogue.ts). Only the
+// catalogue path supplies it; the procedural table keeps the uniform size.
+layout(location = 4) in float aPointScale;
+// The same antialias switch the fragment reads: the 2×2 splat path must keep
+// its fixed point size, so the catalogue's per-star size applies only at 1×.
+uniform float uAntialias;
+#endif
 
 uniform float uPointSize;
 // Supersampled final renders: snap the dot's 2×2 output block to the output
@@ -394,7 +402,14 @@ void main() {
     gl_PointSize = 2.0 * uStarScale;
   } else {
     gl_Position = clip;
+#if STAR_CATALOGUE
+    // Magnitude-driven size. The antialiased 2×2 splat above stays fixed, and
+    // the AA-on 1× point keeps its 2 px block, so the decoded coverage rules
+    // are unchanged; the catalogue size only changes the AA-off point.
+    gl_PointSize = uAntialias > 0.5 ? uPointSize : uPointSize * aPointScale;
+#else
     gl_PointSize = uPointSize;
+#endif
   }
 }
 `;

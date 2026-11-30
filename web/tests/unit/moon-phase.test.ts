@@ -48,6 +48,7 @@ function inputs(sunDir: Vec3): AtmosphereInputs {
     },
     factor: 2,
     aerialPerspective: false,
+    starCatalogue: false,
   };
 }
 
