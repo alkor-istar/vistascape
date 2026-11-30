@@ -606,12 +606,17 @@ interface AtmosphereGeometry {
   key: string;
   /** The camera frame the cloud cull used (clouds only depend on it). */
   viewKey: string;
+  /**
+   * True when `gpu.clouds` holds the Classic layer for `key` + `viewKey`. The
+   * layer is built on demand by `ensureClassicClouds`, so a frame that takes
+   * the Enhanced tiled path never pays for it.
+   */
+  cloudsFresh: boolean;
   dome: ColourMesh;
   horizon: ColourMesh;
   stars: StarField;
   sun: DiscMesh;
   moon: DiscMesh;
-  clouds: AlphaMesh;
 }
 
 /** The atmosphere parameters that are not part of `AtmosphereInputs`. */
@@ -844,6 +849,8 @@ export class Renderer {
   private readonly cloudCache = new CloudLayerCache();
   /** The Enhanced tiled layer's cells (CPU-only, reused across small moves). */
   private readonly tiledCloudCache = new TiledCloudLayerCache();
+  /** The atmosphere inputs the last `buildAtmosphere` saw (for the lazy Classic clouds). */
+  private cloudAtmosphere: AtmosphereInputs | null = null;
   /** The atmosphere assets the last `buildAtmosphere` used (for the tiled layer). */
   private cloudAssets: AtmosphereAssets | null = null;
   /** The key of the mesh currently uploaded to `gpu.tiledClouds`. */
@@ -963,6 +970,7 @@ export class Renderer {
     this.minElevationGrid = null;
     this.atmosphereGeometry = null;
     this.spareAtmosphereGeometry = null;
+    this.cloudAtmosphere = null;
     this.cloudAssets = null;
     this.tiledUploadKey = '';
     this.lastTemplateKey = '';
@@ -2349,6 +2357,7 @@ export class Renderer {
     const gpu = this.gpu;
     if (!gpu) return;
     this.atmosphereParams = params;
+    this.cloudAtmosphere = atmosphere;
     this.cloudAssets = params.assets;
     // The Sun/Moon slot maps: the renderer's  /
     // records. A slot with no map keeps the 1×1 colour texel.
@@ -2408,15 +2417,16 @@ export class Renderer {
       this.uploadAtmosphereGeometry(gpu, spare, slots, params);
       this.spareAtmosphereGeometry = previous;
       this.atmosphereGeometry = spare;
+      // `gpu.clouds` still holds the other variant's Classic layer.
+      spare.cloudsFresh = false;
       previous = spare;
     }
     if (previous?.key === key) {
       if (previous.viewKey === viewKey) return;
-      const clouds = this.buildClouds(atmosphere, params);
-      gpu.clouds.upload(clouds);
+      // Only the cloud cull follows the view: the Classic layer is rebuilt on
+      // demand (`ensureClassicClouds`), not here.
       previous.viewKey = viewKey;
-      previous.clouds = clouds;
-      publishAtmosphereDebug(atmosphere, params, clouds);
+      previous.cloudsFresh = false;
       return;
     }
 
@@ -2485,9 +2495,16 @@ export class Renderer {
             moonAsset !== null,
           )
         : emptyDisc();
-    const clouds = this.buildClouds(atmosphere, params);
-    publishAtmosphereDebug(atmosphere, params, clouds);
-    const built: AtmosphereGeometry = { key, viewKey, dome, horizon, stars, sun, moon, clouds };
+    const built: AtmosphereGeometry = {
+      key,
+      viewKey,
+      cloudsFresh: false,
+      dome,
+      horizon,
+      stars,
+      sun,
+      moon,
+    };
     this.uploadAtmosphereGeometry(gpu, built, slots, params);
     this.spareAtmosphereGeometry = this.atmosphereGeometry;
     this.atmosphereGeometry = built;
@@ -2500,7 +2517,7 @@ export class Renderer {
     slots: SceneSnapshot['slots'],
     params: AtmosphereParams,
   ): void {
-    const { dome, horizon, stars, sun, moon, clouds } = geometry;
+    const { dome, horizon, stars, sun, moon } = geometry;
     const empty: ColourMesh = {
       positions: new Float32Array(0),
       colours: new Float32Array(0),
@@ -2517,7 +2534,6 @@ export class Renderer {
     gpu.stars.upload(stars);
     gpu.sun.upload(sun.visible ? sun : empty);
     gpu.moon.upload(moon.visible ? moon : empty);
-    gpu.clouds.upload(clouds);
   }
 
   /**
@@ -2541,6 +2557,23 @@ export class Renderer {
       texture.upload(solid.width, solid.height, solid.pixels, gl.NEAREST, gl.REPEAT);
     }
     this.lastDiscTextureKeys[slot] = key;
+  }
+
+  /**
+   * Build (when stale) and upload the Classic cloud layer. Called by the
+   * Classic draw only: an Enhanced frame that takes the tiled path never
+   * builds or uploads the Classic mesh, whose geometry key would change with
+   * every camera move.
+   */
+  private ensureClassicClouds(gpu: GpuResources): void {
+    const geometry = this.atmosphereGeometry;
+    const atmosphere = this.cloudAtmosphere;
+    const params = this.atmosphereParams;
+    if (!geometry || !atmosphere || !params || geometry.cloudsFresh) return;
+    const clouds = this.buildClouds(atmosphere, params);
+    gpu.clouds.upload(clouds);
+    geometry.cloudsFresh = true;
+    publishAtmosphereDebug(atmosphere, params, clouds);
   }
 
   /** The cloud layer for this frame (rule 7), reusing the cached cells. */
@@ -2769,6 +2802,15 @@ export class Renderer {
       inputs.hazeColour,
       inputs.imageSize,
       inputs.reference,
+      // Everything the per-frame colour pass reads: the light, the elevation
+      // range (dome sag and haze base), the sun direction and the aerial flag.
+      inputs.light.gain,
+      inputs.light.sun,
+      inputs.light.ambient,
+      inputs.minElevation,
+      inputs.maxElevation,
+      inputs.sunDir,
+      inputs.aerialPerspective,
       fade,
       objectId(assets),
     ]);
@@ -2805,6 +2847,7 @@ export class Renderer {
     features: FeatureFlags,
     tiled = false,
   ): void {
+    if (!tiled) this.ensureClassicClouds(gpu);
     const mesh = tiled ? gpu.tiledClouds : gpu.clouds;
     if (mesh.empty) return;
     const gl = this.gl;

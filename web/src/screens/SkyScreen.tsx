@@ -521,8 +521,9 @@ export function SkyScreen() {
                   {
                     cloud_detail: [
                       value,
-                      // CloudTextureOn's threshold; off leaves the stored one.
-                      value === 0 ? settings.cloud_detail[1] : 11,
+                      // CloudTextureOn's threshold, unless the scene already
+                      // carries a custom one; off leaves the stored one.
+                      settings.cloud_detail[1] > 0 ? settings.cloud_detail[1] : 11,
                     ],
                   },
                   'cloud-detail',
