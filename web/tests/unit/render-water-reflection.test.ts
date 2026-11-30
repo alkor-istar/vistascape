@@ -39,7 +39,11 @@ import {
   mirrorViewProjection,
   reflectionTargetSize,
   reflectionUvScale,
+  reflectionUvTransform,
   reflectionViewport,
+  chunkHasWater,
+  chunkMayShowSea,
+  type ViewportRect,
   waterFresnel,
   waterPlaneBand,
 } from '@/render/waterReflection';
@@ -194,6 +198,62 @@ describe('reflection target geometry', () => {
   });
 });
 
+describe('reflectionUvTransform', () => {
+  const centre = (_frame: ViewportRect, tx: [number, number, number, number], pixel: number) =>
+    pixel * tx[0] + tx[2]; // pixel centre -> uv.x
+
+  it('maps a pixel centre to the same fraction of the half-resolution viewport (odd sizes)', () => {
+    for (const width of [640, 641, 333]) {
+      const frame: ViewportRect = { x: 0, y: 0, width, height: width };
+      const half = reflectionViewport(frame);
+      const target = reflectionTargetSize(width, width);
+      const tx = reflectionUvTransform(frame, half, target.width, target.height);
+      for (const pixel of [0.5, width / 2, width - 0.5]) {
+        const expected = (half.x + (pixel / width) * half.width) / target.width;
+        expect(centre(frame, tx, pixel)).toBeCloseTo(expected, 6);
+      }
+    }
+  });
+
+  it('beats the plain half scale on an odd frame', () => {
+    const frame: ViewportRect = { x: 0, y: 0, width: 641, height: 641 };
+    const half = reflectionViewport(frame);
+    const target = reflectionTargetSize(641, 641);
+    const exact = reflectionUvTransform(frame, half, target.width, target.height);
+    const plain = reflectionUvScale(target.width, target.height);
+    const pixel = 640.5; // last pixel centre: must land at the viewport's far edge fraction
+    const want = (pixel / 641) * (half.width / target.width);
+    expect(Math.abs(pixel * exact[0] - want)).toBeLessThan(1e-9);
+    expect(Math.abs(pixel * plain[0] - want)).toBeGreaterThan(1e-4);
+  });
+
+  it('keeps the integer-frame crop (negative y origin) aligned', () => {
+    const frame: ViewportRect = { x: 0, y: -50, width: 800, height: 800 };
+    const half = reflectionViewport(frame);
+    const tx = reflectionUvTransform(frame, half, 400, 300);
+    // Frame pixel row -50 + 0.5 is the viewport's first row.
+    const row = -49.5;
+    expect(row * tx[1] + tx[3]).toBeCloseTo((half.y + 0.5 * (half.height / frame.height)) / 300, 6);
+  });
+});
+
+describe('sea chunk gate (M2)', () => {
+  it('finds water slots in the cells a chunk touches, honouring the border stride', () => {
+    const width = 8;
+    const height = 8;
+    const color = new Uint8Array((width + 2) * (height + 2)).fill(0x26);
+    color[5 * (width + 2) + 6] = 0x34;
+    expect(chunkHasWater(color, width, height, 4, 4, 4)).toBe(true);
+    expect(chunkHasWater(color, width, height, 0, 0, 4)).toBe(false);
+  });
+
+  it('requires the chunk height range to reach the plane band', () => {
+    expect(chunkMayShowSea(true, -1, 20, 0, 2)).toBe(true);
+    expect(chunkMayShowSea(true, 40, 90, 0, 2)).toBe(false);
+    expect(chunkMayShowSea(false, -1, 20, 0, 2)).toBe(false);
+  });
+});
+
 describe('waterFresnel', () => {
   it('returns the reflectance at normal incidence and total reflection at grazing', () => {
     expect(waterFresnel(1)).toBeCloseTo(WATER_FRESNEL_F0, 12);
@@ -338,6 +398,20 @@ describe('WaterReflectionTarget', () => {
     target.dispose();
   });
 
+  it('does not leak a framebuffer per refused attempt', () => {
+    const fake = fakeGl();
+    const target = new WaterReflectionTarget(fake.gl);
+    fake.state.status = 0xdead;
+    for (let frame = 0; frame < 5; frame += 1) expect(target.ensure(64, 64)).toBe(false);
+    expect(fake.count('createFramebuffer')).toBe(1);
+    // Success later reuses it, and dispose deletes it.
+    fake.state.status = null;
+    expect(target.ensure(64, 64)).toBe(true);
+    expect(fake.count('createFramebuffer')).toBe(1);
+    target.dispose();
+    expect(fake.count('deleteFramebuffer')).toBe(1);
+  });
+
   it('deletes its three objects on dispose', () => {
     const fake = fakeGl();
     const target = new WaterReflectionTarget(fake.gl);
@@ -474,6 +548,34 @@ describe('water reflection pass gate', () => {
     expect(allocations).toHaveLength(1);
   });
 
+  it('skips the pass when no sea-level water chunk is in the frustum (M2)', () => {
+    const features = resolveFeatures(true, { waterReflection: true });
+    const run = (lift: number, facingAway: boolean): number => {
+      const fake = fakeGl();
+      const renderer = Renderer.create(fakeCanvas(fake.gl))!;
+      const terrain = grid(80, 80);
+      // A lake high above the plane keeps the Classic glint: lift the heights.
+      for (let index = 0; index < terrain.data.length; index += 1) terrain.data[index]! += lift;
+      const base = sceneWith(300);
+      const document = facingAway
+        ? ({
+            ...base,
+            settings: { ...base.settings, target_position: [1200, -4000, 0] },
+          } as unknown as SceneDocument)
+        : base;
+      renderer.setScene(document, terrain, maps(terrain, 0x33));
+      void fake.gl.FRAMEBUFFER_COMPLETE;
+      const start = fake.calls.length;
+      renderer.renderImage(320, 240, 'enhanced', { features });
+      const count = reflectionAllocations(fake.gl, fake.calls.slice(start)).length;
+      renderer.dispose();
+      return count;
+    };
+    expect(run(0, false)).toBe(1);
+    expect(run(4000, false)).toBe(0);
+    expect(run(0, true)).toBe(0);
+  });
+
   it('skips the pass for a landscape with no water', () => {
     expect(renderGate(false, 300, resolveFeatures(true, { waterReflection: true }))).toHaveLength(
       0,
@@ -553,21 +655,61 @@ describe('terrain shader water reflection', () => {
   it('samples the reflected image with the Fresnel and wave-perturbed uv when on', () => {
     const on = preprocess(TERRAIN_COLOR_FRAGMENT, { WATER_REFLECTION: 1 });
     expect(on).toContain('sampler2D uWaterReflection');
-    expect(on).toContain('uniform vec2 uWaterReflectionScale');
+    expect(on).toContain('uniform vec4 uWaterReflectionScale');
     expect(on).toContain('uniform vec4 uWaterReflectionParams');
     expect(on).toContain('uniform float uReflectionPass');
     expect(on).toContain('float waterFresnel(float cosTheta)');
     expect(on).toContain('0.02 + 0.98 * c2 * c2 * c');
     expect(on).toContain('texture(uWaterReflection');
     expect(on).toContain('gl_FragCoord.xy * uWaterReflectionScale');
+    // The ripple is a world offset projected through the view-projection (not a
+    // raw world-XY add to the screen uv), weighted by the reflection's coverage.
     expect(on).toContain('normal.xy * uWaterReflectionParams.z');
-    expect(on).toContain('mix(display, reflected, waterFresnel(facing))');
+    expect(on).toContain('uViewProj * vec4(vWorld + vec3(normal.xy');
+    expect(on).not.toContain('+ normal.xy * uWaterReflectionParams.z;');
+    expect(on).toContain('waterFresnel(facing) * reflected.a');
+    expect(on).toContain('reflected.rgb * waterFresnel(facing)');
     // The sampler is inert unless the pass actually ran this frame.
     expect(on).toContain('uWaterReflectionParams.w > 0.5');
     // The clip plane and the water-surface exclusion are fragment discards.
-    expect(on).toContain('if (water || vWorld.z < uWaterReflectionParams.x) discard;');
+    expect(on).toContain('if (vWorld.z < uWaterReflectionParams.x) discard;');
+    expect(on).toContain(
+      'if (water && vWorld.z <= uWaterReflectionParams.x + uWaterReflectionParams.y) discard;',
+    );
     // The composite lands after the tone-mapping branch, not in the lit terms.
-    expect(on.indexOf('mix(display, reflected')).toBeGreaterThan(on.indexOf('toneMap(v / 255.0)'));
+    expect(on.indexOf('reflected.rgb * waterFresnel')).toBeGreaterThan(
+      on.indexOf('toneMap(v / 255.0)'),
+    );
+  });
+
+  it('adds the sun glint after the Fresnel mix (M3)', () => {
+    const on = preprocess(TERRAIN_COLOR_FRAGMENT, { WATER_REFLECTION: 1 });
+    expect(on).toContain('vec3 glint = specular');
+    expect(on.indexOf('clamp(glint, 0.0, 1.0) * weight')).toBeGreaterThan(
+      on.indexOf('display * (1.0 - weight)'),
+    );
+  });
+
+  it('masks shoreline cells by coverage instead of drawing them opaque (M14)', () => {
+    const on = preprocess(TERRAIN_COLOR_FRAGMENT, { WATER_REFLECTION: 1 });
+    expect(on).toContain('bool shoreCell = water || anyWater || isBeachSlot(cornerA)');
+    expect(on).toContain('fragColor = vec4(display * reflectionCover, reflectionCover);');
+    // Classic / flag-off has none of it.
+    const off = preprocess(TERRAIN_COLOR_FRAGMENT, { WATER_REFLECTION: 0 });
+    expect(off).not.toContain('reflectionCover');
+    expect(off).not.toContain('shoreCell');
+  });
+
+  it('takes haze and RenderRange from the real camera in the reflection pass (M1)', () => {
+    const on = preprocess(TERRAIN_COLOR_FRAGMENT, { WATER_REFLECTION: 1, AERIAL_PERSPECTIVE: 1 });
+    expect(on).toContain('uReflectCamera.w > 0.5 ? uReflectCamera.xyz : uCameraPos.xyz');
+    expect(on).toContain(
+      'aerialSegmentPath(realCamera, crossing) + aerialSegmentPath(crossing, world)',
+    );
+    const classicHaze = preprocess(TERRAIN_COLOR_FRAGMENT, { WATER_REFLECTION: 1 });
+    expect(classicHaze).toContain('hazeCameraZ = uReflectCamera.z');
+    const off = preprocess(TERRAIN_COLOR_FRAGMENT, { WATER_REFLECTION: 0 });
+    expect(off).not.toMatch(/uReflectCamera\./);
   });
 
   it('leaves no reflection sampler in the flag-off (Classic) source', () => {

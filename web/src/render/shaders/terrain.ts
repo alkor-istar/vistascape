@@ -85,7 +85,14 @@ bool cellKept(ivec2 cell) {
       float(cell.y) * uGridParams.y,
       float(heightAt(cell)) * uTerrainLines.w
     );
-    float d = distance(uCameraPos.xyz, corner);
+#if WATER_REFLECTION
+    // The reflection pass draws from the mirrored eye; the range belongs to the
+    // real camera (uReflectCamera.w is 0 outside that pass).
+    vec3 rangeCamera = uReflectCamera.w > 0.5 ? uReflectCamera.xyz : uCameraPos.xyz;
+#else
+    vec3 rangeCamera = uCameraPos.xyz;
+#endif
+    float d = distance(rangeCamera, corner);
     if (uRenderRange >= 1.0 && d > uRenderRange) return false;
     if (uRenderRange <= -1.0 && d < -uRenderRange) return false;
   }
@@ -595,9 +602,12 @@ uniform usampler2D uTexIndex;
 // uReflectionPass is 1 while the reflection pass itself draws: the water
 // surface is rebuilt from the same geometry there, so it is skipped.
 uniform sampler2D uWaterReflection;
-uniform vec2 uWaterReflectionScale;
+// (sx, sy, ox, oy): gl_FragCoord.xy * s + o is the reflection uv.
+uniform vec4 uWaterReflectionScale;
 uniform vec4 uWaterReflectionParams;
 uniform float uReflectionPass;
+// Metres above the water band over which a shoreline cell's reflection fades in.
+const float REFLECTION_SHORE_RISE = 14.0;
 
 // Schlick's Fresnel term, the GLSL twin of waterFresnel (waterReflection.ts).
 float waterFresnel(float cosTheta) {
@@ -974,8 +984,26 @@ void main() {
   // fragment writes no depth, so nothing underground can occlude a reflected
   // shore.
   if (uReflectionPass > 0.5) {
-    if (water || vWorld.z < uWaterReflectionParams.x) discard;
+    // The sea surface itself (water within the wave band of the plane) and
+    // everything below the plane never enter the reflection.
+    if (vWorld.z < uWaterReflectionParams.x) discard;
+    if (water && vWorld.z <= uWaterReflectionParams.x + uWaterReflectionParams.y) discard;
   }
+  // Shoreline fragments — a water facet tilted above the plane (a waterfall or
+  // foam cascade), a cell mixing water and land corners, a beach cell — are
+  // slivers stretched along the cliff, and their mirror image is the bright
+  // inverted-V streak. They still *occlude* (they write depth, so the sky does
+  // not leak through the gap), but they write alpha 0, so the water keeps its
+  // own colour there instead of reflecting them (see the composite below).
+  bool shoreCell = water || anyWater || isBeachSlot(cornerA) || isBeachSlot(cornerB) || isBeachSlot(cornerC);
+  // The shore colour fades in over the first metres above the plane: that
+  // lowest strip is where a mixed cell's water/foam/sand corner colour
+  // dominates. Higher up the same steep cell is cliff and reflects normally.
+  float reflectionCover = (uReflectionPass > 0.5 && shoreCell)
+    ? smoothstep(uWaterReflectionParams.x + uWaterReflectionParams.y,
+                 uWaterReflectionParams.x + uWaterReflectionParams.y + REFLECTION_SHORE_RISE,
+                 vWorld.z)
+    : 1.0;
 #endif
 
   float elevation = lower
@@ -1373,6 +1401,24 @@ void main() {
   // Classic haze mix outright, so haze is never applied twice.
   v = aerialPerspective(v, vWorld, uHazeColour.rgb);
 #else
+#if WATER_REFLECTION
+  float density = uAmbient.w;
+  if (density != 0.0) {
+    vec3 delta = uCameraPos.xyz - vWorld;
+    float d2 = dot(delta, delta);
+    // The altitude terms follow the real camera. The reflection pass draws
+    // from the mirrored eye below the haze base, which would flip them; the
+    // folded path length (d2) is already the mirrored eye's distance.
+    float hazeCameraZ = uCameraPos.z;
+    if (uReflectCamera.w > 0.5) hazeCameraZ = uReflectCamera.z;
+    float altitude = clamp((hazeCameraZ + vWorld.z) * 0.5 - uHazeColour.w, 0.0, 1000.0);
+    float h = ((1000.0 - altitude) / 1250.0 + 0.2) * d2 * 10.0
+            / (abs(hazeCameraZ - vWorld.z) + 2500.0);
+    h = min(h, 1e7);
+    float w = floor(density * h / 131072.0);
+    v = (v * 256.0 + uHazeColour.rgb * w) / (w + 256.0);
+  }
+#else
   float density = uAmbient.w;
   if (density != 0.0) {
     vec3 delta = uCameraPos.xyz - vWorld;
@@ -1384,6 +1430,7 @@ void main() {
     float w = floor(density * h / 131072.0);
     v = (v * 256.0 + uHazeColour.rgb * w) / (w + 256.0);
   }
+#endif
 #endif
 
   v = floor(v * uLight.w / 128.0);
@@ -1405,13 +1452,35 @@ void main() {
       && abs(vWorld.z - uWaterReflectionParams.x) <= uWaterReflectionParams.y) {
     vec3 view = normalize(uCameraPos.xyz - vWorld);
     float facing = clamp(dot(normalize(normal), view), 0.0, 1.0);
-    vec2 uv = gl_FragCoord.xy * uWaterReflectionScale
-            + normal.xy * uWaterReflectionParams.z;
-    vec3 reflected = texture(uWaterReflection, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
-    display = mix(display, reflected, waterFresnel(facing));
+    // The ripple shifts the sample by a *world* offset (the wave normal's
+    // horizontal part, in metres) projected through the real view-projection,
+    // so it is the same physical ripple whatever the heading and shrinks with
+    // distance instead of being a fixed fraction of the screen. The projection
+    // yields NDC, and the reflection viewport spans NDC [-1, 1], so half the
+    // NDC shift is the uv shift (exact on the uncropped axis of the frame).
+    vec4 here = uViewProj * vec4(vWorld, 1.0);
+    vec4 shifted = uViewProj * vec4(vWorld + vec3(normal.xy * uWaterReflectionParams.z, 0.0), 1.0);
+    vec2 ndcShift = shifted.xy / shifted.w - here.xy / here.w;
+    vec2 uvShift = clamp(ndcShift * 0.5, vec2(-0.03), vec2(0.03));
+    vec2 uv = gl_FragCoord.xy * uWaterReflectionScale.xy + uWaterReflectionScale.zw + uvShift;
+    // Premultiplied by coverage (alpha 0 where the pass drew no sky/terrain).
+    vec4 reflected = texture(uWaterReflection, clamp(uv, vec2(0.0), vec2(1.0)));
+    float weight = waterFresnel(facing) * reflected.a;
+    // The sun's glint is a mirror image of the sun, not a share of the
+    // diffuse colour: the Fresnel mix would scale it by (1 - F) ~ 0.2, so the
+    // reflected-sun term is added back on top (it already carries the shadow).
+    vec3 glint = specular * (uLight.w / 128.0) / 255.0;
+    display = display * (1.0 - weight) + reflected.rgb * waterFresnel(facing)
+            + clamp(glint, 0.0, 1.0) * weight;
   }
 #endif
+#if WATER_REFLECTION
+  // Premultiplied coverage: a shoreline fragment still occludes (it wrote
+  // depth) but contributes little or nothing to the reflection.
+  fragColor = vec4(display * reflectionCover, reflectionCover);
+#else
   fragColor = vec4(display, 1.0);
+#endif
   // The material slot the fragment was painted with: the water/cliff/zone
   // re-pick, i.e. the same slot the colour table, the texture entry and the
   // Phong/flare attributes read.

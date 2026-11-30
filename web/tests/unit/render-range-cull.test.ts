@@ -291,7 +291,11 @@ describe('the coarse terrain shaders carry the per-cell gate', () => {
 
   it('mirrors renderRange.ts: the corner distance and both window sides', () => {
     expect(RENDER_RANGE_GLSL).toContain('#if !MESH');
-    expect(RENDER_RANGE_GLSL).toContain('distance(uCameraPos.xyz, corner)');
+    // The Classic arm measures from the camera; the reflection arm from the
+    // real camera (never the mirrored eye) behind WATER_REFLECTION.
+    expect(RENDER_RANGE_GLSL).toContain('vec3 rangeCamera = uCameraPos.xyz;');
+    expect(RENDER_RANGE_GLSL).toContain('distance(rangeCamera, corner)');
+    expect(RENDER_RANGE_GLSL).toContain('uReflectCamera.w > 0.5 ? uReflectCamera.xyz');
     expect(RENDER_RANGE_GLSL).toContain('uRenderRange >= 1.0 && d > uRenderRange');
     expect(RENDER_RANGE_GLSL).toContain('uRenderRange <= -1.0 && d < -uRenderRange');
     // The corner is the cell's (col,row) lattice point at its scaled height.

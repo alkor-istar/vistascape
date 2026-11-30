@@ -262,9 +262,10 @@ describe('the CPU evaluator', () => {
 });
 
 describe('the per-frame wiring', () => {
-  it('declares uAerialParams last in the block and in the GLSL', () => {
-    expect(PER_FRAME_FIELDS[PER_FRAME_FIELDS.length - 1]!.name).toBe('uAerialParams');
-    expect(PER_FRAME_FIELDS[PER_FRAME_FIELDS.length - 2]!.name).toBe('uToneParams');
+  it('declares uAerialParams after uToneParams (and before the reflection camera) in the block and in the GLSL', () => {
+    expect(PER_FRAME_FIELDS[PER_FRAME_FIELDS.length - 1]!.name).toBe('uReflectCamera');
+    expect(PER_FRAME_FIELDS[PER_FRAME_FIELDS.length - 2]!.name).toBe('uAerialParams');
+    expect(PER_FRAME_FIELDS[PER_FRAME_FIELDS.length - 3]!.name).toBe('uToneParams');
     expect(PER_FRAME_GLSL).toContain('vec4 uAerialParams;');
     const declared = [...PER_FRAME_GLSL.matchAll(/vec4 (\w+);/g)].map((match) => match[1]);
     expect(declared).toEqual(PER_FRAME_FIELDS.map((field) => field.name).slice(1));

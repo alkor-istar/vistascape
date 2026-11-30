@@ -21,11 +21,13 @@ import {
   AERIAL_MAX_OPTICAL_DEPTH,
   AERIAL_MIN_DISTANCE,
 } from '../aerial';
+import { WATER_PLANE_Z } from '../waterReflection';
 
 export const AERIAL_GLSL = `#if AERIAL_PERSPECTIVE
 // Enhanced aerial perspective: the Classic haze term's replacement.
 const float AERIAL_MAX_OPTICAL_DEPTH = ${AERIAL_MAX_OPTICAL_DEPTH.toFixed(1)};
 const float AERIAL_MIN_DISTANCE = ${AERIAL_MIN_DISTANCE.toExponential(1)};
+const float AERIAL_WATER_PLANE_Z = ${WATER_PLANE_Z.toFixed(1)};
 const float AERIAL_DENSITY_REFERENCE = ${AERIAL_DENSITY_REFERENCE.toFixed(1)};
 const float AERIAL_DENSITY_EXPONENT = ${AERIAL_DENSITY_EXPONENT.toFixed(2)};
 
@@ -40,6 +42,15 @@ float aerialDepthShape(float x) {
 
 float aerialLuminance(vec3 rgb) {
   return clamp(dot(rgb, vec3(0.299, 0.587, 0.114)) / 255.0, 0.0, 1.0);
+}
+
+// The density-weighted path length of the straight segment from -> to (the
+// closed form below, without the Haze/extinction scale): length times the
+// relative density at \`from\` times the depth shape.
+float aerialSegmentPath(vec3 from, vec3 to) {
+  float scaleHeight = max(uAerialParams.x, 1.0);
+  float fromDensity = exp(-clamp((from.z - uHazeColour.w) / scaleHeight, -60.0, 60.0));
+  return distance(from, to) * fromDensity * aerialDepthShape((to.z - from.z) / scaleHeight);
 }
 
 // \`hazeColour\` is the lit haze slot in 0..255 (the scene's haze slot on the
@@ -59,11 +70,27 @@ vec3 aerialPerspective(vec3 lit, vec3 world, vec3 hazeColour) {
   float cameraDensity = exp(-clamp((uCameraPos.z - uHazeColour.w) / scaleHeight,
                                    -60.0, 60.0));
   float shape = aerialDepthShape((world.z - uCameraPos.z) / scaleHeight);
+  float path = rayLength * cameraDensity * shape;
+#if WATER_REFLECTION
+  // The water reflection pass draws from the mirrored eye (uCameraPos), which
+  // sits below the haze base: integrating from there overestimates the density
+  // several times over. The light actually travels the folded path real camera
+  // -> water crossing W -> point, so integrate those two segments instead. The
+  // folded length equals |mirrored eye -> point|, so \`rayLength\` and the view
+  // direction above are already right.
+  if (uReflectCamera.w > 0.5) {
+    vec3 realCamera = uReflectCamera.xyz;
+    float down = max(realCamera.z - AERIAL_WATER_PLANE_Z, 0.0);
+    float up = max(world.z - AERIAL_WATER_PLANE_Z, 0.0);
+    float t = down / max(down + up, 1e-4);
+    vec3 crossing = vec3(mix(realCamera.xy, world.xy, t), AERIAL_WATER_PLANE_Z);
+    path = aerialSegmentPath(realCamera, crossing) + aerialSegmentPath(crossing, world);
+  }
+#endif
   // Sub-linear in the Haze setting (aerialExtinction on the CPU).
   float sigma = extinction * AERIAL_DENSITY_REFERENCE
               * pow(density / AERIAL_DENSITY_REFERENCE, AERIAL_DENSITY_EXPONENT);
-  float depth = clamp(sigma * rayLength * cameraDensity * shape,
-                      0.0, AERIAL_MAX_OPTICAL_DEPTH);
+  float depth = clamp(sigma * path, 0.0, AERIAL_MAX_OPTICAL_DEPTH);
   float transmittance = exp(-depth);
 
   // Guard the sun direction: normalize(0) is NaN and would poison the whole
