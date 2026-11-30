@@ -62,7 +62,7 @@ interface Leaf {
 }
 
 /** Build one mesh over the whole grid and split it into quads (6 vertices each). */
-function leaves(irregularity: number, colorMap?: Uint8Array): Leaf[] {
+function leaves(irregularity: number, colorMap?: Uint8Array, smoothNoise = true): Leaf[] {
   const grid = flatGrid(CELLS);
   const mesh = buildDetailMesh({
     grid,
@@ -81,6 +81,7 @@ function leaves(irregularity: number, colorMap?: Uint8Array): Leaf[] {
     horizontalDeformation: false,
     dither: 0,
     irregularity,
+    smoothNoise,
     camera: [CELLS * DX * 0.5, -400, 300],
     factor: 2,
     maxdim: 800,
@@ -126,6 +127,15 @@ describe('the shade noise', () => {
     // The field is per grid point, so a subdivided leaf's corners/midpoints
     // differ; only a one-cell leaf can be constant.
     expect(varying).toBeGreaterThan(0);
+  });
+
+  it('Classic (smoothNoise off) draws one flat value per leaf quad', () => {
+    const classic = leaves(100, undefined, false);
+    expect(classic.length).toBeGreaterThan(100);
+    // All six vertices of the quad (two triangles) share the flat value...
+    for (const quad of classic) expect(new Set(quad.noise).size).toBe(1);
+    // ...and it is per leaf: the hash scatters it over the noise's range.
+    expect(new Set(classic.map((quad) => quad.noise[0])).size).toBeGreaterThan(100);
   });
 
   it('has the distribution of two independent −128..127 draws', () => {

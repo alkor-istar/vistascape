@@ -108,7 +108,7 @@ describe('the BLINN_PHONG arm', () => {
     expect(arm).toContain('float spec = floor(256.0 * pow(specDot, attributes.g));');
     // The tree colour slot's own attributes, not the terrain's slot.
     expect(arm).toContain('texelFetch(uAttributes, ivec2(int(vSlot + 0.5), 0), 0)');
-    expect(arm).toContain('v += floor(uLight.rgb * attributes.r * spec / 65536.0);');
+    expect(arm).toContain('v += floor(uLight.rgb * attributes.r * spec * lit / 65536.0);');
   });
 
   it('keeps the water glint on the Classic term', () => {

@@ -314,6 +314,12 @@ export interface DetailMeshInputs {
   /** LightingRoughness: the per-leaf shade noise amplitude. */
   irregularity: number;
   /**
+   * Enhanced only (`continuousLod`): carry the irregularity as a smooth
+   * per-grid-point field the rasteriser interpolates, instead of the Classic
+   * per-leaf value that is flat across each leaf. Omitted/false = Classic.
+   */
+  smoothNoise?: boolean;
+  /**
    * The zone picker's inputs, for the canonical per-slot elevation table
    * (, `zoneElevationTable`). Omitted falls back to the real
    * elevation for every corner.
@@ -397,6 +403,7 @@ export const DETAIL_MESH_KEY_RULES: {
   dither: 'value',
   slotRoughness: 'value',
   irregularity: 'value',
+  smoothNoise: 'value',
   zoneLines: 'value',
   valley: 'value',
   camera: 'value',
@@ -724,6 +731,7 @@ export class DetailQuadtree {
   private readonly horizontalDeformation: boolean;
   private readonly dither: number;
   private readonly irregularity: number;
+  private readonly smoothNoise: boolean;
   private readonly slotRoughness: Uint8Array | null;
   private readonly valley: ValleyInputs | null;
   private readonly cx: number;
@@ -779,6 +787,7 @@ export class DetailQuadtree {
     this.horizontalDeformation = inputs.horizontalDeformation;
     this.dither = inputs.dither;
     this.irregularity = inputs.irregularity;
+    this.smoothNoise = inputs.smoothNoise === true;
     this.slotRoughness = inputs.slotRoughness ?? null;
     [this.cx, this.cy, this.cz] = inputs.camera;
     this.factor = inputs.factor;
@@ -1048,7 +1057,7 @@ export class DetailQuadtree {
     data[o + CORNER_ZONE] = this.zoneTable && isZoneSlot(slot) ? this.zoneTable[slot]! : elevation;
     data[o + CORNER_SLOT] = slot;
     data[o + CORNER_HASH] = hash;
-    data[o + CORNER_NOISE] = this.pointNoise(col, row);
+    data[o + CORNER_NOISE] = this.smoothNoise ? this.pointNoise(col, row) : 0;
     data[o + CORNER_DIST] = Math.hypot(x - this.cx, y - this.cy, elevation - this.cz);
     data[o + CORNER_SHADOW] = this.shadowMagnitudeAt(col, row);
     data[o + CORNER_VALLEY] = this.valley
@@ -1372,8 +1381,17 @@ export class DetailQuadtree {
     );
   }
 
+  /** The Classic per-leaf irregularity noise (docs/architecture.md rule 4), flat across the leaf. */
+  private leafNoise(tl: number, depth: number): number {
+    const seed = this.leafSeed(tl, depth + 1);
+    const r2 = rnd(seed);
+    const r3 = rnd((seed + 0x85ebca6b) >>> 0);
+    // ((((r2·r3)>>6) + 32) · irregularity) >> 6, both shifts flooring.
+    return Math.floor(((Math.floor((r2 * r3) / 64) + 32) * this.irregularity) / 64);
+  }
+
   /**
-   * The irregularity noise at one grid point (docs/architecture.md rule 4).
+   * The Enhanced irregularity noise at one grid point (docs/architecture.md rule 4).
    *
    * The legacy shade map draws one noise value per grid point and the renderer
    * interpolates it across the cell. Storing a value **per leaf** instead made
@@ -1467,6 +1485,7 @@ export class DetailQuadtree {
   emit(tl: number, tr: number, bl: number, br: number, depth: number): void {
     this.triangles += 2;
     const data = this.corners.data;
+    const noise = this.smoothNoise ? 0 : this.leafNoise(tl, depth);
     const subdiv = 1 << depth;
     // (c0,c1,c3) = (tl,tr,br) and (c3,c2,c0) = (br,bl,tl). The water slots are
     // picked before the waves move the corners; the shading normals come from
@@ -1569,7 +1588,7 @@ export class DetailQuadtree {
     out[at + 1] = ytl;
     out[at + 2] = ztl;
     out[at + 3] = data[tlo + CORNER_ZONE]!;
-    out[at + 4] = data[tlo + CORNER_NOISE]!;
+    out[at + 4] = this.smoothNoise ? data[tlo + CORNER_NOISE]! : noise;
     out[at + 5] = subdiv;
     out[at + 6] = nx;
     out[at + 7] = ny;
@@ -1582,7 +1601,7 @@ export class DetailQuadtree {
     out[at + 1] = ytr;
     out[at + 2] = ztr;
     out[at + 3] = data[tro + CORNER_ZONE]!;
-    out[at + 4] = data[tro + CORNER_NOISE]!;
+    out[at + 4] = this.smoothNoise ? data[tro + CORNER_NOISE]! : noise;
     out[at + 5] = subdiv;
     out[at + 6] = nx;
     out[at + 7] = ny;
@@ -1595,7 +1614,7 @@ export class DetailQuadtree {
     out[at + 1] = ybr;
     out[at + 2] = zbr;
     out[at + 3] = data[bro + CORNER_ZONE]!;
-    out[at + 4] = data[bro + CORNER_NOISE]!;
+    out[at + 4] = this.smoothNoise ? data[bro + CORNER_NOISE]! : noise;
     out[at + 5] = subdiv;
     out[at + 6] = nx;
     out[at + 7] = ny;
@@ -1637,7 +1656,7 @@ export class DetailQuadtree {
     out[at + 1] = ybr;
     out[at + 2] = zbr;
     out[at + 3] = data[bro + CORNER_ZONE]!;
-    out[at + 4] = data[bro + CORNER_NOISE]!;
+    out[at + 4] = this.smoothNoise ? data[bro + CORNER_NOISE]! : noise;
     out[at + 5] = subdiv;
     out[at + 6] = nx;
     out[at + 7] = ny;
@@ -1650,7 +1669,7 @@ export class DetailQuadtree {
     out[at + 1] = ybl;
     out[at + 2] = zbl;
     out[at + 3] = data[blo + CORNER_ZONE]!;
-    out[at + 4] = data[blo + CORNER_NOISE]!;
+    out[at + 4] = this.smoothNoise ? data[blo + CORNER_NOISE]! : noise;
     out[at + 5] = subdiv;
     out[at + 6] = nx;
     out[at + 7] = ny;
@@ -1663,7 +1682,7 @@ export class DetailQuadtree {
     out[at + 1] = ytl;
     out[at + 2] = ztl;
     out[at + 3] = data[tlo + CORNER_ZONE]!;
-    out[at + 4] = data[tlo + CORNER_NOISE]!;
+    out[at + 4] = this.smoothNoise ? data[tlo + CORNER_NOISE]! : noise;
     out[at + 5] = subdiv;
     out[at + 6] = nx;
     out[at + 7] = ny;

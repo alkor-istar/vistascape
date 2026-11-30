@@ -47,11 +47,12 @@ import {
   SHADOW_DEPTH_FRAGMENT,
   SHADOW_SAMPLE_GLSL,
   TERRAIN_SHADOW_VERTEX,
+  TREE_SHADOW_FRAGMENT,
   TREE_SHADOW_VERTEX,
 } from '@/render/shaders/shadow';
 import { HOUSE_FRAGMENT, HOUSE_VERTEX } from '@/render/shaders/houses';
 import { TERRAIN_COLOR_FRAGMENT, TERRAIN_FRAGMENT } from '@/render/shaders/terrain';
-import { TREE_FRAGMENT } from '@/render/shaders/trees';
+import { TREE_FRAGMENT, TREE_VERTEX } from '@/render/shaders/trees';
 
 const BOX: ShadowBounds = { min: [-40, -30, -5], max: [60, 20, 70] };
 const SUN: Vec3 = normalize([0.4, 0.6, 0.7]);
@@ -158,7 +159,7 @@ describe('fitShadowCamera', () => {
     }
   });
 
-  it('snaps its centre to the texel grid, so a sub-texel shift is still', () => {
+  it('snaps its centre to the absolute texel grid, so a sub-texel shift is still', () => {
     const first = fitShadowCamera({ sunDir: SUN, bounds: BOX, resolution: 1024 })!;
     const step = first.texelSize * 0.1;
     const shifted: ShadowBounds = {
@@ -166,12 +167,54 @@ describe('fitShadowCamera', () => {
       max: add(BOX.max, [first.right[0] * step, first.right[1] * step, first.right[2] * step]),
     };
     const second = fitShadowCamera({ sunDir: SUN, bounds: shifted, resolution: 1024 })!;
-    for (let index = 0; index < 16; index += 1) {
-      expect(second.viewProj[index]).toBeCloseTo(first.viewProj[index]!, 3);
+    expect(second.texelSize).toBe(first.texelSize);
+    for (let axis = 0; axis < 3; axis += 1) {
+      expect(second.centre[axis]).toBeCloseTo(first.centre[axis]!, 6);
     }
     // Deterministic: the same inputs fit the same matrix bit for bit.
     const again = fitShadowCamera({ sunDir: SUN, bounds: BOX, resolution: 1024 })!;
     expect(Array.from(again.viewProj)).toEqual(Array.from(first.viewProj));
+  });
+
+  it('puts the centre exactly on a whole texel of absolute light space', () => {
+    for (const offset of [0, 0.3, 0.7, 1.3, 17.77, 123.456]) {
+      const bounds: ShadowBounds = {
+        min: add(BOX.min, [offset, offset * 0.5, 0]),
+        max: add(BOX.max, [offset, offset * 0.5, 0]),
+      };
+      const camera = fitShadowCamera({ sunDir: SUN, bounds, resolution: 1024 })!;
+      const x = dot(camera.centre, camera.right) / camera.texelSize;
+      const y = dot(camera.centre, camera.up) / camera.texelSize;
+      expect(Math.abs(x - Math.round(x))).toBeLessThan(1e-6);
+      expect(Math.abs(y - Math.round(y))).toBeLessThan(1e-6);
+    }
+  });
+
+  it('keeps the texel size constant while edge clipping resizes the region', () => {
+    const sizes = new Set<number>();
+    for (const edge of [2000, 2010, 2020, 2031, 2040]) {
+      const bounds: ShadowBounds = { min: [0, 0, 0], max: [edge, edge, 100] };
+      sizes.add(fitShadowCamera({ sunDir: SUN, bounds, resolution: 1024 })!.texelSize);
+    }
+    expect(sizes.size).toBe(1);
+  });
+
+  it('extends the near plane toward the sun to cover the full terrain bounds', () => {
+    const terrainBounds: ShadowBounds = { min: [-3000, -3000, 0], max: [6000, 6000, 900] };
+    const without = fitShadowCamera({ sunDir: SUN, bounds: BOX, resolution: 1024 })!;
+    const withTerrain = fitShadowCamera({
+      sunDir: SUN,
+      bounds: BOX,
+      resolution: 1024,
+      terrainBounds,
+    })!;
+    expect(withTerrain.near).toBeLessThan(without.near);
+    expect(withTerrain.far).toBe(without.far);
+    expect(withTerrain.halfSize).toBe(without.halfSize);
+    for (const corner of corners(terrainBounds)) {
+      const z = dot(subtract(corner, withTerrain.centre), withTerrain.forward);
+      expect(z).toBeGreaterThanOrEqual(withTerrain.near - 1e-3);
+    }
   });
 
   it('returns null for a degenerate sun, an empty box or a bad resolution', () => {
@@ -340,7 +383,7 @@ describe('shadow shader source', () => {
       'shadowVisibility',
     );
     const house = preprocess(HOUSE_FRAGMENT, { SHADOW_MAPS: 1 });
-    expect(house).toContain('float shadow = shadowVisibility(vWorld, vSpecNormal);');
+    expect(house).toContain('float shadow = shadowVisibility(vWorld, vGeomNormal);');
     expect(house.split('\n').find((line) => line.includes('vec3 diffuse ='))).toContain('* shadow');
     expect(house.split('\n').find((line) => line.includes('vec3 specular ='))).toContain(
       '* shadow',
@@ -354,22 +397,34 @@ describe('shadow shader source', () => {
     expect(off).not.toContain('texture(');
   });
 
-  it('scales the depth bias by the surface slope', () => {
-    // A fixed 1.5-texel bias leaves diagonal acne on flat ground at the common
-    // 45° sun: the 3x3 corner taps are sqrt2 texels away and the depth gradient
-    // per texel is tan(theta). The lookup must take the geometric normal and
-    // scale the base bias by (1 + tan(theta)).
+  it('uses a normal offset, a receiver-plane slope and a small constant bias', () => {
     const on = preprocess(SHADOW_SAMPLE_GLSL, { SHADOW_MAPS: 1 });
-    expect(on).toContain('float shadowBias(vec3 normal)');
-    expect(on).toContain('uSunDir.xyz');
-    expect(on).toContain('uShadowBias * (1.0 + slope)');
-    expect(on).toContain('float depth = light.z * 0.5 + 0.5 - shadowBias(normal);');
-    // Every lookup passes a normal, so no lit fragment falls back to the
-    // unscaled constant.
+    expect(on).not.toContain('shadowBias(');
+    expect(on).toContain('1.25 * uShadowFit.z * (1.0 - ndl)');
+    expect(on).toContain('depth + dot(slope, o)');
+    expect(on).toContain('light.z * 0.5 + 0.5 - uShadowBias');
+    // The map fades to fully lit over the last 10% of the region.
+    expect(on).toContain('SHADOW_EDGE_FADE = 0.1');
+    expect(on).toContain('mix(1.0, sum * (1.0 / 9.0), fade)');
     for (const [name, source] of Object.entries(LIT_FRAGMENTS)) {
       const lit = preprocess(source, { SHADOW_MAPS: 1 });
       expect(lit, `${name} still uses the flat bias`).not.toContain('shadowVisibility(vWorld)');
     }
+  });
+
+  it('replaces the baked self-shadow and mark darkening inside the shadow region', () => {
+    const terrain = preprocess(TERRAIN_COLOR_FRAGMENT, { SHADOW_MAPS: 1 });
+    expect(terrain).toContain('shade = mix(shade, shadeUnshadowed, shadowCover);');
+    expect(terrain).toContain('shadowFactor = mix(shadowFactor, 1.0, shadowCover);');
+    const off = preprocess(TERRAIN_COLOR_FRAGMENT, { SHADOW_MAPS: 0 });
+    expect(off).not.toContain('float shadowCover =');
+  });
+
+  it('keeps water glint and waterfalls out of the map shadow', () => {
+    const terrain = preprocess(TERRAIN_COLOR_FRAGMENT, { SHADOW_MAPS: 1 });
+    expect(terrain).toContain('float specShadow = shadow;');
+    expect(terrain).toContain('* specShadow;');
+    expect(terrain).toContain('if (slot >= 0x36u) shadow = 1.0;');
   });
 });
 
@@ -383,6 +438,28 @@ describe('shadow depth programs', () => {
     expect(SHADOW_DEPTH_FRAGMENT).toContain('void main() {}');
     // The lit vertex shaders are untouched variants of the same geometry.
     expect(HOUSE_VERTEX).toContain('aBase + local');
+  });
+
+  it('alpha-tests the textured billboard with the lit pass mip and class pick', () => {
+    expect(TREE_SHADOW_FRAGMENT).toContain('if (uBillboard > 0.5)');
+    expect(TREE_SHADOW_FRAGMENT).toContain('if (texel.a < 0.5) discard;');
+    expect(TREE_SHADOW_FRAGMENT).toContain('sampleTextureClass(int(entry.g)');
+    // The vertex stage computes the same mip as the lit vertex shader.
+    expect(TREE_SHADOW_VERTEX).toContain('billboardMip(aPos, aScale * uTreeSize)');
+    expect(TREE_SHADOW_VERTEX).toContain('vUv = aUv;');
+    expect(TREE_VERTEX).toContain('billboardMip(aPos, aScale * uTreeSize)');
+  });
+});
+
+describe('lit shader specular shadowing', () => {
+  it('attenuates the tree highlight by N.L and the shadow map', () => {
+    expect(TREE_FRAGMENT).toContain('step(0.0, dot(n, sun)) * shadowVisibility(vWorld, n)');
+    expect(TREE_FRAGMENT).toContain('spec * lit / 65536.0');
+  });
+
+  it('passes the geometric normal, not the fixed roof normal, to the house shadow bias', () => {
+    expect(HOUSE_FRAGMENT).toContain('shadowVisibility(vWorld, vGeomNormal)');
+    expect(HOUSE_FRAGMENT).not.toContain('shadowVisibility(vWorld, vSpecNormal)');
   });
 });
 
@@ -509,6 +586,40 @@ describe('shadow pass gate', () => {
     renderer.dispose();
   });
 
+  it('reuses the cached map on an unchanged frame and keeps one map per size', () => {
+    const fake = fakeGl();
+    const renderer = Renderer.create(fakeCanvas(fake.gl))!;
+    const terrain = grid(80, 80);
+    renderer.setScene(sceneWith(1), terrain, maps(terrain));
+    void fake.gl.FRAMEBUFFER_COMPLETE;
+    const features = resolveFeatures(true, { shadowMaps: true });
+    const clears = (from: number) =>
+      fake.calls.slice(from).filter(([name]) => name === 'clearDepth').length;
+
+    let start = fake.calls.length;
+    renderer.renderImage(320, 240, 'enhanced', { features });
+    expect(clears(start)).toBe(1);
+
+    // The same scene again (the next tile of a tiled render, a static frame):
+    // the depth pass is skipped and nothing is reallocated.
+    start = fake.calls.length;
+    renderer.renderImage(320, 240, 'enhanced', { features });
+    expect(clears(start)).toBe(0);
+    expect(depthAllocations(fake.gl, fake.calls.slice(start))).toHaveLength(0);
+
+    // A different sun invalidates it.
+    const base = sceneWith(1);
+    const moved = {
+      ...base,
+      settings: { ...base.settings, sun_azimuth: 120 },
+    } as unknown as SceneDocument;
+    renderer.setScene(moved, terrain, maps(terrain));
+    start = fake.calls.length;
+    renderer.renderImage(320, 240, 'enhanced', { features });
+    expect(clears(start)).toBe(1);
+    renderer.dispose();
+  });
+
   it('skips the pass when Shadows is 0', () => {
     const fake = fakeGl();
     const renderer = Renderer.create(fakeCanvas(fake.gl))!;
@@ -543,3 +654,19 @@ describe('shadow pass gate', () => {
 });
 
 // --- the renderer gate ------------------------------------------------------
+
+describe('renderer shadow-pass gating (H2)', () => {
+  it('fits the light before choosing features and clears the stale view each frame', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const source = readFileSync(resolve(process.cwd(), 'src/render/renderer.ts'), 'utf8');
+    const clear = source.indexOf(
+      'this.shadowView = null;',
+      source.indexOf('const requested = request.features'),
+    );
+    const decide = source.indexOf('const shadowsOn = shadowPlan !== null;');
+    expect(clear).toBeGreaterThan(0);
+    expect(decide).toBeGreaterThan(clear);
+    expect(source).toContain('private planShadowPass(');
+  });
+});

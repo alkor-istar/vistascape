@@ -1,106 +1,85 @@
 /**
- * The Enhanced filmic output transform (`TONE_MAPPING`).
+ * The Enhanced highlight roll-off (`TONE_MAPPING`).
  *
- * The renderer's integer evaluator writes an exposure-gained colour with a hard
- * `clamp(…, 0, 1)` at the end of each pass. That is the Classic look: a
- * highlight brighter than white simply clips. The Enhanced look adds one
- * output transform after the gain (never instead of it): a linear midtone
- * section that leaves everything below the knee untouched, then a smooth
- * Reinhard shoulder that compresses the highlights into the rest of the range.
+ * The renderer's evaluator writes an exposure-gained colour with a hard
+ * `clamp(..., 0, 1)` at the end of each pass (Classic: anything brighter than
+ * white clips). Enhanced inserts one transform before that clamp, fed the
+ * *unclamped* gained value (`v / 255.0`, which can exceed 1 for a bright
+ * highlight). The curve leaves display-referred colour alone and only
+ * compresses real HDR overshoot.
  *
  * The curve
  * ---------
  *
- * With `x` the exposure-scaled colour and `k`/`w` the knee/white constants:
+ * With `x` the gained colour, `k` the knee and `W` the input white point
+ * (the largest HDR value expected, mapped exactly to display white 1.0):
  *
- *     f(x) = x                                          x <= k
- *     f(x) = k + (w - k)·(x - k) / (x - k + (w - k))    x >  k
+ *     f(x) = x                                         x <= k
+ *     f(x) = k + r * (t / (t + c)) / (T / (T + c))     k < x < W,  t = x - k
+ *     f(x) = 1                                         x >= W
  *
- * It is continuous and C¹ at the knee: at `x = k` the shoulder returns `k`
- * and its derivative is `(w - k)/(w - k) = 1`, the linear section's slope. It
- * is monotonic for `x >= 0` (the shoulder's derivative is positive), maps
- * black to 0, and rises asymptotically to the white point `w` — an input
- * brighter than `w` keeps a little gradation instead of clipping flat. Every
- * channel is transformed independently, so a neutral grey stays neutral.
+ * where r = 1 - k, T = W - k and c = r*T / (T - r). The constant `c` is chosen
+ * so the slope at the knee is exactly 1 (C1 join), and the normalisation makes
+ * f(W) = 1. It is monotonic, maps black to 0, and transforms every channel
+ * independently, so a neutral grey stays neutral.
  *
  * Constants
  * ---------
  *
- * - `TONE_MAP_KNEE = 0.70` — the shoulder starts just above a mid-grey; the
- *   0..0.70 range (the scene's midtones) passes through unchanged.
- * - `TONE_MAP_WHITE = 1.0` — the display white the shoulder tends to. The
- *   renderer's final clamp is also 1.0, so the two agree at the top end.
- * - Exposure: the renderer's gain (`uLight.w`) already applies the scene's
- *   exposure, so this transform adds only a gentle compensation around the
- *   schema's neutral exposure (128): ±½ stop manually, ±¼ stop with auto
- *   exposure on (auto exposure has already normalised the frame to the
- *   reference shade). The result is bounded to [0.71, 1.41].
+ * - `TONE_MAP_KNEE = 0.92`: everything up to 0.92 (all midtones, shade and sky
+ *   colour) passes through unchanged; an input of 1.0 maps to ~0.97 (a few
+ *   8-bit levels below Classic, rather than 0.85 as before).
+ * - `TONE_MAP_WHITE = 2.0`: an input of 2.0 (one stop over white) reaches
+ *   display white; beyond it the output is flat 1.
+ * - Exposure: there is no separate trim. The renderer's gain (`uLight.w`)
+ *   already carries the scene exposure, and an additional per-frame scale
+ *   here applied it a second time, so it was dropped. `uToneParams.x` is
+ *   reserved (always 1).
  *
  * The GLSL below is the executable spec; `toneMapChannel` is its CPU mirror
  * and `tests/unit/tone-map.test.ts` pins the two together.
  */
 
 /** The linear/shoulder boundary, in exposure-scaled display units. */
-export const TONE_MAP_KNEE = 0.7;
+export const TONE_MAP_KNEE = 0.92;
 
-/** The display white the shoulder asymptotes to. */
-export const TONE_MAP_WHITE = 1;
+/** The input value mapped to display white (1.0). */
+export const TONE_MAP_WHITE = 2;
 
-/** The schema's neutral exposure value (`exposure: 128`). */
-export const TONE_MAP_NEUTRAL_EXPOSURE = 128;
-
-/** Manual-exposure trim, in stops over the 0..255 exposure range. */
-const MANUAL_EXPOSURE_STOPS = 0.5;
-
-/** Auto-exposure trim (the gain already normalised the reference shade). */
-const AUTO_EXPOSURE_STOPS = 0.25;
-
-/**
- * The residual exposure scale the filmic shoulder applies on top of the
- * renderer's `uLight.w` gain. 1.0 at the neutral exposure 128.
- */
-export function toneExposureScale(exposure: number, auto: boolean): number {
-  const stops =
-    ((exposure - TONE_MAP_NEUTRAL_EXPOSURE) / 255) *
-    (auto ? AUTO_EXPOSURE_STOPS : MANUAL_EXPOSURE_STOPS);
-  return Math.pow(2, stops);
+/** `uToneParams` for a frame: (reserved gain = 1, knee, input white, unused). */
+export function toneMapParams(): [number, number, number, number] {
+  return [1, TONE_MAP_KNEE, TONE_MAP_WHITE, 0];
 }
 
 /**
- * The `uToneParams` vec4 for a frame: (exposure scale, knee, white, unused).
- * The fourth slot is std140 padding and reserved for a future shoulder width.
- */
-export function toneMapParams(exposure: number, auto: boolean): [number, number, number, number] {
-  return [toneExposureScale(exposure, auto), TONE_MAP_KNEE, TONE_MAP_WHITE, 0];
-}
-
-/**
- * The CPU mirror of `toneMapChannel`: the exposure-scaled channel, then the
- * linear knee / Reinhard shoulder. Inputs below zero clamp to black.
+ * The CPU mirror of `toneMapChannel`: linear to the knee, then a normalised
+ * rational shoulder reaching 1.0 at the white point. Negative input is black.
  */
 export function toneMapChannel(
   value: number,
-  exposure = 1,
   knee = TONE_MAP_KNEE,
   white = TONE_MAP_WHITE,
 ): number {
-  const x = Math.max(value * exposure, 0);
-  const width = Math.max(white - knee, 1e-4);
-  const over = Math.max(x - knee, 0);
-  return Math.min(x, knee) + (width * over) / (over + width);
+  const x = Math.max(value, 0);
+  if (x <= knee) return x;
+  if (x >= white) return 1;
+  const r = 1 - knee;
+  const span = Math.max(white - knee, r * 1.0001);
+  const c = (r * span) / (span - r);
+  const t = x - knee;
+  return knee + (r * (t / (t + c))) / (span / (span + c));
 }
 
 /** Channel-wise `toneMapChannel` for an RGB triple (the CPU mirror of `toneMap`). */
 export function toneMapRgb(
   rgb: readonly [number, number, number],
-  exposure = 1,
   knee = TONE_MAP_KNEE,
   white = TONE_MAP_WHITE,
 ): [number, number, number] {
   return [
-    toneMapChannel(rgb[0], exposure, knee, white),
-    toneMapChannel(rgb[1], exposure, knee, white),
-    toneMapChannel(rgb[2], exposure, knee, white),
+    toneMapChannel(rgb[0], knee, white),
+    toneMapChannel(rgb[1], knee, white),
+    toneMapChannel(rgb[2], knee, white),
   ];
 }
 
@@ -112,25 +91,26 @@ export function toneMapRgb(
  */
 export const TONE_MAP_GLSL = `
 #if TONE_MAPPING
-// The filmic output transform: linear below the knee, then a Reinhard shoulder
-// that rolls the highlights off toward the white point. Continuous and C1 at
-// the knee (the shoulder's slope there is 1), monotonic for x >= 0.
+// Linear below the knee, then a normalised rational shoulder that reaches 1.0
+// at the white point (C1 at the knee, monotonic). Mirrors toneMapChannel().
 float toneMapChannel(float value) {
   float v = max(value, 0.0);
   float knee = uToneParams.y;
-  float width = max(uToneParams.z - knee, 1e-4);
-  float over = max(v - knee, 0.0);
-  return min(v, knee) + width * over / (over + width);
+  float white = uToneParams.z;
+  if (v <= knee) return v;
+  if (v >= white) return 1.0;
+  float r = 1.0 - knee;
+  float span = max(white - knee, r * 1.0001);
+  float c = r * span / (span - r);
+  float t = v - knee;
+  return knee + r * (t / (t + c)) / (span / (span + c));
 }
 
 vec3 toneMap(vec3 colour) {
-  // uToneParams = (exposure scale, knee, white point, reserved).
-  vec3 exposed = max(colour * uToneParams.x, 0.0);
-  return vec3(
-    toneMapChannel(exposed.r),
-    toneMapChannel(exposed.g),
-    toneMapChannel(exposed.b)
-  );
+  // uToneParams = (reserved, knee, white point, reserved). No exposure here:
+  // the caller's gain already applied it.
+  vec3 v = max(colour, 0.0);
+  return vec3(toneMapChannel(v.r), toneMapChannel(v.g), toneMapChannel(v.b));
 }
 #endif
 `;

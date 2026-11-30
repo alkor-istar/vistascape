@@ -21,6 +21,7 @@
  */
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
 import { AERIAL_GLSL } from './aerial';
+import { BILLBOARD_MIP_GLSL, TEXTURE_CLASS_SAMPLE_GLSL } from './billboard';
 import { SHADOW_SAMPLE_GLSL } from './shadow';
 import { TONE_MAP_GLSL } from './toneMap';
 
@@ -92,26 +93,7 @@ uint shadeAt(ivec2 c) {
   return texelFetch(uShadeMap, ivec3(local, layer), 0).r;
 }
 
-/**
- * The renderer's billboard mip level (the implementation):
- *
- *   k = clamp(ftol(sqrt((d - ext)/focal/maxdim · min(w_tex/(2·sin·s'), h_tex/s'))), 0, 7)
- *
- * with \`d\` the camera distance of the quad's centre, \`ext = (cos·s'/2 + sin·s'/2
- * + s')/3\` and the two texture ratios the texels the quad's width and height
- * cover. A quad's four vertices share the instance, so the level is flat.
- */
-float billboardMip(vec3 base, float size) {
-  vec3 centre = base + vec3(0.0, 0.0, size * 0.5);
-  float dist = distance(uCameraPos.xyz, centre);
-  float ext = (size * 0.5 * (abs(uBillboardRight.x) + abs(uBillboardRight.y)) + size) / 3.0;
-  float widthRatio = uTexSize.x / max(abs(2.0 * uBillboardRight.y) * size, 1e-6);
-  float heightRatio = uTexSize.y / max(size, 1e-6);
-  float ratio = min(widthRatio, heightRatio);
-  float level = sqrt(max(dist - ext, 0.0) / uTreeLod.x / uTreeLod.y * ratio);
-  return clamp(floor(level), 0.0, 7.0);
-}
-
+${BILLBOARD_MIP_GLSL}
 void main() {
   vec3 local = aLocal;
   float mip = 0.0;
@@ -229,16 +211,7 @@ float treeShade() {
   return floor((3.0 * t + cell) / 4.0);
 }
 
-// GLSL ES has no arrays of samplers, so the class is picked by a branch on a
-// uniform value. textureLod takes an explicit level, so the non-uniform
-// control flow has no derivative to lose.
-vec4 sampleTextureClass(int index, vec3 uv, float lod) {
-  if (index == 0) return textureLod(uTex0, uv, lod);
-  if (index == 1) return textureLod(uTex1, uv, lod);
-  if (index == 2) return textureLod(uTex2, uv, lod);
-  return textureLod(uTex3, uv, lod);
-}
-
+${TEXTURE_CLASS_SAMPLE_GLSL}
 void main() {
   vec3 m;
   if (uBillboard > 0.5) {
@@ -295,7 +268,10 @@ void main() {
       // The 3D shade divides by 8 under the self-shadow bit, so the hilite
       // follows the same attenuation.
       if ((uint(vShadeWord + 0.5) & 0x100u) != 0u) spec = floor(spec / 8.0);
-      v += floor(uLight.rgb * attributes.r * spec / 65536.0);
+      // A face turned away from the sun takes no highlight, and the shadow
+      // map attenuates it like the diffuse term (SHADOW_MAPS; 1.0 otherwise).
+      float lit = step(0.0, dot(n, sun)) * shadowVisibility(vWorld, n);
+      v += floor(uLight.rgb * attributes.r * spec * lit / 65536.0);
     }
   }
 #endif

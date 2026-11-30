@@ -89,7 +89,7 @@ export const sceneDocumentSchema = z.object({
     edits: z.array(z.looseObject({ kind: z.string() })),
     // The Enhanced, non-destructive Stretch parameter. Optional: a `.vscape`
     // saved before the field, or a Classic scene, has none.
-    stretch: z.object({ divisor: z.number() }).optional(),
+    stretch: z.object({ divisor: z.number(), afterEdit: z.number().optional() }).optional(),
     // The manual-placement origin (T2). Optional: a `.vscape` saved before the
     // field, or a scene that never placed anything, has none and reads as the
     // whole-grid origin `[0, 0]` (`terrainOrigin`).

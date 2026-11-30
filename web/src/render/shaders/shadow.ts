@@ -3,10 +3,10 @@
  *
  * `SHADOW_SAMPLE_GLSL` is the sampling half every lit fragment shader embeds:
  * it projects the fragment into the light camera, rejects the light frustum's
- * outside, and averages nine hardware depth comparisons (a 3×3 PCF). The depth
- * bias is *slope-scaled from the fragment's normal*: a surface seen at a
- * glancing angle by the sun changes depth much faster across one shadow texel,
- * so a fixed bias only clears flat ground under a high sun. The `#else` branch
+ * outside, and averages nine hardware depth comparisons (a 3×3 PCF of LINEAR-filtered
+ * taps). Acne is cleared by a normal offset (~1.25 texels × (1 − N·L)), a
+ * receiver-plane depth slope per tap and a small constant, never a
+ * metres-scale bias. The `#else` branch
  * defines the same function as 1.0 and never declares a shadow sampler, so a
  * Classic program (or an Enhanced frame whose pass was skipped) has no shadow
  * state at all.
@@ -19,14 +19,15 @@
  * frame draws rather than by a separate proxy.
  */
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
+import { BILLBOARD_MIP_GLSL, TEXTURE_CLASS_SAMPLE_GLSL } from './billboard';
 
 /**
  * The lit shaders' shadow lookup, embedded once per fragment shader.
  *
  * GLSL ES 3.00 has no `sampler2DShadow` precision default, and the depth map
  * is a comparison sampler: `texture` returns the comparison's 0/1 result, not
- * the stored depth. `uShadowBias` is in normalised depth units and is set per
- * frame from the fit (`renderer.ts`), scaled by the map's world texel size.
+ * the stored depth. `uShadowBias` is a small normalised-depth constant and
+ * `uShadowFit` carries the fit's scales, both set per frame (`renderer.ts`).
  */
 export const SHADOW_SAMPLE_GLSL = `
 #if SHADOW_MAPS
@@ -36,69 +37,83 @@ uniform sampler2DShadow uShadowMap;
 uniform mat4 uLightViewProj;
 // One shadow texel in uv units: (1/size, 1/size).
 uniform vec2 uShadowTexel;
-// Normalised-depth base bias: about 1.5 shadow texels of the light's own depth
-// range. The lookup scales it by the surface slope (below).
+// Small constant depth bias, normalised (a few tenths of a metre).
 uniform float uShadowBias;
+// x: half the light square's side (m), y: half the depth range (m),
+// z: one shadow texel in metres, w: unused.
+uniform vec4 uShadowFit;
+
+/** Fraction of the map's region that fades back to fully lit at its edge. */
+const float SHADOW_EDGE_FADE = 0.1;
 
 /**
- * The normal-scaled depth bias, in normalised light depth.
- *
- * One shadow texel of map space covers a slab of surface whose depth span is
- * tan(theta) texels, where theta is the angle between the surface normal and
- * the direction toward the sun: a surface the light sees edge-on sweeps through
- * depth quickly. The 3×3 PCF's corner taps sit sqrt2 texels from the centre, so
- * the flat-ground gradient is about 1.4·tan(theta) texels — a fixed 1.5-texel
- * bias is only clear while tan(theta) < ~1.06 (a sun above ~43°). At the common
- * 45° it sits within a few percent of the gradient and leaves diagonal acne
- * bands across open ground; a lower sun is much worse.
- *
- * Scaling the base by (1 + tan(theta)) gives a flat plain 2× at 45° and ~2.7×
- * at a 60° sun. A face already turned away from the light gets no direct term
- * anyway, so the slope caps at 8 instead of growing without bound at grazing.
+ * 1.0 well inside the light square, falling to 0.0 at its border, over the
+ * last 10% of the region. Used to hand the shading back to the baked
+ * (Classic) shadow and to fade the map out without a seam.
  */
-float shadowBias(vec3 normal) {
-  float n2 = dot(normal, normal);
-  float s2 = dot(uSunDir.xyz, uSunDir.xyz);
-  if (!(n2 > 1e-12) || !(s2 > 1e-12)) return uShadowBias;
-  float ndl = clamp(
-    dot(normal * inversesqrt(n2), uSunDir.xyz * inversesqrt(s2)),
-    0.0,
-    1.0
-  );
-  float slope = min(sqrt(max(1.0 - ndl * ndl, 0.0)) / max(ndl, 1e-3), 8.0);
-  return uShadowBias * (1.0 + slope);
+float shadowCoverage(vec3 world) {
+  vec4 light = uLightViewProj * vec4(world, 1.0);
+  vec2 e = 0.5 - abs(light.xy * 0.5);
+  return smoothstep(0.0, SHADOW_EDGE_FADE, min(e.x, e.y));
 }
 
 /**
  * 1.0 where the direct sun reaches the world position, 0.0 fully shadowed
- * (the average of a 3×3 PCF). The normal argument is the surface's geometric
- * normal; it only selects the slope-scaled bias.
+ * (the average of a 3x3 hardware PCF, each tap itself a 2x2 linear compare).
+ * The normal is the surface's geometric normal.
  *
- * The light camera is orthographic, so the projected w is 1 and the depth is
- * a linear [0, 1] value. Fragments outside the light frustum — beyond the
- * fitted square or past either depth plane — stay lit: the pass covers the
- * camera's neighbourhood, not the whole world, and an unshadowed far field is
- * less wrong than a hard edge at the map's border.
+ * Acne is handled three ways, none of them metres-scale: the receiver is
+ * pushed along its normal by ~1.25 texels scaled by (1 - N.L); each tap's
+ * reference depth follows the receiver plane (so a grazing slope's depth
+ * gradient across the kernel is not mistaken for an occluder); and a small
+ * constant remains. The light camera is orthographic, so the projected w is 1
+ * and depth is linear in [0, 1]. Fragments outside the light frustum stay
+ * lit, and the result fades to 1 over the last 10% of the region.
  */
 float shadowVisibility(vec3 world, vec3 normal) {
-  vec4 light = uLightViewProj * vec4(world, 1.0);
+  float n2 = dot(normal, normal);
+  float s2 = dot(uSunDir.xyz, uSunDir.xyz);
+  vec3 n = vec3(0.0, 0.0, 1.0);
+  float ndl = 1.0;
+  if (n2 > 1e-12 && s2 > 1e-12) {
+    n = normal * inversesqrt(n2);
+    ndl = clamp(dot(n, uSunDir.xyz * inversesqrt(s2)), 0.0, 1.0);
+  }
+  vec3 p = world + n * (1.25 * uShadowFit.z * (1.0 - ndl));
+  vec4 light = uLightViewProj * vec4(p, 1.0);
   vec2 uv = light.xy * 0.5 + 0.5;
-  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 1.0;
-  float depth = light.z * 0.5 + 0.5 - shadowBias(normal);
+  vec2 edge = 0.5 - abs(light.xy * 0.5);
+  float fade = smoothstep(0.0, SHADOW_EDGE_FADE, min(edge.x, edge.y));
+  if (fade <= 0.0) return 1.0;
+  float depth = light.z * 0.5 + 0.5 - uShadowBias;
   if (depth <= 0.0 || depth >= 1.0) return 1.0;
+  // Receiver-plane depth slope, in normalised depth per shadow texel, from the
+  // normal in light space (the camera is orthographic: a pure rotation plus
+  // axis scales, undone with uShadowFit).
+  vec3 ln = (uLightViewProj * vec4(n, 0.0)).xyz;
+  float nx = ln.x * uShadowFit.x;
+  float ny = ln.y * uShadowFit.x;
+  float nz = ln.z * uShadowFit.y;
+  if (nz > -0.15) nz = -0.15;
+  vec2 slope = clamp(-vec2(nx, ny) / nz, vec2(-6.0), vec2(6.0))
+             * (uShadowFit.z / (2.0 * uShadowFit.y));
   float sum = 0.0;
   for (int y = -1; y <= 1; y += 1) {
     for (int x = -1; x <= 1; x += 1) {
-      sum += texture(uShadowMap, vec3(uv + vec2(float(x), float(y)) * uShadowTexel, depth));
+      vec2 o = vec2(float(x), float(y));
+      sum += texture(uShadowMap, vec3(uv + o * uShadowTexel, depth + dot(slope, o)));
     }
   }
-  return sum * (1.0 / 9.0);
+  return mix(1.0, sum * (1.0 / 9.0), fade);
 }
 #else
 // Classic, or the flag off: the direct term is unattenuated and this variant
 // has no shadow sampler.
 float shadowVisibility(vec3 world, vec3 normal) {
   return 1.0;
+}
+float shadowCoverage(vec3 world) {
+  return 0.0;
 }
 #endif
 `;
@@ -196,14 +211,28 @@ in float aYaw;
 uniform float uFlat;
 uniform float uBillboard;
 uniform vec2 uBillboardRight;
+// The billboard's mip inputs, exactly as the lit vertex shader sets them.
+uniform float uTreeSize;
+uniform vec2 uTexSize;
+uniform vec2 uTreeLod;
 uniform mat4 uLightViewProj;
 
 ${PER_FRAME_GLSL}
 
+out vec2 vUv;
+flat out float vSlot;
+flat out float vMip;
+
+${BILLBOARD_MIP_GLSL}
+
 void main() {
   vec3 local = aLocal;
+  vUv = aUv;
+  vSlot = aSlot;
+  vMip = 0.0;
   if (uBillboard > 0.5) {
     local = vec3(uBillboardRight * aLocal.x, aLocal.z);
+    vMip = billboardMip(aPos, aScale * uTreeSize);
   } else if (uFlat > 0.5) {
     float c = cos(radians(aYaw));
     float s = sin(radians(aYaw));
@@ -215,6 +244,42 @@ void main() {
   }
   vec3 world = aPos + local * aScale;
   gl_Position = uLightViewProj * vec4(world, 1.0);
+}
+`;
+
+/**
+ * Tree depth fragment stage. A textured billboard is a quad whose silhouette is
+ * its texture's alpha, so the depth pass applies the lit pass's own alpha test
+ * (same slot entry, size class, layer and mip, discard below 0.5); blades and
+ * 3D crowns write depth unconditionally.
+ */
+export const TREE_SHADOW_FRAGMENT = `
+precision highp float;
+precision highp int;
+precision highp sampler2DArray;
+precision highp usampler2D;
+
+in vec2 vUv;
+flat in float vSlot;
+flat in float vMip;
+
+uniform float uBillboard;
+uniform usampler2D uTexIndex;
+uniform sampler2DArray uTex0;
+uniform sampler2DArray uTex1;
+uniform sampler2DArray uTex2;
+uniform sampler2DArray uTex3;
+uniform int uTexClassCount;
+
+${TEXTURE_CLASS_SAMPLE_GLSL}
+
+void main() {
+  if (uBillboard > 0.5) {
+    uvec4 entry = texelFetch(uTexIndex, ivec2(int(vSlot + 0.5), 0), 0);
+    if (entry.a == 0u || int(entry.g) >= uTexClassCount) discard;
+    vec4 texel = sampleTextureClass(int(entry.g), vec3(vUv, float(entry.r)), vMip);
+    if (texel.a < 0.5) discard;
+  }
 }
 `;
 

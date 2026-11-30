@@ -380,6 +380,8 @@ export function createAnimationRun(options: AnimationRunOptions): AnimationRun {
     // cancels the previous one and starts at once) from clearing the newer
     // run's override.
     const owner: object = {};
+    const exportMode = currentRenderMode();
+    const exportFeatures = currentFeatures();
     setColorMapsOverride({ polygonSize: ANIMATION_POLYGON_SIZE }, owner);
     // The live preview must not draw between this run's final frames —
     // the wave phase the hook advances after each frame, the maps the override
@@ -427,10 +429,10 @@ export function createAnimationRun(options: AnimationRunOptions): AnimationRun {
           width: options.width,
           height: options.height,
           final: true,
-          // Read per frame so flipping File ▸ Settings during a long export
-          // changes the very next frame (each frame compiles its own variant).
-          mode: currentRenderMode(),
-          features: currentFeatures(),
+          // Snapshotted at export start: flipping File ▸ Settings mid-export
+          // must not mix Classic and Enhanced frames in one movie.
+          mode: exportMode,
+          features: exportFeatures,
           supersample,
           // The dither's RNG is restarted from this seed per frame (decision
           // 9): frame N always produces the same noise, and consecutive frames

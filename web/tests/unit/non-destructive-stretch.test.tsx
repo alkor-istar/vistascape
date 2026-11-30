@@ -2,10 +2,10 @@
  * Enhanced, non-destructive Stretch (`nonDestructiveStretch`).
  *
  * A persistent `terrain.stretch` parameter is replayed as one temporary
- * `stretch` edit at the end of the log, so the derived grid (and every map,
+ * `stretch` edit at the log position it was set at, so the derived grid (and every map,
  * export and tool that reads it) is warped while `terrain.edits` and Undo stay
- * untouched. Classic ignores the field and keeps the destructive preview/Apply
- * flow.
+ * untouched. It applies in Classic too, where the destructive preview is
+ * refused while it is set.
  */
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -20,8 +20,10 @@ import { useSceneStore } from '@/scene/store';
 import type { TerrainEdit, TerrainGrid, TerrainKernel } from '@/scene/terrain';
 import {
   clearStretch,
+  applyTerrainEdit,
   generateTerrain,
   getTerrainRuntime,
+  previewStretch,
   redoTerrainEdit,
   resetTerrainRuntime,
   setStretch,
@@ -94,13 +96,13 @@ describe('non-destructive Stretch — Enhanced derived parameter', () => {
     await whenTerrainSettled();
 
     const runtime = getTerrainRuntime();
-    expect(store().document.terrain.stretch).toEqual({ divisor: 4 });
+    expect(store().document.terrain.stretch).toMatchObject({ divisor: 4 });
     // The document's log is the same array and stays empty.
     expect(store().document.terrain.edits).toBe(edits);
     expect(edits).toHaveLength(0);
     // The kernel replayed the temporary stretch; the runtime mirrors it.
     expect(kernel.edits.at(-1)).toMatchObject({ kind: 'stretch', divisor: 4 });
-    expect(runtime.stretch).toEqual({ divisor: 4 });
+    expect(runtime.stretch).toMatchObject({ divisor: 4 });
     expect(runtime.stretchApplied).toBe(true);
     expect(runtime.hash).not.toBe(baseline);
     // One undoable document edit, not a log entry.
@@ -167,43 +169,77 @@ describe('non-destructive Stretch — Enhanced derived parameter', () => {
 
     redoTerrainEdit();
     await whenTerrainSettled();
-    expect(store().document.terrain.stretch).toEqual({ divisor: 4 });
+    expect(store().document.terrain.stretch).toMatchObject({ divisor: 4 });
     expect(getTerrainRuntime().hash).toBe(stretched);
     expect(getTerrainRuntime().stretchApplied).toBe(true);
   });
 
-  it('ignores the field with the feature off (Classic is unchanged)', async () => {
+  it('applies the stored field in Classic too, so a file shows one landscape', async () => {
     const kernel = fakeKernel();
     await start(kernel);
     const baseline = getTerrainRuntime().hash;
-    const replayed = kernel.edits.length;
 
-    // A Classic document can carry the field (e.g. one saved in Enhanced), but
-    // the derivation must be exactly the destructive path's.
+    // A Classic session opening a document saved in Enhanced.
     store().update((draft) => {
       draft.terrain.stretch = { divisor: 4 };
     });
     await whenTerrainSettled();
 
-    expect(getTerrainRuntime().hash).toBe(baseline);
-    expect(getTerrainRuntime().stretchApplied).toBe(false);
-    expect(kernel.edits).toHaveLength(replayed);
-    expect(kernel.edits.some((edit) => edit.kind === 'stretch')).toBe(false);
+    expect(getTerrainRuntime().hash).not.toBe(baseline);
+    expect(getTerrainRuntime().stretchApplied).toBe(true);
+    expect(kernel.edits.at(-1)).toMatchObject({ kind: 'stretch', divisor: 4 });
+  });
 
-    // The destructive edit still produces a different grid, so the equality
-    // above is "the field was ignored", not "stretch never matters".
+  it('refuses a Classic stretch preview while a persistent stretch is set', async () => {
+    const kernel = fakeKernel();
+    await start(kernel);
     store().update((draft) => {
-      draft.terrain.edits = [
-        ...draft.terrain.edits,
-        {
-          kind: 'stretch',
-          divisor: 4,
-          valley: { effect: true, width: 200, strength: 100, cellX: 30, cellY: 30 },
-        },
-      ];
+      draft.terrain.stretch = { divisor: 4 };
     });
     await whenTerrainSettled();
-    expect(getTerrainRuntime().hash).not.toBe(baseline);
+    previewStretch(8);
+    expect(getTerrainRuntime().stretchPreview).toBeNull();
+    clearStretch();
+    await whenTerrainSettled();
+    previewStretch(8);
+    expect(getTerrainRuntime().stretchPreview).toBe(8);
+  });
+
+  it('drops an armed Classic preview when the non-destructive mode turns on', async () => {
+    await start(fakeKernel());
+    previewStretch(4);
+    await whenTerrainSettled();
+    expect(getTerrainRuntime().stretchPreview).toBe(4);
+    setTerrainFeatureOverride(ENABLED);
+    expect(getTerrainRuntime().stretchPreview).toBeNull();
+    await whenTerrainSettled();
+  });
+
+  it('replays the stretch at its log position, not after later edits', async () => {
+    setTerrainFeatureOverride(ENABLED);
+    const kernel = fakeKernel();
+    await start(kernel);
+    applyTerrainEdit({ kind: 'smooth' } as TerrainEdit);
+    await whenTerrainSettled();
+    setStretch(4);
+    expect(store().document.terrain.stretch).toEqual({ divisor: 4, afterEdit: 1 });
+    applyTerrainEdit({ kind: 'erode' } as TerrainEdit);
+    await whenTerrainSettled();
+
+    const kinds = kernel.edits.slice(-3).map((edit) => edit.kind);
+    expect(kinds).toEqual(['smooth', 'stretch', 'erode']);
+    expect(store().document.terrain.edits.map((edit) => edit.kind)).toEqual(['smooth', 'erode']);
+  });
+
+  it('reads a stretch without a position as after every edit', async () => {
+    const kernel = fakeKernel();
+    await start(kernel);
+    applyTerrainEdit({ kind: 'smooth' } as TerrainEdit);
+    store().update((draft) => {
+      draft.terrain.stretch = { divisor: 2 };
+    });
+    await whenTerrainSettled();
+    expect(kernel.edits.slice(-2).map((edit) => edit.kind)).toEqual(['smooth', 'stretch']);
   });
 
   it('round-trips the parameter through .vscape and drops junk on load', async () => {
@@ -213,6 +249,13 @@ describe('non-destructive Stretch — Enhanced derived parameter', () => {
     const bytes = await documentToNative(document, new MemoryBlobStore());
     const parsed = await documentFromNative(bytes, new MemoryBlobStore());
     expect(parsed.terrain.stretch).toEqual({ divisor: 8 });
+
+    document.terrain.stretch = { divisor: 8, afterEdit: 2 };
+    const positioned = await documentFromNative(
+      await documentToNative(document, new MemoryBlobStore()),
+      new MemoryBlobStore(),
+    );
+    expect(positioned.terrain.stretch).toEqual({ divisor: 8, afterEdit: 2 });
 
     // A malformed divisor is not a feature size: migration drops it.
     const junk = migrateDocument({
@@ -236,7 +279,7 @@ describe('non-destructive Stretch — UI', () => {
     await user.click(screen.getByTestId('feature-size-4'));
     await user.click(screen.getByTestId('stretch-set'));
 
-    expect(store().document.terrain.stretch).toEqual({ divisor: 4 });
+    expect(store().document.terrain.stretch).toMatchObject({ divisor: 4 });
     expect(store().document.terrain.edits).toHaveLength(0);
     await waitFor(() => expect(screen.getByTestId('stretch-note')).toBeInTheDocument());
     await whenTerrainSettled();

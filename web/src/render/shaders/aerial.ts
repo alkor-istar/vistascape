@@ -15,7 +15,12 @@
  * aerial-perspective code at all and Classic remains byte-for-byte the same
  * haze term.
  */
-import { AERIAL_MAX_OPTICAL_DEPTH, AERIAL_MIN_DISTANCE } from '../aerial';
+import {
+  AERIAL_DENSITY_EXPONENT,
+  AERIAL_DENSITY_REFERENCE,
+  AERIAL_MAX_OPTICAL_DEPTH,
+  AERIAL_MIN_DISTANCE,
+} from '../aerial';
 import { WATER_PLANE_Z } from '../waterReflection';
 
 export const AERIAL_GLSL = `#if AERIAL_PERSPECTIVE
@@ -23,6 +28,8 @@ export const AERIAL_GLSL = `#if AERIAL_PERSPECTIVE
 const float AERIAL_MAX_OPTICAL_DEPTH = ${AERIAL_MAX_OPTICAL_DEPTH.toFixed(1)};
 const float AERIAL_MIN_DISTANCE = ${AERIAL_MIN_DISTANCE.toExponential(1)};
 const float AERIAL_WATER_PLANE_Z = ${WATER_PLANE_Z.toFixed(1)};
+const float AERIAL_DENSITY_REFERENCE = ${AERIAL_DENSITY_REFERENCE.toFixed(1)};
+const float AERIAL_DENSITY_EXPONENT = ${AERIAL_DENSITY_EXPONENT.toFixed(2)};
 
 // g(x) = (1 - e^-x) / x, with the series 1 - x/2 + x^2/6 near zero, so a level
 // ray (x = 0) does not divide by zero. Positive for every finite x, which makes
@@ -80,7 +87,10 @@ vec3 aerialPerspective(vec3 lit, vec3 world, vec3 hazeColour) {
     path = aerialSegmentPath(realCamera, crossing) + aerialSegmentPath(crossing, world);
   }
 #endif
-  float depth = clamp(density * extinction * path, 0.0, AERIAL_MAX_OPTICAL_DEPTH);
+  // Sub-linear in the Haze setting (aerialExtinction on the CPU).
+  float sigma = extinction * AERIAL_DENSITY_REFERENCE
+              * pow(density / AERIAL_DENSITY_REFERENCE, AERIAL_DENSITY_EXPONENT);
+  float depth = clamp(sigma * path, 0.0, AERIAL_MAX_OPTICAL_DEPTH);
   float transmittance = exp(-depth);
 
   // Guard the sun direction: normalize(0) is NaN and would poison the whole

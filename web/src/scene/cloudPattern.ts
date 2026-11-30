@@ -33,6 +33,7 @@ import type { SceneDocument } from './document';
 import type { ScriptHook } from './script/interpreter';
 import { createScriptFileReader, type ScriptFileReader } from './script/files';
 import { useSceneStore } from './store';
+import { useUiStore } from './uiState';
 import type { TerrainGrid } from './terrain';
 
 /** The renderer's Generate-clouds seed (`0x1e240`). */
@@ -202,6 +203,11 @@ export async function cloudPatternCld(): Promise<Uint8Array> {
   return (await currentCloudPattern()).slice();
 }
 
+/** The seed the Sky screen's Seed field holds (the startup seed until changed). */
+function uiCloudSeed(): number {
+  return useUiStore.getState().cloudSeed ?? CLOUD_GENERATE_SEED;
+}
+
 /** The script hooks for the cloud commands (`CloudLoad`, `CloudRandom`, …). */
 export function cloudScriptHooks(
   readFile: ScriptFileReader = createScriptFileReader(),
@@ -219,11 +225,14 @@ export function cloudScriptHooks(
       context.report('info', `CloudLoad: ${file.name}`);
     },
     CloudRandom: async () => {
-      await generateCloudPattern(useSceneStore.getState().document.settings.cloud_size);
+      await generateCloudPattern(
+        useSceneStore.getState().document.settings.cloud_size,
+        uiCloudSeed(),
+      );
     },
     CloudNumber: async (args) => {
       const size = Number.parseInt(args[0] ?? '', 10);
-      await generateCloudPattern(Number.isFinite(size) ? size : 0);
+      await generateCloudPattern(Number.isFinite(size) ? size : 0, uiCloudSeed());
     },
   };
 }

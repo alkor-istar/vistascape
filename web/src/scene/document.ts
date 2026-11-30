@@ -544,13 +544,13 @@ function migrateSource(raw: unknown, settings: SceneSettings): TerrainSource {
 
 /** Read the persistent Stretch parameter; anything but a feature size is dropped. */
 function migrateStretch(raw: unknown): StretchParams | undefined {
-  const divisor =
-    typeof raw === 'number'
-      ? raw
-      : typeof raw === 'object' && raw !== null
-        ? (raw as { divisor?: unknown }).divisor
-        : undefined;
-  return divisor === 1 || divisor === 2 || divisor === 4 || divisor === 8 ? { divisor } : undefined;
+  const object = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : null;
+  const divisor = typeof raw === 'number' ? raw : object?.divisor;
+  if (!(divisor === 1 || divisor === 2 || divisor === 4 || divisor === 8)) return undefined;
+  const after = object?.afterEdit;
+  return typeof after === 'number' && Number.isInteger(after) && after >= 0
+    ? { divisor, afterEdit: after }
+    : { divisor };
 }
 
 /** Read the terrain block: the source plus the edit log, dropping junk edits. */

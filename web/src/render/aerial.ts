@@ -13,7 +13,8 @@
  *
  * with `H` the haze scale height, `z_base` the scene's minimum elevation (the
  * same altitude base Classic uses, `uHazeColour.w`) and `σ₀ = hazeDensity ·
- * AERIAL_EXTINCTION_SCALE` so the scene's own Haze setting drives the density.
+ * AERIAL_EXTINCTION_SCALE` (sub-linear in the Haze setting, see
+ * `aerialExtinction`) so the scene's own Haze setting drives the density.
  * `L_in` is the lit haze slot tinted by a forward-scattering lobe on the view
  * and sun directions, so looking into the sun warms the haze and looking away
  * from it cools it. No new scene setting is introduced: density, haze colour,
@@ -40,8 +41,22 @@ import type { Rgb } from './lighting';
 
 /** Exponential atmosphere scale height (metres). */
 export const AERIAL_SCALE_HEIGHT = 1250;
-/** Extinction per metre per unit of the scene's Haze setting. */
-export const AERIAL_EXTINCTION_SCALE = 1e-6;
+/**
+ * Extinction per metre per unit of the scene's Haze setting, at the reference
+ * density (`AERIAL_DENSITY_REFERENCE`). 0.85 µ/m·unit is calibrated so a
+ * typical Haze 100 scene is as hazy as Classic at long range.
+ */
+export const AERIAL_EXTINCTION_SCALE = 0.85e-6;
+/** The Haze setting at which extinction is exactly `scale · density`. */
+export const AERIAL_DENSITY_REFERENCE = 100;
+/**
+ * Sub-linear exponent of extinction in the Haze setting. Classic's haze weight
+ * is linear in density but is squashed by `w / (w + 256)`, so strong settings
+ * (e.g. mountain7's 476) saturate far less than a linear σ₀ would; an exponent
+ * below one reproduces that compression. Verified against Classic's optical
+ * depth `ln(1 + w/256)` for Haze 100 and 476 scenes (see the tests).
+ */
+export const AERIAL_DENSITY_EXPONENT = 0.6;
 /** Peak sunward in-scatter boost (a fraction of the lit haze colour). */
 export const AERIAL_SUN_GLOW = 0.5;
 /** Forward-scattering lobe exponent. */
@@ -94,6 +109,19 @@ function opticalDepthShape(x: number): number {
   return 1 - 0.5 * clamped + (clamped * clamped) / 6;
 }
 
+/** `σ₀` (extinction per metre at the base altitude) for a Haze setting. */
+export function aerialExtinction(
+  density: number,
+  extinctionScale = AERIAL_EXTINCTION_SCALE,
+): number {
+  if (!(density > 0)) return 0;
+  return (
+    extinctionScale *
+    AERIAL_DENSITY_REFERENCE *
+    Math.pow(density / AERIAL_DENSITY_REFERENCE, AERIAL_DENSITY_EXPONENT)
+  );
+}
+
 /** Per-channel relative luminance of an 0..255 colour, clamped to 0..1. */
 function luminance(rgb: Rgb): number {
   return clamp((rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114) / 255, 0, 1);
@@ -122,7 +150,7 @@ export function aerialOpticalDepth(
   const cameraHeight = clamp((camera[2] - baseAltitude) / height, -EXP_CLAMP, EXP_CLAMP);
   const cameraDensity = Math.exp(-cameraHeight);
   const shape = opticalDepthShape(dz / height);
-  const depth = density * extinctionScale * distance * cameraDensity * shape;
+  const depth = aerialExtinction(density, extinctionScale) * distance * cameraDensity * shape;
   if (!Number.isFinite(depth)) return AERIAL_MAX_OPTICAL_DEPTH;
   return clamp(depth, 0, AERIAL_MAX_OPTICAL_DEPTH);
 }

@@ -75,7 +75,7 @@ houses, roads, …); see [formats/v4s.md](formats/v4s.md#colours-section).
 { "source": { "kind": "generated", "seed": 1, "size": "large",
               "roughness": 100, "featureSize": 8, "island": false },
   "edits": [ { "kind": "smooth" } ],
-  "stretch": { "divisor": 4 },
+  "stretch": { "divisor": 4, "afterEdit": 1 },
   "origin": [0, 0] }
 ```
 
@@ -87,14 +87,17 @@ houses, roads, …); see [formats/v4s.md](formats/v4s.md#colours-section).
   `brush`, `smudge`, `verticalScale`, `carve`, `water`. Replaying the log over
   the source produces the working grid; the grid itself is never stored in the
   JSON.
-- `stretch` is the optional Enhanced, non-destructive Stretch parameter. While
-  the `nonDestructiveStretch` feature is on, the derivation replays one
-  temporary `stretch` edit with this feature size at the end of the log, so the
-  renderer, topo map, trees, water tools and exports all see the warped grid
-  without an entry in `edits`. Classic ignores the field and keeps the
-  destructive `stretch` edit. The valley model stays in `settings`, so changing
-  it re-warps the same landscape; a `.V4S` export carries no field for this
-  (its elevation section is the derived grid).
+- `stretch` is the optional non-destructive Stretch parameter. The derivation
+  replays one temporary `stretch` edit with this feature size inside the log,
+  after the first `afterEdit` entries and before any later ones (so edits made
+  after setting it are not warped again; absent `afterEdit` means after every
+  edit, which is how older files read). The renderer, topo map, trees, water
+  tools and exports all see the warped grid without an entry in `edits`. It
+  applies in Classic and Enhanced alike, so a file shows the same terrain in
+  both; while it is set, Classic's destructive Stretch is unavailable and the
+  Stretch controls offer "Clear stretch" instead. The valley model stays in
+  `settings`, so changing it re-warps the same landscape; a `.V4S` export
+  carries no field for this (its elevation section is the derived grid).
 - `origin` is the working cell where an imported landscape was placed in a
   larger fixed-size grid. It is display provenance; the placement is already
   baked into the grid.

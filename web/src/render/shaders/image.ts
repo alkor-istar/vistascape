@@ -36,7 +36,6 @@
  * preview writes 1 too — its canvas is composited over the page.
  */
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
-import { TONE_MAP_GLSL } from './toneMap';
 
 export const IMAGE_VERTEX = `
 precision highp float;
@@ -68,8 +67,6 @@ uniform float uImageAlpha;
 
 ${PER_FRAME_GLSL}
 
-${TONE_MAP_GLSL}
-
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragSlot;
 
@@ -89,13 +86,9 @@ void main() {
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0) discard;
   vec4 texel = texture(uImage, uv);
   if (max(max(texel.r, texel.g), texel.b) <= uImageKey) discard;
-#if TONE_MAPPING
-  // The overlay follows the frame's output transform; its alpha is the
-  // background-only coverage mask and stays untouched.
-  fragColor = vec4(toneMap(texel.rgb), uImageAlpha);
-#else
+  // Overlays are display-referred bitmaps: never tone-mapped, so the preview
+  // matches the final composite.
   fragColor = vec4(texel.rgb, uImageAlpha);
-#endif
   // The background overlay is index 0 (no material); the foreground is drawn
   // after the flare pass, on the reduced image.
   fragSlot = vec4(0.0, 0.0, 0.0, 1.0);

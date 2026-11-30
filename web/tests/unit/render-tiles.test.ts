@@ -22,6 +22,7 @@ import {
   halfToFloat,
   RenderTarget,
 } from '@/render/gpu/resources';
+import { resolveFeatures } from '@/render/features';
 import { effectiveSupersample, Renderer } from '@/render/renderer';
 import {
   copyTileIntoTopDown,
@@ -616,6 +617,23 @@ describe('tiled final render', () => {
     expect(result!.cancelled).toBe(true);
     expect(result!.rgba).toHaveLength(0);
     expect(progress).toHaveLength(2);
+  });
+
+  it('passes the requested features through the async single-pass path', async () => {
+    const { renderer } = rendererFor();
+    const requests: Array<{ features?: unknown }> = [];
+    const target = renderer as unknown as {
+      drawFrame: (request: { features?: unknown }, ...rest: unknown[]) => unknown;
+    };
+    const original = target.drawFrame.bind(renderer);
+    target.drawFrame = (request, ...rest) => {
+      requests.push(request);
+      return original(request, ...rest);
+    };
+    const features = resolveFeatures(true);
+    const result = await renderer.renderImageAsync(100, 100, 'enhanced', { features });
+    expect(result).not.toBeNull();
+    expect(requests.at(-1)?.features).toBe(features);
   });
 
   it('cancels the async form between tiles', async () => {

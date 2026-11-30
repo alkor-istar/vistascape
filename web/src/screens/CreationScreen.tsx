@@ -216,6 +216,15 @@ export function CreationScreen() {
                 </Button>
               ) : null}
             </>
+          ) : session.stretch ? (
+            <Button
+              onClick={() => clearStretch()}
+              disabled={busy}
+              data-testid="stretch-clear"
+              title="A persistent stretch is set; clear it before using Classic Stretch"
+            >
+              Clear stretch
+            </Button>
           ) : session.stretchPreview === null ? (
             <Button
               onClick={stretch}
@@ -251,6 +260,13 @@ export function CreationScreen() {
             Non-destructive stretch (feature size {session.stretch.divisor}) — applied at render
             time to the derived grid; the edit log and Undo are untouched. This is the Enhanced
             path; Classic previews and bakes the stretch instead.
+          </Note>
+        ) : null}
+
+        {!nonDestructive && session.stretch ? (
+          <Note data-testid="stretch-classic-note">
+            This landscape carries a persistent stretch (feature size {session.stretch.divisor}),
+            applied at render time. Clear it to use Classic Stretch.
           </Note>
         ) : null}
 

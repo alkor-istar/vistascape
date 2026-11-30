@@ -29,8 +29,8 @@
 //!
 //! ## Coverage
 //!
-//! The target is `round(Σ p_i)` over the eligible cells, which is the classic
-//! Bernoulli pass's expectation. Candidates are accepted in fair seeded order
+//! Each zone has its own target `round(Σ p_zone)` over its eligible cells, which
+//! is the classic Bernoulli pass's expectation. Candidates are accepted in fair seeded order
 //! until the target is reached (or no candidate can be added), so the layer's
 //! overall density stays close to the classic one while the local pattern is
 //! blue noise. User trees and houses keep their cells; user trees also seed the
@@ -225,7 +225,7 @@ pub(super) fn place(
 
     // Every eligible cell, plus the classic pass's expected total.
     let mut candidates: Vec<u32> = Vec::new();
-    let mut expected = 0.0f64;
+    let mut expected = [0.0f64; 4];
     for row in 0..grid.height() {
         for col in 0..grid.width() {
             let index = row * cols + col;
@@ -253,11 +253,27 @@ pub(super) fn place(
                 continue;
             }
             candidates.push(index as u32);
-            expected += p;
+            expected[zone] += p;
         }
     }
-    let target = (expected.round() as usize).min(candidates.len());
-    if target == 0 || candidates.is_empty() {
+    // Per-zone targets: each zone reaches its own `round(Σ p_zone)` so a
+    // density-128 zone stays sparser than a density-256 one.
+    let mut available = [0usize; 4];
+    let zone_of = |index: usize| -> usize {
+        let slot = color_map
+            .get((index / cols) * stride + index % cols)
+            .copied()
+            .unwrap_or(0);
+        (slot - UNDER_BASE) as usize
+    };
+    for &index in &candidates {
+        available[zone_of(index as usize)] += 1;
+    }
+    let mut target = [0usize; 4];
+    for zone in 0..4 {
+        target[zone] = (expected[zone].round() as usize).min(available[zone]);
+    }
+    if target.iter().all(|&t| t == 0) {
         return;
     }
 
@@ -268,60 +284,106 @@ pub(super) fn place(
         (order_key(index / cols, index % cols, seed), index as u32)
     });
 
-    let mut accepted: Vec<u32> = Vec::with_capacity(target);
-    // No two distinct cells can be closer than the smaller spacing, so a
-    // radius at or below it needs no neighbour test at all. This is the common
-    // high-density / fine-spacing path and keeps large grids cheap.
-    if largest_radius <= dx.min(dy) {
-        accepted.extend(candidates.iter().take(target).copied());
-    } else {
-        let mut hash = SpatialHash::new(largest_radius, rows, cols, dx, dy);
-        // Fixed user trees constrain the auto pass too. Their cell's slot, when
-        // it has one, gives the same radius the auto pass would use there; a
-        // user tree on a non-forest slot uses the densest zone's radius so it
-        // does not reserve an arbitrary amount of ground.
-        let fallback_radius = radii
-            .iter()
-            .copied()
-            .filter(|r| *r > 0.0)
-            .fold(f64::INFINITY, f64::min);
-        for &[col, row, code] in &params.user_trees {
-            let Ok(code) = u8::try_from(code) else {
-                continue;
-            };
-            if species_of(code).is_none() {
-                continue;
-            }
-            let Ok(col) = usize::try_from(col) else {
-                continue;
-            };
-            let Ok(row) = usize::try_from(row) else {
-                continue;
-            };
-            if row >= rows || col >= cols {
-                continue;
-            }
-            let slot = color_map.get(row * stride + col).copied().unwrap_or(0);
-            let radius = if (UNDER_BASE..=UNDER_BASE + 3).contains(&slot) {
-                radii[(slot - UNDER_BASE) as usize]
-            } else {
-                fallback_radius
-            };
-            hash.insert(row, col, radius);
+    // Minimum exclusion: at high density the formula radius falls below one
+    // cell, which used to switch the spacing test off entirely. Keep at least
+    // an orthogonal-neighbour exclusion (just over the smaller spacing).
+    let lattice = dx.min(dy) * 1.0001;
+    let mut eff = radii;
+    for zone in 0..4 {
+        if probabilities[zone] > 0.0 {
+            eff[zone] = eff[zone].max(lattice);
+        }
+    }
+    let hash_radius = eff.iter().copied().fold(0.0f64, f64::max);
+
+    let mut accepted: Vec<u32> = Vec::with_capacity(target.iter().sum());
+    let mut taken = vec![false; rows * cols];
+    let mut count = [0usize; 4];
+    let mut hash = SpatialHash::new(hash_radius, rows, cols, dx, dy);
+    // Fixed user trees constrain the auto pass too. Their cell's slot, when it
+    // has one, gives the same radius the auto pass would use there; a user
+    // tree on a non-forest slot uses the densest zone's radius so it does not
+    // reserve an arbitrary amount of ground.
+    let fallback_radius = eff
+        .iter()
+        .copied()
+        .filter(|r| *r > 0.0)
+        .fold(f64::INFINITY, f64::min);
+    for &[col, row, code] in &params.user_trees {
+        let Ok(code) = u8::try_from(code) else {
+            continue;
+        };
+        if species_of(code).is_none() {
+            continue;
+        }
+        let Ok(col) = usize::try_from(col) else {
+            continue;
+        };
+        let Ok(row) = usize::try_from(row) else {
+            continue;
+        };
+        if row >= rows || col >= cols {
+            continue;
+        }
+        let slot = color_map.get(row * stride + col).copied().unwrap_or(0);
+        let radius = if (UNDER_BASE..=UNDER_BASE + 3).contains(&slot) {
+            eff[(slot - UNDER_BASE) as usize]
+        } else {
+            fallback_radius
+        };
+        hash.insert(row, col, radius);
+        taken[row * cols + col] = true;
+    }
+    for &index in &candidates {
+        if count.iter().zip(&target).all(|(c, t)| c >= t) {
+            break;
+        }
+        let index = index as usize;
+        let zone = zone_of(index);
+        if count[zone] >= target[zone] {
+            continue;
+        }
+        if hash.conflicts(index / cols, index % cols, eff[zone]) {
+            continue;
+        }
+        hash.insert(index / cols, index % cols, eff[zone]);
+        taken[index] = true;
+        count[zone] += 1;
+        accepted.push(index as u32);
+    }
+    // Above p ≈ 0.36 the exclusion cannot reach the target (random sequential
+    // adsorption on the lattice jams there). Relax gradually, still in fair
+    // order: pass k accepts a cell with fewer than k orthogonal neighbours, so
+    // the remainder is spread as evenly as the density allows.
+    for limit in 1..=5usize {
+        if count.iter().zip(&target).all(|(c, t)| c >= t) {
+            break;
         }
         for &index in &candidates {
-            if accepted.len() >= target {
-                break;
-            }
             let index = index as usize;
-            let row = index / cols;
-            let col = index % cols;
-            let slot = color_map.get(row * stride + col).copied().unwrap_or(0);
-            let zone = (slot - UNDER_BASE) as usize;
-            if hash.conflicts(row, col, radii[zone]) {
+            let zone = zone_of(index);
+            if taken[index] || count[zone] >= target[zone] {
                 continue;
             }
-            hash.insert(row, col, radii[zone]);
+            let (row, col) = (index / cols, index % cols);
+            let mut near = 0usize;
+            if row > 0 && taken[index - cols] {
+                near += 1;
+            }
+            if row + 1 < rows && taken[index + cols] {
+                near += 1;
+            }
+            if col > 0 && taken[index - 1] {
+                near += 1;
+            }
+            if col + 1 < cols && taken[index + 1] {
+                near += 1;
+            }
+            if near >= limit {
+                continue;
+            }
+            taken[index] = true;
+            count[zone] += 1;
             accepted.push(index as u32);
         }
     }
@@ -572,6 +634,91 @@ mod tests {
                 "density {density}: classic {classic_count}, poisson {poisson_count}"
             );
         }
+    }
+
+    fn two_zone_counts(poisson: bool, a: i32, b: i32, seed: i32) -> (usize, usize) {
+        let grid = Grid::new(100, 100);
+        let stride = grid.full_width();
+        let mut color = flat(UNDER_BASE, 100, 100);
+        for row in 0..grid.height() {
+            for col in 50..grid.width() {
+                color[row * stride + col] = UNDER_BASE + 1;
+            }
+        }
+        let params = TreeParams {
+            poisson,
+            trees: 1,
+            tree_density: [a, b, 0, 0],
+            random_seed: seed,
+            ..TreeParams::default()
+        };
+        let codes = placement(&grid, &color, &params);
+        let (_, cols) = placement_shape(&grid);
+        let cells = auto_cells(&codes, cols);
+        let left = cells.iter().filter(|c| c.1 < 50).count();
+        (left, cells.len() - left)
+    }
+
+    #[test]
+    fn each_zone_reaches_its_own_density() {
+        for (a, b) in [(256, 128), (256, 13), (100, 40), (40, 200)] {
+            let (left, right) = two_zone_counts(true, a, b, 77);
+            for (got, density) in [(left, a), (right, b)] {
+                let expected = 5000.0 * density as f64 / 256.0;
+                assert!(
+                    (got as f64 - expected).abs() <= expected * 0.05 + 2.0,
+                    "densities ({a},{b}): expected ≈{expected}, got {got}"
+                );
+            }
+            assert_eq!(
+                two_zone_counts(true, a, b, 77),
+                two_zone_counts(true, a, b, 77),
+                "deterministic"
+            );
+        }
+    }
+
+    #[test]
+    fn high_density_keeps_fewer_adjacent_pairs_than_classic() {
+        let grid = Grid::new(100, 100);
+        let color = flat(UNDER_BASE, 100, 100);
+        let (_, cols) = placement_shape(&grid);
+        let adjacent = |poisson: bool, density: i32| {
+            let codes = placement(
+                &grid,
+                &color,
+                &TreeParams {
+                    poisson,
+                    trees: 1,
+                    tree_density: [density; 4],
+                    random_seed: 9,
+                    ..TreeParams::default()
+                },
+            );
+            let cells = auto_cells(&codes, cols);
+            let set: std::collections::HashSet<_> = cells.iter().copied().collect();
+            let pairs = cells
+                .iter()
+                .filter(|&&(r, c)| set.contains(&(r + 1, c)))
+                .count()
+                + cells
+                    .iter()
+                    .filter(|&&(r, c)| set.contains(&(r, c + 1)))
+                    .count();
+            (cells.len(), pairs)
+        };
+        for density in [64, 90, 128] {
+            let (_, classic) = adjacent(false, density);
+            let (count, enhanced) = adjacent(true, density);
+            let expected = 10_000.0 * density as f64 / 256.0;
+            assert!((count as f64 - expected).abs() <= expected * 0.02 + 1.0);
+            assert!(
+                enhanced * 2 < classic,
+                "density {density}: classic {classic} pairs, enhanced {enhanced}"
+            );
+        }
+        // Below the lattice jamming limit there are none at all.
+        assert_eq!(adjacent(true, 60).1, 0);
     }
 
     #[test]

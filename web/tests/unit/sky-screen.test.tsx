@@ -214,6 +214,18 @@ describe('Sky screen', () => {
     expect(settings().cloud_detail).toEqual([0, 11]);
   });
 
+  it('keeps a loaded custom detail threshold when the depth changes', async () => {
+    useSceneStore.getState().update((draft) => {
+      draft.settings.cloud_detail = [0, 25];
+    });
+    const user = userEvent.setup();
+    renderWithTheme(<SkyScreen />);
+    const detail = screen.getByLabelText('Cloud fractal detail');
+    await user.clear(detail);
+    await user.type(detail, '8{Enter}');
+    expect(settings().cloud_detail).toEqual([8, 25]);
+  });
+
   it('edits and randomises the cloud generation seed', async () => {
     const user = userEvent.setup();
     renderWithTheme(<SkyScreen />);

@@ -77,7 +77,7 @@ describe('per-screen help', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Texture help' });
     expect(within(dialog).getByText(screenDefinitions.texture.description)).toBeInTheDocument();
     const link = within(dialog).getByRole('link', { name: 'Open the user guide: Texture' });
-    expect(link).toHaveAttribute('href', 'docs/user-guide.md#texture');
+    expect(link).toHaveAttribute('href', 'guide.html#texture');
     expect(link).toHaveAttribute('target', '_blank');
     expect(texture).toHaveAttribute('aria-expanded', 'false');
 
@@ -85,5 +85,16 @@ describe('per-screen help', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(texture).toHaveAttribute('aria-expanded', 'false');
+  });
+});
+
+describe('guide page', () => {
+  it('renders every screen anchor as a heading id in guide.html', async () => {
+    const { renderGuideFile } = await import('../../scripts/guide-html.mjs');
+    const html: string = renderGuideFile();
+    for (const definition of Object.values(screenDefinitions)) {
+      expect(html, definition.id).toContain(`id="${definition.guideAnchor}"`);
+    }
+    expect(html).not.toContain('**');
   });
 });

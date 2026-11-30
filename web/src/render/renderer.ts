@@ -146,6 +146,7 @@ import {
   ShadowMap,
   clipShadowBounds,
   fitShadowCamera,
+  type ShadowCamera,
   shadowMapSize,
   terrainShadowBounds,
 } from './shadow';
@@ -153,6 +154,7 @@ import {
   HOUSE_SHADOW_VERTEX,
   SHADOW_DEPTH_FRAGMENT,
   TERRAIN_SHADOW_VERTEX,
+  TREE_SHADOW_FRAGMENT,
   TREE_SHADOW_VERTEX,
 } from './shaders/shadow';
 import { currentFeatures, featureDefines, resolveFeatures, type FeatureFlags } from './features';
@@ -319,6 +321,14 @@ export interface RenderedImage {
   rgba: Uint8Array;
   /** True when `isCancelled` stopped the render before the last tile. */
   cancelled: boolean;
+}
+
+/** The frame's fitted shadow camera and its sampling parameters. */
+interface ShadowView {
+  viewProj: Mat4;
+  texel: number;
+  bias: number;
+  fit: [number, number, number];
 }
 
 /** What `renderImage` decided to draw (see `Renderer.renderPlan`). */
@@ -603,12 +613,17 @@ interface AtmosphereGeometry {
   key: string;
   /** The camera frame the cloud cull used (clouds only depend on it). */
   viewKey: string;
+  /**
+   * True when `gpu.clouds` holds the Classic layer for `key` + `viewKey`. The
+   * layer is built on demand by `ensureClassicClouds`, so a frame that takes
+   * the Enhanced tiled path never pays for it.
+   */
+  cloudsFresh: boolean;
   dome: ColourMesh;
   horizon: ColourMesh;
   stars: StarField;
   sun: DiscMesh;
   moon: DiscMesh;
-  clouds: AlphaMesh;
 }
 
 /** The atmosphere parameters that are not part of `AtmosphereInputs`. */
@@ -702,8 +717,13 @@ interface GpuResources {
   tiledClouds: DynamicColourMesh;
   trees: TreeRenderer;
   houses: HouseRenderer;
-  /** The direction-light depth map (Enhanced `shadowMaps`). */
+  /**
+   * The direction-light depth maps (Enhanced `shadowMaps`): one per target
+   * size, so switching between the preview and a final render never
+   * reallocates a texture and each keeps its own cached contents.
+   */
   shadow: ShadowMap;
+  shadowFinal: ShadowMap;
   /** The Image screen's background/foreground overlays. */
   background: Texture2D;
   foreground: Texture2D;
@@ -739,6 +759,7 @@ function createResources(gl: WebGL2RenderingContext): GpuResources {
     trees: new TreeRenderer(gl),
     houses: new HouseRenderer(gl),
     shadow: new ShadowMap(gl),
+    shadowFinal: new ShadowMap(gl),
     background: new Texture2D(gl),
     foreground: new Texture2D(gl),
     imageQuad: new ImageQuad(gl),
@@ -830,12 +851,20 @@ export class Renderer {
   private minElevationGrid: TerrainGrid | null = null;
   /** The atmosphere geometry built for the last `setScene`. */
   private atmosphereGeometry: AtmosphereGeometry | null = null;
+  /**
+   * The geometry displaced by the last rebuild: a preview and a final render
+   * that pick different feature flags alternate between two variants, and
+   * this keeps the other one so the switch is an upload, not a rebuild.
+   */
+  private spareAtmosphereGeometry: AtmosphereGeometry | null = null;
   /** The non-input atmosphere switches, kept for a feature-flag rebuild. */
   private atmosphereParams: AtmosphereParams | null = null;
   /** The cloud cells built for the current camera position (CPU-only). */
   private readonly cloudCache = new CloudLayerCache();
   /** The Enhanced tiled layer's cells (CPU-only, reused across small moves). */
   private readonly tiledCloudCache = new TiledCloudLayerCache();
+  /** The atmosphere inputs the last `buildAtmosphere` saw (for the lazy Classic clouds). */
+  private cloudAtmosphere: AtmosphereInputs | null = null;
   /** The atmosphere assets the last `buildAtmosphere` used (for the tiled layer). */
   private cloudAssets: AtmosphereAssets | null = null;
   /** The key of the mesh currently uploaded to `gpu.tiledClouds`. */
@@ -859,7 +888,17 @@ export class Renderer {
    * the pass did not run (the flag off, Shadows 0, no grid, a refused depth
    * texture). The lit passes bind the sampler only when this is set.
    */
-  private shadowView: { viewProj: Mat4; texel: number; bias: number } | null = null;
+  private shadowView: ShadowView | null = null;
+  /** The map `shadowView` was drawn into (preview and final have their own). */
+  private activeShadow: ShadowMap | null = null;
+  /**
+   * What each map currently holds: the key of the inputs it was drawn from and
+   * the view it produced. A static preview frame, or the next tile of a tiled
+   * final render, finds its key unchanged and skips the whole depth pass.
+   */
+  private readonly shadowCache = new WeakMap<ShadowMap, { key: string; view: ShadowView }>();
+  private readonly identities = new WeakMap<object, number>();
+  private nextIdentity = 1;
   /** Set after a context loss; every draw is a no-op until restored. */
   private suspended = false;
   private disposed = false;
@@ -944,11 +983,14 @@ export class Renderer {
     this.lastForeground = null;
     this.minElevationGrid = null;
     this.atmosphereGeometry = null;
+    this.spareAtmosphereGeometry = null;
+    this.cloudAtmosphere = null;
     this.cloudAssets = null;
     this.tiledUploadKey = '';
     this.lastTemplateKey = '';
     this.lastHouseTemplateKey = '';
     this.shadowView = null;
+    this.activeShadow = null;
     // The preview's detail mesh lives in the lost GPU context too.
     this.cancelPreviewDetail();
     this.previewDetailKey = '';
@@ -1765,6 +1807,7 @@ export class Renderer {
         height: plan.frameHeight,
         target: 'final',
         mode,
+        features: options.features,
         supersample: plan.supersample,
       },
       plan.frameWidth,
@@ -1959,8 +2002,17 @@ export class Renderer {
     // `SHADOW_MAPS 0`: no shadow sampler is bound, so the frame is the
     // Classic/flag-off frame exactly rather than a map sampled from a
     // half-initialised texture.
-    const shadowsOn =
-      requested.shadowMaps && scene.document.settings.shadows !== 0 && this.grid !== null;
+    // The light camera is fitted *here*, before the features are chosen, so a
+    // pass that cannot run (a refused depth texture, no bounds, a sun at or
+    // below the horizon) compiles the frame without `SHADOW_MAPS` instead of
+    // leaving a stale map or an unbound sampler behind. `shadowView` is
+    // cleared every frame for the same reason.
+    this.shadowView = null;
+    const shadowPlan =
+      requested.shadowMaps && scene.document.settings.shadows !== 0 && this.grid !== null
+        ? this.planShadowPass(gpu, scene, request)
+        : null;
+    const shadowsOn = shadowPlan !== null;
     const features = shadowsOn ? requested : { ...requested, shadowMaps: false };
     const frameRequest: RenderRequest = shadowsOn ? request : { ...request, features };
     // The CPU-generated atmosphere colours are baked into one mesh per frame
@@ -2005,7 +2057,7 @@ export class Renderer {
     // the frame's colour and depth attachments are untouched; the target and
     // viewport are restored immediately after.
     if (shadowsOn) {
-      this.drawShadowPass(gpu, scene, frameRequest, maxdim);
+      this.drawShadowPass(gpu, scene, frameRequest, maxdim, shadowPlan!);
       this.restoreFrameTarget(request, width, height);
     }
 
@@ -2283,12 +2335,9 @@ export class Renderer {
     // working-area min/max the kernel's colour-map precompute bands by.
     uniforms.setVec4('uZoneParams', scene.zoneRange[0], scene.zoneRange[1], 0, 0);
     // The Enhanced output transform (TONE_MAPPING): the renderer's gain already
-    // carries the scene exposure, so this is only the residual filmic trim plus
-    // the curve's knee/white point. Classic programs never read it.
-    uniforms.setVec4(
-      'uToneParams',
-      ...toneMapParams(settings.exposure, settings.auto_exposure !== 0),
-    );
+    // carries the scene exposure, so this is only the curve's knee/white point.
+    // Classic programs never read it.
+    uniforms.setVec4('uToneParams', ...toneMapParams());
     // Enhanced aerial perspective: (scale height, extinction per metre per
     // haze unit, sunward glow, forward-scattering exponent). The remaining
     // inputs live in the existing block: uAmbient.w (Haze), uHazeColour.rgb/w,
@@ -2328,6 +2377,7 @@ export class Renderer {
     const gpu = this.gpu;
     if (!gpu) return;
     this.atmosphereParams = params;
+    this.cloudAtmosphere = atmosphere;
     this.cloudAssets = params.assets;
     // The Sun/Moon slot maps: the renderer's  /
     // records. A slot with no map keeps the 1×1 colour texel.
@@ -2380,14 +2430,23 @@ export class Renderer {
     // stars and discs are world-space): a heading/pitch/bank change rebuilds
     // just the clouds, from the cached cells.
     const viewKey = JSON.stringify(atmosphere.frame);
-    const previous = this.atmosphereGeometry;
+    let previous = this.atmosphereGeometry;
+    const spare = this.spareAtmosphereGeometry;
+    if (previous?.key !== key && spare?.key === key) {
+      // The other flag variant is still cached: swap it back in.
+      this.uploadAtmosphereGeometry(gpu, spare, slots, params);
+      this.spareAtmosphereGeometry = previous;
+      this.atmosphereGeometry = spare;
+      // `gpu.clouds` still holds the other variant's Classic layer.
+      spare.cloudsFresh = false;
+      previous = spare;
+    }
     if (previous?.key === key) {
       if (previous.viewKey === viewKey) return;
-      const clouds = this.buildClouds(atmosphere, params);
-      gpu.clouds.upload(clouds);
+      // Only the cloud cull follows the view: the Classic layer is rebuilt on
+      // demand (`ensureClassicClouds`), not here.
       previous.viewKey = viewKey;
-      previous.clouds = clouds;
-      publishAtmosphereDebug(atmosphere, params, clouds);
+      previous.cloudsFresh = false;
       return;
     }
 
@@ -2456,11 +2515,38 @@ export class Renderer {
             moonAsset !== null,
           )
         : emptyDisc();
-    const clouds = this.buildClouds(atmosphere, params);
-    publishAtmosphereDebug(atmosphere, params, clouds);
-    // Upload the slot maps (or their 1×1 colour texel) when they change. Level
-    // 0 only — the renderer's disc record points at /, the
-    // full-size level — with the texel fetch's nearest filter and repeat wrap.
+    const built: AtmosphereGeometry = {
+      key,
+      viewKey,
+      cloudsFresh: false,
+      dome,
+      horizon,
+      stars,
+      sun,
+      moon,
+    };
+    this.uploadAtmosphereGeometry(gpu, built, slots, params);
+    this.spareAtmosphereGeometry = this.atmosphereGeometry;
+    this.atmosphereGeometry = built;
+  }
+
+  /** Upload one built atmosphere geometry (slot maps, meshes, discs). */
+  private uploadAtmosphereGeometry(
+    gpu: GpuResources,
+    geometry: AtmosphereGeometry,
+    slots: SceneSnapshot['slots'],
+    params: AtmosphereParams,
+  ): void {
+    const { dome, horizon, stars, sun, moon } = geometry;
+    const empty: ColourMesh = {
+      positions: new Float32Array(0),
+      colours: new Float32Array(0),
+      triangles: 0,
+    };
+    const sunAsset = params.textures?.textures.get(SLOT_SUN) ?? null;
+    const moonAsset = params.textures?.textures.get(SLOT_MOON) ?? null;
+    // Level 0 only: the disc record points at the full-size level, with the
+    // texel fetch's nearest filter and repeat wrap.
     this.uploadDiscTexture(gpu.sunTexture, sunAsset, slots.sun.rgb, 0);
     this.uploadDiscTexture(gpu.moonTexture, moonAsset, slots.moon.rgb, 1);
     gpu.dome.upload(dome);
@@ -2468,8 +2554,6 @@ export class Renderer {
     gpu.stars.upload(stars);
     gpu.sun.upload(sun.visible ? sun : empty);
     gpu.moon.upload(moon.visible ? moon : empty);
-    gpu.clouds.upload(clouds);
-    this.atmosphereGeometry = { key, viewKey, dome, horizon, stars, sun, moon, clouds };
   }
 
   /**
@@ -2493,6 +2577,23 @@ export class Renderer {
       texture.upload(solid.width, solid.height, solid.pixels, gl.NEAREST, gl.REPEAT);
     }
     this.lastDiscTextureKeys[slot] = key;
+  }
+
+  /**
+   * Build (when stale) and upload the Classic cloud layer. Called by the
+   * Classic draw only: an Enhanced frame that takes the tiled path never
+   * builds or uploads the Classic mesh, whose geometry key would change with
+   * every camera move.
+   */
+  private ensureClassicClouds(gpu: GpuResources): void {
+    const geometry = this.atmosphereGeometry;
+    const atmosphere = this.cloudAtmosphere;
+    const params = this.atmosphereParams;
+    if (!geometry || !atmosphere || !params || geometry.cloudsFresh) return;
+    const clouds = this.buildClouds(atmosphere, params);
+    gpu.clouds.upload(clouds);
+    geometry.cloudsFresh = true;
+    publishAtmosphereDebug(atmosphere, params, clouds);
   }
 
   /** The cloud layer for this frame (rule 7), reusing the cached cells. */
@@ -2721,6 +2822,15 @@ export class Renderer {
       inputs.hazeColour,
       inputs.imageSize,
       inputs.reference,
+      // Everything the per-frame colour pass reads: the light, the elevation
+      // range (dome sag and haze base), the sun direction and the aerial flag.
+      inputs.light.gain,
+      inputs.light.sun,
+      inputs.light.ambient,
+      inputs.minElevation,
+      inputs.maxElevation,
+      inputs.sunDir,
+      inputs.aerialPerspective,
       fade,
       objectId(assets),
     ]);
@@ -2757,6 +2867,7 @@ export class Renderer {
     features: FeatureFlags,
     tiled = false,
   ): void {
+    if (!tiled) this.ensureClassicClouds(gpu);
     const mesh = tiled ? gpu.tiledClouds : gpu.clouds;
     if (mesh.empty) return;
     const gl = this.gl;
@@ -2803,22 +2914,20 @@ export class Renderer {
    * for this frame (`skipDraw`), so their draws here and in the lit pass share
    * one CPU cull and one upload; the lit pass then redraws the same buffers.
    *
-   * A skipped pass (no grid, a refused texture, a degenerate sun) leaves
-   * `shadowView` null, and the lit shaders were compiled without
-   * `SHADOW_MAPS` for that frame.
+   * A pass that cannot run (no grid, a refused texture, a degenerate sun) is
+   * rejected up front by `planShadowPass`; the frame then compiles its lit
+   * programs without `SHADOW_MAPS` and `shadowView` stays null.
    */
-  private drawShadowPass(
+  private planShadowPass(
     gpu: GpuResources,
     scene: SceneSnapshot,
     request: RenderRequest,
-    maxdim: number,
-  ): void {
-    const gl = this.gl;
+  ): { fitted: ShadowCamera; size: number } | null {
     const grid = this.grid;
-    if (!grid) return;
+    if (!grid) return null;
     const size = shadowMapSize(request.target);
-    const shadow = gpu.shadow;
-    if (!shadow.ensure(size)) return;
+    const shadow = request.target === 'final' ? gpu.shadowFinal : gpu.shadow;
+    if (!shadow.ensure(size)) return null;
     const camera = scene.document.settings.camera_position as Vec3;
     const bounds = terrainShadowBounds({
       width: grid.width,
@@ -2830,7 +2939,7 @@ export class Renderer {
       maxElevation: this.gridMaxElevation,
       objectHeight: SHADOW_OBJECT_HEIGHT,
     });
-    if (!bounds) return;
+    if (!bounds) return null;
     const radius = Math.min(
       scene.renderRange > 0 ? scene.renderRange : DEFAULT_SHADOW_RADIUS,
       MAX_SHADOW_RADIUS,
@@ -2840,11 +2949,38 @@ export class Renderer {
       sunDir: scene.atmosphere.sunDir,
       bounds: region,
       resolution: size,
+      terrainBounds: bounds,
     });
-    if (!fitted) return;
+    return fitted ? { fitted, size } : null;
+  }
+
+  private drawShadowPass(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    maxdim: number,
+    plan: { fitted: ShadowCamera; size: number },
+  ): void {
+    const gl = this.gl;
+    const { fitted, size } = plan;
+    const shadow = request.target === 'final' ? gpu.shadowFinal : gpu.shadow;
+    const camera = scene.document.settings.camera_position as Vec3;
     // The light's own frustum: casters behind the camera but inside the map
     // must still be drawn.
     const planes = frustumPlanes(fitted.viewProj);
+
+    // The map is a pure function of the sun, the fit, the terrain/object data
+    // and the tree LOD inputs, so a frame that changes none of them (a static
+    // preview, every tile of a tiled final render) reuses it as drawn.
+    const treeParams = this.treeDrawParams(scene, request, maxdim);
+    const houseParams = this.houseDrawParams(scene);
+    const cacheKey = this.shadowCacheKey(scene, size, fitted.viewProj, treeParams, houseParams);
+    const cached = this.shadowCache.get(shadow);
+    if (cached && cached.key === cacheKey) {
+      this.shadowView = cached.view;
+      this.activeShadow = shadow;
+      return;
+    }
 
     shadow.begin();
     gl.disable(gl.SCISSOR_TEST);
@@ -2856,9 +2992,9 @@ export class Renderer {
     gl.clearDepth(1);
     gl.clear(gl.DEPTH_BUFFER_BIT);
 
-    // Terrain: the coarse chunk mesh, at the frame's usual cells. A final
-    // render uses the full sample rate; the preview's smaller map cannot show
-    // the difference one step coarser makes.
+    // Terrain: a final render casts from the 7.5 m fine mesh; the preview's
+    // smaller map cannot show the difference, so it uses the 15 m mesh (a
+    // quarter of the triangles).
     const terrain = gpu.programs.get(
       'terrain-depth',
       TERRAIN_SHADOW_VERTEX,
@@ -2870,34 +3006,41 @@ export class Renderer {
     gl.uniform1f(terrain.uniform('uHeightScale'), scene.verticalScale);
     this.bindTiled(terrain, gpu.heights, 0, 'uHeights');
     const mesh = gpu.mesh;
-    // The 4x-per-cell fine mesh (7.5 m facets), not the coarse 30 m chunk
+    // The fine mesh (7.5 m facets at 4x per cell), not the coarse 30 m chunk
     // mesh: the lit terrain is the adaptive detail mesh, and a 30 m caster is
     // far enough from it that clearing the acne needs a bias as large as the
     // real shadows. The fine mesh follows the same bilinear heightfield.
     mesh.bindFine(terrain);
     const origin = terrain.uniform('uChunkOrigin');
+    const casterStep = request.target === 'final' ? 4 : 2;
     for (const index of this.visibleChunks(mesh, scene, camera, planes)) {
       const chunk = mesh.chunks[index]!;
       gl.uniform2f(origin, chunk.col0, chunk.row0);
-      mesh.drawChunkFine(4);
+      mesh.drawChunkFine(casterStep);
     }
     gl.bindVertexArray(null);
 
     // Trees: the depth program reads the same instance attributes as the lit
-    // one, so `draw` prepares the buffers and `drawUploaded` draws them.
+    // one, so `draw` prepares the buffers and `drawUploaded` draws them. The
+    // cull uses the *light* frustum: a tree just off-screen on the sun side
+    // still shadows visible ground. The lit pass later culls with the camera
+    // frustum (a different frame key), so it re-prepares its own buffers.
     const trees = scene.trees;
     if (trees && trees.count > 0 && scene.treeTemplates) {
       const program = gpu.programs.get(
         'trees-depth',
         TREE_SHADOW_VERTEX,
-        SHADOW_DEPTH_FRAGMENT,
+        TREE_SHADOW_FRAGMENT,
         programDefines(request),
       );
       program.use();
       gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, fitted.viewProj);
       const heading = (scene.document.settings.heading * Math.PI) / 180;
       gl.uniform2f(program.uniform('uBillboardRight'), Math.cos(heading), Math.sin(heading));
-      const params = this.treeDrawParams(scene, request, maxdim);
+      gl.uniform2f(program.uniform('uTreeLod'), scene.treeDraw.focal, scene.treeDraw.maxdim);
+      // The billboards' alpha test samples the lit pass's texture arrays.
+      this.bindTextureArrays(gpu, program, TREE_TEXTURE_UNIT);
+      const params: TreeDrawParams = { ...treeParams, planes };
       gpu.trees.draw(program, trees, params, { skipDraw: true });
       gpu.trees.drawUploaded(program, params);
       gl.bindVertexArray(null);
@@ -2915,7 +3058,7 @@ export class Renderer {
       );
       program.use();
       gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, fitted.viewProj);
-      const params = this.houseDrawParams(scene);
+      const params: HouseDrawParams = { ...houseParams, planes };
       gpu.houses.draw(program, houses, params, { skipDraw: true });
       gpu.houses.drawUploaded(program);
       gl.bindVertexArray(null);
@@ -2923,15 +3066,67 @@ export class Renderer {
     }
 
     shadow.end();
-    // The base depth bias, about 2 texels of the map's own depth range. The
-    // lit shaders scale it by the surface slope (shaders/shadow.ts
-    // `shadowBias`): a surface the sun sees edge-on needs several times this,
-    // while a flat plain at 45° needs ~2×. The extra half-texel over the old
-    // 1.5 covers the fine caster's remaining sub-cell error; the base alone is
-    // still small enough to keep a tree's contact shadow attached to its trunk.
+    // Depth bias is a small constant (a few tenths of a metre, normalised by the
+    // depth range); the lit shaders add a normal offset of ~1.25 texels scaled
+    // by (1 - N.L) and a receiver-plane slope per PCF tap (`shadowVisibility`),
+    // so contact shadows stay attached at low sun angles.
     const span = Math.max(fitted.far - fitted.near, 1e-3);
-    const bias = Math.min(0.004, Math.max(0.0002, (2.0 * fitted.texelSize) / span));
-    this.shadowView = { viewProj: fitted.viewProj, texel: 1 / size, bias };
+    const bias = Math.max(0.3, 0.15 * fitted.texelSize) / span;
+    this.shadowView = {
+      viewProj: fitted.viewProj,
+      texel: 1 / size,
+      bias,
+      fit: [fitted.halfSize, span / 2, fitted.texelSize],
+    };
+    this.activeShadow = shadow;
+    this.shadowCache.set(shadow, { key: cacheKey, view: this.shadowView });
+  }
+
+  /** A stable small id for a GPU-side input object (reference identity). */
+  private identityOf(value: object | null): number {
+    if (!value) return 0;
+    let id = this.identities.get(value);
+    if (id === undefined) {
+      id = this.nextIdentity;
+      this.nextIdentity += 1;
+      this.identities.set(value, id);
+    }
+    return id;
+  }
+
+  /**
+   * Everything the depth map's contents depend on. The light camera (which
+   * carries the sun and the fitted region), the terrain data and spacing, the
+   * placed objects and their templates and textures, and the inputs of the
+   * tree LOD (camera, lens, sizes, billboards) that choose each tree's mesh.
+   */
+  private shadowCacheKey(
+    scene: SceneSnapshot,
+    size: number,
+    viewProj: Mat4,
+    trees: TreeDrawParams,
+    houses: HouseDrawParams,
+  ): string {
+    const { planes: _treePlanes, cellVisible: _mask, ...treeKey } = trees;
+    const { planes: _housePlanes, ...houseKey } = houses;
+    return JSON.stringify([
+      size,
+      Array.from(viewProj),
+      this.identityOf(this.grid),
+      this.identityOf(scene.trees),
+      this.identityOf(scene.houses),
+      this.identityOf(this.lastTextures),
+      this.lastTemplateKey,
+      this.lastHouseTemplateKey,
+      scene.dx,
+      scene.dy,
+      scene.verticalScale,
+      scene.renderRange,
+      scene.bbox,
+      scene.document.settings.heading,
+      { ...treeKey, billboards: trees.billboards.map((b) => (b ? [b.width, b.height] : null)) },
+      houseKey,
+    ]);
   }
 
   /**
@@ -3117,11 +3312,12 @@ export class Renderer {
     if (!shadow || !gpu) return;
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE0 + SHADOW_TEXTURE_UNIT);
-    gl.bindTexture(gl.TEXTURE_2D, gpu.shadow.texture);
+    gl.bindTexture(gl.TEXTURE_2D, (this.activeShadow ?? gpu.shadow).texture);
     gl.uniform1i(program.uniform('uShadowMap'), SHADOW_TEXTURE_UNIT);
     gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, shadow.viewProj);
     gl.uniform2f(program.uniform('uShadowTexel'), shadow.texel, shadow.texel);
     gl.uniform1f(program.uniform('uShadowBias'), shadow.bias);
+    gl.uniform4f(program.uniform('uShadowFit'), shadow.fit[0], shadow.fit[1], shadow.fit[2], 0);
   }
 
   private drawTerrain(
@@ -3136,6 +3332,12 @@ export class Renderer {
     const gl = this.gl;
     const { heights, mesh } = gpu;
     const coloured = scene.maps !== null;
+    // Enhanced `continuousLod` also selects the smooth per-point irregularity
+    // field of the detail mesh (and the fragment shader's smooth diffuse
+    // normal); Classic keeps the per-leaf value.
+    const smoothNoise = (
+      request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced')
+    ).continuousLod;
     // Final renders draw the renderer's adaptive quadtree (`detailMesh.ts`);
     // the preview draws its own bounded copy of it (`previewDetail.ts`)
     // once one is uploaded for exactly this camera and frame, and the shared
@@ -3174,6 +3376,7 @@ export class Renderer {
           size: knobs.size,
           depthCap: knobs.depthCap,
           maxTriangles: DEFAULT_PREVIEW_DETAIL_TRIANGLE_BUDGET,
+          smoothNoise,
         });
         this.previewDetailInputs = inputs;
         this.previewDetailKey = detailMeshKey(inputs, 'preview');
@@ -3486,6 +3689,7 @@ export class Renderer {
         setupProgram(true),
         request.tile ?? null,
         planes,
+        smoothNoise,
       );
       if (missed.length === 0) {
         gl.bindVertexArray(null);
@@ -3770,6 +3974,7 @@ export class Renderer {
     program: Program,
     tile: RenderTile | null,
     planes: Float32Array,
+    smoothNoise: boolean,
   ): readonly number[] {
     const grid = this.grid;
     if (!grid) return [];
@@ -3782,6 +3987,7 @@ export class Renderer {
       : 'full';
     const inputs = this.detailInputs(grid, scene, maxdim, planes, {
       clipPlanes: tile ? planes : null,
+      smoothNoise,
     });
     const key = detailMeshKey(inputs, scope);
     if (gpu.detailMesh.key !== key) {
@@ -3851,6 +4057,7 @@ export class Renderer {
       depthCap?: number;
       maxTriangles?: number;
       clipPlanes?: Float32Array | null;
+      smoothNoise?: boolean;
     } = {},
   ): DetailMeshKeyInputs {
     const settings = scene.document.settings;
@@ -3902,6 +4109,7 @@ export class Renderer {
       horizontalDeformation: settings.horizontal_deformation !== 0,
       dither: settings.dither,
       irregularity: settings.lighting_roughness,
+      smoothNoise: overrides.smoothNoise === true,
       slotRoughness,
       zoneLines: {
         minElev: Math.trunc(scene.zoneRange[0] * scene.verticalScale),
