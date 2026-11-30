@@ -80,9 +80,12 @@ export interface ElevationRangeInputs {
  */
 export function storedElevationRange(
   document: ElevationRangeInputs,
+  /** True when a Stretch has warped the derived grid (preview or persistent). */
+  stretched = false,
 ): readonly [number, number] | null {
   const loader = document.importV4s?.loaderRange;
   if (!loader) return null;
+  if (stretched) return null;
   if (document.terrain.source.kind !== 'imported') return null;
   if (document.terrain.edits.length > 0) return null;
   // A sea level rescans only when its raw sink is non-zero (W10); a non-1 scale
@@ -110,8 +113,9 @@ export function storedElevationRange(
 export function currentElevationRange(
   document: ElevationRangeInputs,
   liveGridRange: readonly [number, number] | null,
+  stretched = false,
 ): [number, number] {
-  const stored = storedElevationRange(document);
+  const stored = storedElevationRange(document, stretched);
   if (stored) return [stored[0], stored[1]];
   if (!liveGridRange) return [SCRIPT_START_RANGE[0], SCRIPT_START_RANGE[1]];
   const factor = document.settings.vertical_scale;
@@ -133,7 +137,8 @@ export function applyLoadRange(
   document: SceneDocument,
   current: ElevationRangeInputs,
   liveGridRange: readonly [number, number] | null,
+  stretched = false,
 ): void {
   if (!document.importV4s?.loaderRange) return;
-  document.importV4s.loaderRange = currentElevationRange(current, liveGridRange);
+  document.importV4s.loaderRange = currentElevationRange(current, liveGridRange, stretched);
 }

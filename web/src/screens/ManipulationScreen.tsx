@@ -12,12 +12,15 @@ import {
   applyStretchPreview,
   applyTerrainEdit,
   cancelStretchPreview,
+  clearStretch,
   previewStretch,
   redoTerrainEdit,
   setBaseSpacing,
+  setStretch,
   undoTerrainEdit,
   updateSource,
   updateValley,
+  useNonDestructiveStretch,
   useTerrainRuntime,
 } from '@/scene/terrainRuntime';
 
@@ -68,6 +71,7 @@ const BRUSH_OPTIONS: { value: TerrainBrush; label: string }[] = [
  */
 export function ManipulationScreen() {
   const session = useTerrainRuntime();
+  const nonDestructive = useNonDestructiveStretch();
   const busy = session.status !== 'idle';
   const noGrid = busy || !session.grid;
   const brush = useUiStore((state) => state.brush);
@@ -203,7 +207,23 @@ export function ManipulationScreen() {
           >
             Roughen
           </Button>
-          {session.stretchPreview === null ? (
+          {nonDestructive ? (
+            <>
+              <Button
+                disabled={noGrid}
+                onClick={() => setStretch(session.draft.featureSize)}
+                data-testid="stretch-set"
+                title="Set the persistent Stretch parameter; it is applied at render time, never baked into the edit log"
+              >
+                {session.stretch ? 'Update stretch' : 'Stretch (non-destructive)'}
+              </Button>
+              {session.stretch ? (
+                <Button disabled={busy} onClick={() => clearStretch()} data-testid="stretch-clear">
+                  Clear stretch
+                </Button>
+              ) : null}
+            </>
+          ) : session.stretchPreview === null ? (
             <Button
               disabled={noGrid}
               onClick={() => previewStretch(session.draft.featureSize)}
@@ -239,7 +259,16 @@ export function ManipulationScreen() {
           />
         </Row>
 
-        {session.stretchPreview !== null ? (
+        {nonDestructive && session.stretch ? (
+          <Note data-testid="stretch-note">
+            Non-destructive stretch (feature size {session.stretch.divisor}) — applied at render
+            time to the derived grid; the edit log and Undo are untouched. Change the Terrain
+            screen's valley settings to exaggerate it live, or clear it to restore the base
+            landscape.
+          </Note>
+        ) : null}
+
+        {!nonDestructive && session.stretchPreview !== null ? (
           <Note data-testid="stretch-preview-note">
             Stretch preview (feature size {session.stretchPreview}) — the shown landscape and its
             colour/shade maps are the prospective result; the edit log and Undo are unchanged until

@@ -37,6 +37,16 @@ export type FeatureSize = 1 | 2 | 4 | 8;
 export const FEATURE_SIZES: readonly FeatureSize[] = [1, 2, 4, 8];
 
 /**
+ * A persistent Stretch parameter (`document.terrain.stretch`): the feature
+ * size the Enhanced, non-destructive path warps the grid with at derive time.
+ * The valley model stays live in `settings` (so changing it re-derives too),
+ * and Classic ignores this field and keeps the destructive `stretch` edit.
+ */
+export interface StretchParams {
+  divisor: FeatureSize;
+}
+
+/**
  * A fractal generation terrain source. `seed` is the **stored**
  * `random_seed` and the kernel uses it exactly: the Creation screen's field
  * stores its integer as typed (B4.2 `the implementation = field int`) and Randomize

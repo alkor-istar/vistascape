@@ -17,9 +17,12 @@ import {
   applyTerrainEdit,
   cancelStretchPreview,
   cancelTerrainGeneration,
+  clearStretch,
   generateTerrain,
   previewStretch,
+  setStretch,
   updateSource,
+  useNonDestructiveStretch,
   useTerrainRuntime,
 } from '@/scene/terrainRuntime';
 
@@ -65,6 +68,7 @@ const SIZE_MODE_OPTIONS: readonly { value: LandscapeSizeMode; label: string }[] 
 export function CreationScreen() {
   const session = useTerrainRuntime();
   const features = useFeatureSettings();
+  const nonDestructive = useNonDestructiveStretch();
   const busy = session.status !== 'idle';
   // The OhMyGod tier is experimental and hidden whenever the setting is off
   // (File ▸ Settings…).
@@ -196,7 +200,23 @@ export function CreationScreen() {
           <Button onClick={fractalize} disabled={busy || !session.grid} data-testid="fractalize">
             Roughen
           </Button>
-          {session.stretchPreview === null ? (
+          {nonDestructive ? (
+            <>
+              <Button
+                onClick={() => setStretch(session.draft.featureSize)}
+                disabled={busy || !session.grid}
+                data-testid="stretch-set"
+                title="Set the persistent Stretch parameter; it is applied at render time, never baked into the edit log"
+              >
+                {session.stretch ? 'Update stretch' : 'Stretch (non-destructive)'}
+              </Button>
+              {session.stretch ? (
+                <Button onClick={() => clearStretch()} disabled={busy} data-testid="stretch-clear">
+                  Clear stretch
+                </Button>
+              ) : null}
+            </>
+          ) : session.stretchPreview === null ? (
             <Button
               onClick={stretch}
               disabled={busy || !session.grid}
@@ -226,7 +246,15 @@ export function CreationScreen() {
           )}
         </Row>
 
-        {session.stretchPreview !== null ? (
+        {nonDestructive && session.stretch ? (
+          <Note data-testid="stretch-note">
+            Non-destructive stretch (feature size {session.stretch.divisor}) — applied at render
+            time to the derived grid; the edit log and Undo are untouched. This is the Enhanced
+            path; Classic previews and bakes the stretch instead.
+          </Note>
+        ) : null}
+
+        {!nonDestructive && session.stretchPreview !== null ? (
           <Note data-testid="stretch-preview-note">
             Stretch preview (feature size {session.stretchPreview}) — the landscape, its hash and
             the colour/shade maps show the stretched result. Nothing is committed until Apply.
