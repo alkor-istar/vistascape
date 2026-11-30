@@ -290,6 +290,16 @@ vec3 cloudSpecular(vec3 world) {
   return sunColour * (CLOUD_SPECULAR_INTENSITY * pow(nDotH, CLOUD_SPECULAR_EXPONENT) * facing);
 }
 
+#if CLOUD_DETAIL
+/** The radial edge fade of the tiled Enhanced layer, in world metres. */
+uniform vec2 uCloudFade;
+
+float cloudEdgeFade(vec3 world) {
+  float fadeDistance = length(world.xy - uCameraPos.xy);
+  return 1.0 - smoothstep(uCloudFade.x, uCloudFade.y, fadeDistance);
+}
+#endif
+
 ${TONE_MAP_GLSL}
 #endif
 
@@ -301,6 +311,14 @@ void main() {
   fragColor = vec4(vColour, vAlpha);
 #else
   fragColor = vec4(vColour + cloudSpecular(vWorld), vAlpha);
+#endif
+#if !CLASSIC
+#if CLOUD_DETAIL
+  // The tiled layer fades out before the outermost tile edge, so the repeated
+  // 3 × 3 patches never show a boundary. Coverage, not colour, is faded.
+  fragColor.a *= cloudEdgeFade(vWorld);
+  if (fragColor.a <= 0.0) discard;
+#endif
 #endif
 #if TONE_MAPPING
   // Tone-map the colour only: the layer's alpha is its coverage, and touching

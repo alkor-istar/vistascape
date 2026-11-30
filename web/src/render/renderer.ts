@@ -59,7 +59,13 @@ import {
 } from './atmosphere';
 import { AERIAL_PARAMS } from './aerial';
 import { DynamicColourMesh, type AlphaMesh } from './atmosphereMesh';
-import { CloudLayerCache } from './clouds';
+import {
+  CloudLayerCache,
+  TiledCloudLayerCache,
+  cloudDrawPass,
+  cloudFadeRange,
+  type CloudInputs,
+} from './clouds';
 import { HeightTexture, diffGridRect } from './heightTexture';
 import { FOREGROUND_BLACK_KEY, ImageQuad, compositeForeground, imagePassFrame } from './imageQuad';
 import {
@@ -684,6 +690,8 @@ interface GpuResources {
   sunTexture: Texture2D;
   moonTexture: Texture2D;
   clouds: DynamicColourMesh;
+  /** The Enhanced tiled cloud layer (built lazily when `CLOUD_DETAIL` is on). */
+  tiledClouds: DynamicColourMesh;
   trees: TreeRenderer;
   houses: HouseRenderer;
   /** The direction-light depth map (Enhanced `shadowMaps`). */
@@ -719,6 +727,7 @@ function createResources(gl: WebGL2RenderingContext): GpuResources {
     sunTexture: new Texture2D(gl),
     moonTexture: new Texture2D(gl),
     clouds: new DynamicColourMesh(gl, true),
+    tiledClouds: new DynamicColourMesh(gl, true),
     trees: new TreeRenderer(gl),
     houses: new HouseRenderer(gl),
     shadow: new ShadowMap(gl),
@@ -810,6 +819,14 @@ export class Renderer {
   private atmosphereParams: AtmosphereParams | null = null;
   /** The cloud cells built for the current camera position (CPU-only). */
   private readonly cloudCache = new CloudLayerCache();
+  /** The Enhanced tiled layer's cells (CPU-only, reused across small moves). */
+  private readonly tiledCloudCache = new TiledCloudLayerCache();
+  /** The atmosphere assets the last `buildAtmosphere` used (for the tiled layer). */
+  private cloudAssets: AtmosphereAssets | null = null;
+  /** The key of the mesh currently uploaded to `gpu.tiledClouds`. */
+  private tiledUploadKey = '';
+  /** The radial fade distances of the uploaded tiled layer. */
+  private tiledCloudFade: [number, number] = [0, 0];
   /** The tree and house template sets the GPU holds. */
   private lastTemplateKey = '';
   private lastHouseTemplateKey = '';
@@ -912,6 +929,8 @@ export class Renderer {
     this.lastForeground = null;
     this.minElevationGrid = null;
     this.atmosphereGeometry = null;
+    this.cloudAssets = null;
+    this.tiledUploadKey = '';
     this.lastTemplateKey = '';
     this.lastHouseTemplateKey = '';
     this.shadowView = null;
@@ -1956,7 +1975,10 @@ export class Renderer {
       if (scene.sunSize !== 0) this.drawDisc(gpu, scene, 'sun', features);
       if (scene.starsMoon && scene.moonSize !== 0) this.drawDisc(gpu, scene, 'moon', features);
     }
-    if (scene.cloudsOn && scene.cloudsBeforeTerrain) this.drawClouds(gpu, true, mode, features);
+    const cloudPass = cloudDrawPass(mode, features.cloudDetail, scene.cloudsBeforeTerrain);
+    if (scene.cloudsOn && cloudPass === 'before-terrain') {
+      this.drawClouds(gpu, true, mode, features);
+    }
     if (scene.horizonOn) this.drawAtmosphereMesh(gpu, gpu.horizon, features);
 
     // The shadow map is filled before the lit terrain pass (and before the
@@ -1994,7 +2016,13 @@ export class Renderer {
       // being painted over it, and its own faces never bleed through each other.
       this.drawHouses(gpu, scene, stats, features);
     }
-    if (scene.cloudsOn && !scene.cloudsBeforeTerrain) this.drawClouds(gpu, false, mode, features);
+    if (scene.cloudsOn && cloudPass !== 'before-terrain') {
+      const tiled = cloudPass === 'depth-tested';
+      // The Enhanced layer is built/uploaded on demand: only a frame with
+      // CLOUD_DETAIL pays for it, and small camera moves reuse its cells.
+      if (tiled) this.ensureTiledClouds(scene);
+      this.drawClouds(gpu, false, mode, features, tiled);
+    }
     // The foreground is overlaid after the whole sweep (docs/architecture.md rule 10).
     this.drawForeground(gpu, scene, frameRequest, width, height);
   }
@@ -2275,6 +2303,7 @@ export class Renderer {
     const gpu = this.gpu;
     if (!gpu) return;
     this.atmosphereParams = params;
+    this.cloudAssets = params.assets;
     // The Sun/Moon slot maps: the renderer's  /
     // records. A slot with no map keeps the 1×1 colour texel.
     const sunAsset = params.textures?.textures.get(SLOT_SUN) ?? null;
@@ -2603,6 +2632,77 @@ export class Renderer {
   }
 
   /**
+   * Build (or reuse) and upload the Enhanced tiled cloud layer.
+   *
+   * The tiled mesh repeats the patch around the camera's patch and is drawn
+   * after the terrain, so the depth buffer must be the terrain's. It is built
+   * only for a `CLOUD_DETAIL` frame; the upload is keyed on the same inputs the
+   * classic cache uses plus the view, so preview tiles and repeated frames do
+   * not re-upload it.
+   */
+  private ensureTiledClouds(scene: SceneSnapshot): void {
+    const gpu = this.gpu;
+    if (!gpu) return;
+    const assets = this.cloudAssets;
+    const pattern = assets?.cloudPattern ?? null;
+    const table = assets?.cloudTable ?? null;
+    if (!scene.cloudsOn || !pattern || !table) {
+      gpu.tiledClouds.upload({
+        positions: new Float32Array(0),
+        colours: new Float32Array(0),
+        triangles: 0,
+      });
+      this.tiledUploadKey = '';
+      return;
+    }
+    const settings = scene.document.settings;
+    const atmosphere = scene.atmosphere;
+    const inputs: CloudInputs = {
+      camera: atmosphere.camera,
+      frame: atmosphere.frame,
+      factor: atmosphere.factor,
+      minElevation: atmosphere.minElevation,
+      maxElevation: atmosphere.maxElevation,
+      altitude: settings.cloud_altitude,
+      detail: settings.cloud_detail[0],
+      detailScale: settings.cloud_detail[1],
+      polygonSize: settings.polygon_size,
+      spacingX: scene.dx,
+      spacingY: scene.dy,
+      pattern,
+      table,
+      hazeDensity: atmosphere.hazeDensity,
+      hazeColour: scene.cloudsBeforeTerrain ? atmosphere.skyHazeLit : atmosphere.hazeLit,
+      imageSize: atmosphere.imageSize,
+      light: atmosphere,
+      reference: atmosphere.reference,
+    };
+    const fade = cloudFadeRange(inputs.spacingX, inputs.spacingY);
+    const key = JSON.stringify([
+      inputs.camera,
+      inputs.frame,
+      inputs.factor,
+      inputs.altitude,
+      inputs.detail,
+      inputs.detailScale,
+      inputs.polygonSize,
+      inputs.spacingX,
+      inputs.spacingY,
+      inputs.hazeDensity,
+      inputs.hazeColour,
+      inputs.imageSize,
+      inputs.reference,
+      fade,
+      objectId(assets),
+    ]);
+    if (key === this.tiledUploadKey) return;
+    const mesh = this.tiledCloudCache.build(inputs);
+    gpu.tiledClouds.upload(mesh);
+    this.tiledUploadKey = key;
+    this.tiledCloudFade = fade;
+  }
+
+  /**
    * Draw the cloud layer (rule 7): alpha-blended, in painter order relative to
    * the terrain, but depth-tested **against itself**.
    *
@@ -2614,21 +2714,32 @@ export class Renderer {
    * depth buffer here reproduces the tag rule's effect: the nearest cell wins,
    * and the terrain (drawn before or after, per rule 1) is unaffected because
    * the buffer is cleared again when the clouds come first.
+   *
+   * Enhanced `CLOUD_DETAIL` (`tiled`) instead keeps the terrain's depth buffer
+   * and draws the tiled mesh after it, so terrain in front hides the clouds and
+   * clouds above the horizon still show. The tiled mesh is ordered near-to-far,
+   * so the nearest cell writes the depth buffer and farther cells fail
+   * `LEQUAL` rather than blending over it.
    */
   private drawClouds(
     gpu: GpuResources,
     clearAfter: boolean,
     mode: RenderMode,
     features: FeatureFlags,
+    tiled = false,
   ): void {
-    if (gpu.clouds.empty) return;
+    const mesh = tiled ? gpu.tiledClouds : gpu.clouds;
+    if (mesh.empty) return;
     const gl = this.gl;
+    // A CLOUD_DETAIL override must not leak into the Classic compile: its
+    // fragment shader has no world varying or camera position for the fade.
+    const cloudFeatures = mode === 'classic' ? { ...features, cloudDetail: false } : features;
     const program: Program = gpu.programs.get('clouds', CLOUD_VERTEX, CLOUD_FRAGMENT, {
       CLASSIC: mode === 'classic',
-      ...featureDefines(features),
+      ...featureDefines(cloudFeatures),
     });
     program.use();
-    gl.clear(gl.DEPTH_BUFFER_BIT);
+    if (!tiled) gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
@@ -2643,9 +2754,12 @@ export class Renderer {
     // pixel — alpha 0, no sky — it marks the cloud's coverage so the pixel
     // dither still applies there.
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gpu.clouds.draw(program);
+    if (tiled) {
+      gl.uniform2f(program.uniform('uCloudFade'), this.tiledCloudFade[0], this.tiledCloudFade[1]);
+    }
+    mesh.draw(program);
     gl.disable(gl.BLEND);
-    if (clearAfter) gl.clear(gl.DEPTH_BUFFER_BIT);
+    if (clearAfter && !tiled) gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.depthMask(true);
     gl.enable(gl.DEPTH_TEST);
   }

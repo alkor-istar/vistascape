@@ -506,7 +506,12 @@ describe('shadow pass gate', () => {
   });
 
   it('skips the pass in Classic and with the flag off', () => {
-    for (const mode of ['classic', 'enhanced'] as const) {
+    for (const [mode, features] of [
+      ['classic', resolveFeatures(false)],
+      // Batch 1 turns shadowMaps on by default, so force it off for the
+      // Enhanced "flag off" arm.
+      ['enhanced', resolveFeatures(true, { shadowMaps: false })],
+    ] as const) {
       const fake = fakeGl();
       const renderer = Renderer.create(fakeCanvas(fake.gl))!;
       const terrain = grid(80, 80);
