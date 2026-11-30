@@ -41,6 +41,7 @@
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
 import { SHADOW_SAMPLE_GLSL } from './shadow';
 import { TEXEL_BLEND_GLSL } from './texelBlend';
+import { TONE_MAP_GLSL } from './toneMap';
 
 /**
  * The coarse chunk mesh's per-cell RenderRange and bounding-box gate
@@ -377,6 +378,7 @@ int heightAt(ivec2 c) {
 ${PER_FRAME_GLSL}
 
 ${SHADOW_SAMPLE_GLSL}
+${TONE_MAP_GLSL}
 
 ${RENDER_RANGE_GLSL}
 
@@ -410,7 +412,12 @@ void main() {
   float light = 0.35 + 0.65 * lambert * shadowVisibility(vWorld);
   vec3 colour = base * light;
 
+#if TONE_MAPPING
+  // Enhanced: roll the highlight off before the display clamp.
+  fragColor = vec4(clamp(toneMap(colour), 0.0, 1.0), 1.0);
+#else
   fragColor = vec4(clamp(colour, 0.0, 1.0), 1.0);
+#endif
   fragSlot = vec4(1.0 / 255.0, 0.0, 0.0, 1.0);
 }
 `;
@@ -499,6 +506,7 @@ uniform int uTexClassCount;
 ${PER_FRAME_GLSL}
 
 ${SHADOW_SAMPLE_GLSL}
+${TONE_MAP_GLSL}
 
 layout(location = 0) out vec4 fragColor;
 // The fragment's dominant material slot (the renderer framebuffer's index
@@ -1102,7 +1110,13 @@ void main() {
   }
 
   v = floor(v * uLight.w / 128.0);
+#if TONE_MAPPING
+  // Enhanced: the unclamped value keeps its highlight gradation through the
+  // shoulder; the display clamp follows the curve.
+  fragColor = vec4(clamp(toneMap(v / 255.0), 0.0, 1.0), 1.0);
+#else
   fragColor = vec4(clamp(v / 255.0, 0.0, 1.0), 1.0);
+#endif
   // The material slot the fragment was painted with: the water/cliff/zone
   // re-pick, i.e. the same slot the colour table, the texture entry and the
   // Phong/flare attributes read.

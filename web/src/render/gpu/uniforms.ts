@@ -35,6 +35,7 @@ export const PER_FRAME_FIELDS: readonly UniformField[] = [
   { name: 'uQuality', size: 4 },
   { name: 'uDetail', size: 4 },
   { name: 'uZoneParams', size: 4 },
+  { name: 'uToneParams', size: 4 },
 ];
 
 /** The GLSL declaration that matches `PER_FRAME_FIELDS` exactly. */
@@ -61,6 +62,8 @@ export const PER_FRAME_GLSL = `layout(std140) uniform PerFrame {
   vec4 uDetail;
   // The working-area elevation range (min, max) the leaf zone picker bands by.
   vec4 uZoneParams;
+  // Enhanced tone mapping: (exposure scale, knee, white point, reserved).
+  vec4 uToneParams;
 };`;
 
 /** The binding point the per-frame block is bound to. */
