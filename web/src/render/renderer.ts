@@ -1839,6 +1839,11 @@ export class Renderer {
     // (docs/architecture.md rule 10: `bg-sunset` is bit-identical to the base frame).
     const mode = request.mode ?? 'classic';
     const features = request.features ?? resolveFeatures(mode === 'enhanced');
+    // Enhanced triplanar ground textures ask the arrays for trilinear +
+    // anisotropic sampling; Classic keeps NEAREST/NEAREST_MIPMAP_NEAREST. The
+    // call is a no-op when the mode did not change, and re-applies the filter
+    // to every class array when the flag flips (no re-upload needed).
+    gpu.textures.setFiltering(features.triplanar ? 'trilinear' : 'nearest');
     this.drawBackground(gpu, scene, request, width, height);
     // The dome, stars, sun and moon all belong to the sky pass: with the sky
     // switched off the renderer draws none of them (`sky-off-b2` is black).
