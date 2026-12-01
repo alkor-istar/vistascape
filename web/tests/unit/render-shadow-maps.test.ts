@@ -354,7 +354,9 @@ describe('shadow shader source', () => {
     for (const [name, source] of Object.entries(LIT_FRAGMENTS)) {
       const on = preprocess(source, { SHADOW_MAPS: 1 });
       expect(on, `${name} declares no shadow sampler`).toContain('sampler2DShadow uShadowMap');
-      expect(on, `${name} never calls the lookup`).toContain('shadowVisibility(vWorld, ');
+      expect(on, `${name} never calls the lookup`).toMatch(
+        /shadowVisibility\((vWorld|shadowPos), /,
+      );
       expect(on).toContain('texture(uShadowMap');
     }
   });
@@ -376,7 +378,7 @@ describe('shadow shader source', () => {
     expect(ambient).toBeDefined();
     expect(ambient).not.toContain('shadowVisibility');
     const diffuse = terrain.split('\n').find((line) => line.includes('vec3 diffuse ='));
-    expect(terrain).toContain('float shadow = shadowVisibility(vWorld, shadeNormal);');
+    expect(terrain).toContain('float shadow = shadowVisibility(shadowPos, shadeNormal);');
     expect(diffuse).toContain('* shadow');
     const tree = preprocess(TREE_FRAGMENT, { SHADOW_MAPS: 1 });
     expect(tree.split('\n').find((line) => line.includes('vec3 diffuse ='))).toContain(
@@ -410,6 +412,20 @@ describe('shadow shader source', () => {
       const lit = preprocess(source, { SHADOW_MAPS: 1 });
       expect(lit, `${name} still uses the flat bias`).not.toContain('shadowVisibility(vWorld)');
     }
+  });
+
+  it('tests the terrain on the undisplaced caster surface, not the jittered leaf', () => {
+    // HorizontalDeformation and the detail kicks move the lit surface metres
+    // off the bilinear heightfield the depth pass casts from; on a steep face
+    // that self-shadows in dark blotches. The receiver is the fragment's x/y
+    // on that heightfield (the four corner heights, no waves).
+    const terrain = preprocess(TERRAIN_COLOR_FRAGMENT, { SHADOW_MAPS: 1 });
+    expect(terrain).toContain(
+      'vec3 shadowPos = vec3(vWorld.xy, mix(mix(z00, z10, f.x), mix(z01, z11, f.x), f.y));',
+    );
+    expect(terrain).not.toContain('shadowVisibility(vWorld, shadeNormal)');
+    expect(TERRAIN_SHADOW_VERTEX).toContain('heightSample(g) * uHeightScale');
+    expect(TERRAIN_SHADOW_VERTEX).not.toContain('waveAt');
   });
 
   it('replaces the baked self-shadow and mark darkening inside the shadow region', () => {

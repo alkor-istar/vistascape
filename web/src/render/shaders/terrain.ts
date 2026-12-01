@@ -916,6 +916,16 @@ void main() {
   float z10 = float(heightAt(cell + ivec2(1, 0))) * scale;
   float z01 = float(heightAt(cell + ivec2(0, 1))) * scale;
   float z11 = float(heightAt(cell + ivec2(1, 1))) * scale;
+#if SHADOW_MAPS
+  // The shadow-map receiver: the fragment's x/y on the *undisplaced* bilinear
+  // heightfield, which is the surface the depth pass casts from
+  // (TERRAIN_SHADOW_VERTEX: no detail kicks, no horizontal jitter, no waves).
+  // The lit surface itself is displaced — HorizontalDeformation moves a cliff
+  // vertex several metres sideways, i.e. metres *into* a steep slope — so
+  // testing vWorld self-shadows those faces in dark blotches no texel-scale
+  // bias can clear. On the caster's own surface only real occluders remain.
+  vec3 shadowPos = vec3(vWorld.xy, mix(mix(z00, z10, f.x), mix(z01, z11, f.x), f.y));
+#endif
 
   // The leaf diagonal is c0-c3: (c0,c1,c3) below it, (c3,c2,c0) above.
   bool lower = (f.x + f.y) <= 1.0;
@@ -1393,7 +1403,11 @@ void main() {
   // Water keeps its sky-reflection glint unshadowed, and the steep waterfall
   // slots (0x36, 0x37) take no map shadow at all: their facet normals face
   // away from the sun and would go black.
+#if SHADOW_MAPS
+  float shadow = shadowVisibility(shadowPos, shadeNormal);
+#else
   float shadow = shadowVisibility(vWorld, shadeNormal);
+#endif
   float specShadow = shadow;
   if (slot >= 0x33u && slot <= 0x37u) {
     specShadow = 1.0;
