@@ -124,6 +124,13 @@ in float aSubdiv;
 // The leaf triangle's own facet normal (docs/architecture.md rule 4). Flat: each leaf
 // is shaded from its triangle's normal.
 in vec3 aLeafNormal;
+#if SMOOTH_SHADING
+// The per-vertex smooth normal of the **displaced** detail mesh
+// (detailMesh.ts smoothVertexNormals): the average of the incident leaf
+// facets, kicks and jitter included. Smooth-shading builds only — the buffer
+// is uploaded beside the mesh and bound only in the MESH draws.
+in vec3 aSmoothNormal;
+#endif
 // The leaf triangle's water class (detailMesh.ts \`waterClass\`): 0 land, 0x32 a
 // beach candidate, 0x33–0x37 the water slot picked from its tilt —
 // packed with the leaf quad's **self-shadow magnitude** (tri-1's
@@ -167,6 +174,11 @@ ${PER_FRAME_GLSL}
 
 out vec3 vWorld;
 out vec3 vNormal;
+#if SMOOTH_SHADING
+// The detail mesh's displaced smooth vertex normal (aSmoothNormal); the
+// coarse paths never write it and the fragment shades them from vNormal.
+out vec3 vSmoothNormal;
+#endif
 out float vElevation;
 // Planar world-space texture uv (world units; the fragment divides by 2^L).
 out vec2 vTexUv;
@@ -314,6 +326,9 @@ void main() {
   vNoise = aNoise;
   vSubdiv = aSubdiv;
   vLeafNormal = aLeafNormal;
+#if SMOOTH_SHADING
+  vSmoothNormal = aSmoothNormal;
+#endif
 #if BLINN_PHONG
   vLeafView = normalize(uCameraPos.xyz - aPos);
 #endif
@@ -361,7 +376,12 @@ void main() {
   float hd = heightSample(g - vec2(0.0, sub));
   float hu = heightSample(g + vec2(0.0, sub));
 
-  // Heightfield normal n = normalize(-dz/dx, -dz/dy, 1).
+  // Heightfield normal n = normalize(-dz/dx, -dz/dy, 1). NOTE: the difference
+  // spans sub grid units but divides by the full cell spacing, so on
+  // subdivided leaves/facets the slope is flattened by the subdivision factor
+  // — harmless for its consumers (the triplanar weights, Gouraud, and the
+  // coarse mesh's smooth shade, where sub is 1), and the displaced detail
+  // mesh shades from aSmoothNormal instead under SMOOTH_SHADING.
   vec3 n = normalize(vec3(
     (hl - hr) / (2.0 * uGridParams.x),
     (hd - hu) / (2.0 * uGridParams.y),
@@ -552,6 +572,11 @@ precision highp sampler2DArray;
 in vec3 vWorld;
 // The sub-cell normal from the vertex stage (Gouraud and the fine mesh).
 in vec3 vNormal;
+#if SMOOTH_SHADING
+// The detail mesh's displaced smooth vertex normal (MESH only; the coarse
+// paths' smooth shade comes from vNormal).
+in vec3 vSmoothNormal;
+#endif
 in vec2 vTexUv;
 #if MESH
 // The adaptive detail mesh: the interpolated zone-picker elevation (base +
@@ -1148,20 +1173,26 @@ void main() {
     normal = normalize(n1 + n2);
     singleFacet = false;
   }
-  // Enhanced (CONTINUOUS_LOD) only; Classic shades the facet as the reference
-  // does. The diffuse normal blends the leaf facet into the smooth heightfield
-  // normal as the leaf grows on screen. A 1-5 px facet is the renderer's fine
-  // grain and keeps its own normal; a 30 m cell on a slope would read as a
-  // hard-edged triangle, so from ~8 px up it shades from the base surface.
-  // The specular keeps the facet normal, where the per-triangle term is the
-  // measured legacy behaviour.
+  // Enhanced smooth shading (the scene's smooth_shading flag, ANDed into the
+  // program's SMOOTH_SHADING define) is the one switch between the two shade
+  // models. On the adaptive mesh the diffuse term shades from the mesh's own
+  // per-vertex smooth normal — the average of the incident leaf facets of the
+  // **displaced** surface — so the surface-detail relief keeps its shading and
+  // only its hard facet edges go; the in-shader heightfield normal misses the
+  // subdivision kicks entirely and would flatten the relief away. The coarse
+  // chunk mesh has no subdivision displacement of its own, so it shades from
+  // the heightfield normal vNormal. With the flag off the terrain shades
+  // exactly as Classic does: the facet at every leaf size, and the two-facet
+  // region model below. The facet normal still drives the leaf colour re-picks
+  // above and the specular/glint below either way.
   vec3 shadeNormal = normal;
-#if MESH && CONTINUOUS_LOD
-  float leafWorld = max(uGridParams.x, uGridParams.y) / max(vSubdiv, 1.0);
-  float pixelWorld = max(length(dFdx(vWorld.xy)), length(dFdy(vWorld.xy)));
-  float leafPixels = leafWorld / max(pixelWorld, 1e-6);
-  float smoothMix = clamp((leafPixels - 3.0) / 5.0, 0.0, 1.0);
-  shadeNormal = normalize(mix(normal, normalize(vNormal), smoothMix));
+#if SMOOTH_SHADING
+#if MESH
+  shadeNormal = normalize(vSmoothNormal);
+#else
+  shadeNormal = normalize(vNormal);
+#endif
+  singleFacet = true;
 #endif
   float shade;
   if (singleFacet) {

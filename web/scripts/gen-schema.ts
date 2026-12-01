@@ -88,6 +88,20 @@ export const PORT_SETTINGS: readonly CatalogParameter[] = [
     v4s: null,
     default: 1,
   },
+  {
+    id: 'smooth_shading',
+    label: 'Smooth shading',
+    group: 'Texture and quality',
+    kind: 'setting',
+    unit: null,
+    range: '0/1',
+    effect:
+      'Shades the terrain from smooth per-vertex normals (the displaced mesh\'s averaged facets) instead of the flat per-facet shading, at every subdivision level.',
+    notes: 'Enhanced features only: the renderer ignores the flag when Enhanced is off.',
+    script: [],
+    v4s: null,
+    default: 0,
+  },
 ];
 
 /** Read the catalog files from the repo. */

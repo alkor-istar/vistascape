@@ -229,6 +229,8 @@ export interface SceneSettings {
   frame_rate: number;
   /** Supersampling — Final-render supersampling factor: the image is rendered at width×factor by height×factor and box-downsampled back. 1 = off. */
   image_supersample: number;
+  /** Smooth shading — Shades the terrain from smooth per-vertex normals (the displaced mesh's averaged facets) instead of the flat per-facet shading, at every subdivision level. Enhanced features only: the renderer ignores the flag when Enhanced is off. */
+  smooth_shading: number;
 }
 
 /** The compiled-in default scene (docs/parameters.md "Conventions"). */
@@ -330,6 +332,7 @@ export const SCENE_DEFAULTS: SceneSettings = {
   pixel_dither: [100, 2],
   frame_rate: 15,
   image_supersample: 1,
+  smooth_shading: 0,
 };
 
 /** Runtime metadata for every setting (V4S fields, default). */
@@ -1003,6 +1006,12 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
     kind: 'setting',
     v4s: [],
     default: 1,
+  },
+  smooth_shading: {
+    id: 'smooth_shading',
+    kind: 'setting',
+    v4s: [],
+    default: 0,
   },
 };
 

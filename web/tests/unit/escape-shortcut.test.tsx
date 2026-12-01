@@ -157,7 +157,7 @@ describe('the App Escape shortcut', { timeout: 20000 }, () => {
     const user = userEvent.setup();
     // Open a section with enabled fields (the worker is absent in unit tests,
     // so the Creation controls are disabled).
-    await user.click(screen.getByRole('button', { name: 'Mountains' }));
+    await user.click(screen.getByRole('button', { name: 'Shading' }));
     const field = screen.getByRole('spinbutton', { name: 'Tree line' });
     await user.click(field);
     await user.keyboard('9{Escape}');

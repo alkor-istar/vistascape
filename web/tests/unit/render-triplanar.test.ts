@@ -364,12 +364,25 @@ describe('the triplanar shader path', () => {
   });
 
   it('keeps the Classic shading and noise varyings flat unless CONTINUOUS_LOD', () => {
-    // M11: the smooth shade normal and the interpolated noise are Enhanced only.
-    expect(TERRAIN_COLOR_FRAGMENT).toContain('#if MESH && CONTINUOUS_LOD\n  float leafWorld');
+    // M11: the interpolated noise is Enhanced only.
     expect(TERRAIN_COLOR_FRAGMENT).toContain('#if CONTINUOUS_LOD\nin float vNoise;');
     expect(TERRAIN_COLOR_FRAGMENT).toContain('#else\nflat in float vNoise;');
     expect(TERRAIN_VERTEX).toContain('#if CONTINUOUS_LOD\nout float vNoise;');
     expect(TERRAIN_VERTEX).toContain('#else\nflat out float vNoise;');
+  });
+
+  it('gates the smooth shade normal on the SMOOTH_SHADING define alone', () => {
+    // The scene's smooth_shading flag is the one switch between the two
+    // diffuse models: on, the adaptive mesh shades from its own displaced
+    // per-vertex smooth normals (aSmoothNormal, detailMesh.ts) and the coarse
+    // paths from the heightfield normal; off, the facet at every leaf size
+    // (no screen-size blend).
+    expect(TERRAIN_VERTEX).toContain('in vec3 aSmoothNormal;');
+    expect(TERRAIN_COLOR_FRAGMENT).toContain(
+      '#if SMOOTH_SHADING\n#if MESH\n  shadeNormal = normalize(vSmoothNormal);',
+    );
+    expect(TERRAIN_COLOR_FRAGMENT).toContain('#else\n  shadeNormal = normalize(vNormal);\n#endif');
+    expect(TERRAIN_COLOR_FRAGMENT).not.toContain('smoothMix');
   });
 
   it('keeps the planar world-space uv in the vertex stage (jitter included)', () => {

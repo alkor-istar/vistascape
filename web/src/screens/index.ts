@@ -102,11 +102,11 @@ export const screenDefinitions: Record<ScreenId, ScreenDefinition> = {
   },
   terrain: {
     id: 'terrain',
-    label: 'Mountains',
+    label: 'Shading',
     component: TerrainScreen,
     description:
-      'Fractal generator settings, terrain colours, cliffs, strata, vertical scale, sea level and landscape-size presets.',
-    guideAnchor: 'terrain',
+      'The 3D surface detail level with its two roughness gains, horizontal deformation and the Enhanced-only smooth shading, plus the altitude bands, the valley effect, cliffs and strata.',
+    guideAnchor: 'shading',
   },
   water: {
     id: 'water',
@@ -128,7 +128,7 @@ export const screenDefinitions: Record<ScreenId, ScreenDefinition> = {
     label: 'Texture',
     component: TextureScreen,
     description:
-      'Surface detail, large- and small-scale roughness, horizontal deformation, colour blending, Gouraud shading and the texture-map pickers.',
+      'Colour blending, Gouraud shading and the texture-map pickers for ground, water, tree, house and sky/sun/moon maps.',
     guideAnchor: 'texture',
   },
   manipulation: {
@@ -144,7 +144,7 @@ export const screenDefinitions: Record<ScreenId, ScreenDefinition> = {
     label: 'Creation',
     component: CreationScreen,
     description:
-      'Generate or regenerate the landscape from the fractal settings, and apply whole-grid operations such as stretch, smooth, erode and fractalize.',
+      'Generate or regenerate the landscape from the fractal settings, apply whole-grid operations such as stretch, smooth, erode and fractalize, and set the landscape size. The 3D surface detail group is on the Shading screen.',
     guideAnchor: 'creation',
   },
   placement: {

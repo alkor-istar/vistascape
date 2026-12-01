@@ -59,7 +59,8 @@ const SIZE_MODE_OPTIONS: readonly { value: LandscapeSizeMode; label: string }[] 
 
 /**
  * Creation screen: generate a fractal landscape and apply the two
- * generation-adjacent actions (Roughen, Stretch).
+ * generation-adjacent actions (Roughen, Stretch). The 3D surface detail group
+ * lives on the Shading screen.
  *
  * The stored seed is shown next to the field (docs/architecture.md rule 11) and the
  * grid's sha256 is displayed so the landscape can be compared with the R6

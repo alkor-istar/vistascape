@@ -27,8 +27,10 @@ import {
   DETAIL_VERTEX_FLOATS,
   buildDetailMesh,
   buildDetailMeshes,
+  detailMeshKey,
   packLeafWater,
   packSpecular,
+  smoothVertexNormals,
   unpackLeafWater,
   unpackSpecular,
   type DetailMeshInputs,
@@ -126,6 +128,8 @@ interface Options {
   sun?: [number, number, number];
   /** A custom (possibly folded) grid; defaults to a flat one. */
   grid?: TerrainGrid;
+  /** The scene's smooth-shading flag: emit displaced per-vertex normals. */
+  smoothShading?: boolean;
 }
 
 /** The builder's inputs over the whole grid, all noise knobs off by default. */
@@ -160,6 +164,7 @@ function inputs(options: Options = {}): DetailMeshInputs {
     chunks: [{ col0: 0, row0: 0, col1: cells, row1: cells }],
     maxTriangles: options.maxTriangles,
     rejectOverBudget: options.rejectOverBudget,
+    smoothShading: options.smoothShading,
   };
 }
 
@@ -827,5 +832,130 @@ describe('the per-triangle specular on a folded cell', () => {
       expect(unpackSpecular(value(v, 11))[0]).toBeCloseTo(expected2, 4);
     // The shadow magnitude stays one value over the quad.
     for (let v = 0; v < 6; v += 1) expect(unpackLeafWater(value(v, 9))[1]).toBe(0);
+  });
+});
+
+describe('smooth vertex normals (smooth shading)', () => {
+  /** One smooth normal per exact (x, y) position, asserting there is no seam. */
+  function normalsByPosition(mesh: ReturnType<typeof build>): Map<string, string> {
+    const out = new Map<string, string>();
+    for (let v = 0; v < mesh.count; v += 1) {
+      const at = v * DETAIL_VERTEX_FLOATS;
+      const key = `${mesh.vertices[at]!},${mesh.vertices[at + 1]!}`;
+      // Quantised to 1e-6: the copies of one grid point are bit-identical, so
+      // any difference here is a real seam, not rounding.
+      const normal = mesh
+        .smoothNormals!.subarray(v * 3, v * 3 + 3)
+        .map((value) => Math.round(value * 1e6))
+        .join(',');
+      const seen = out.get(key);
+      if (seen === undefined) out.set(key, normal);
+      else expect(seen).toBe(normal);
+    }
+    return out;
+  }
+
+  it('attaches the normals only when the flag is on, and keys on it', () => {
+    expect(build().smoothNormals).toBeUndefined();
+    const mesh = build({ smoothShading: true });
+    expect(mesh.smoothNormals).toHaveLength(mesh.count * 3);
+    // The flag is part of the mesh key, so a toggle rebuilds the mesh.
+    const base = inputs();
+    expect(detailMeshKey({ ...base, smoothShading: true })).not.toBe(
+      detailMeshKey({ ...base, smoothShading: false }),
+    );
+  });
+
+  it('smooths a flat, unsubdivided surface to the up normal', () => {
+    // Detail off (level 0): whole-cell leaves, no displacement — the smooth
+    // normal is the heightfield's (0, 0, 1), like the old coarse behaviour.
+    const mesh = build({ smoothShading: true, size: 32000, depthCap: 0 });
+    for (let v = 0; v < mesh.count; v += 1) {
+      expect(mesh.smoothNormals![v * 3]!).toBeCloseTo(0, 6);
+      expect(mesh.smoothNormals![v * 3 + 1]!).toBeCloseTo(0, 6);
+      expect(mesh.smoothNormals![v * 3 + 2]!).toBeCloseTo(1, 6);
+    }
+  });
+
+  it('follows the displaced surface, not the coarse heightfield', () => {
+    // A close camera subdivides a flat grid, so the split kicks displace the
+    // midpoints: the smooth normals must tilt with them (the in-shader
+    // heightfield normal would stay (0, 0, 1) and the relief would shade away).
+    const mesh = build({ smoothShading: true, camera: [0, -120, 0] });
+    expect(subdivs(mesh).size).toBeGreaterThan(1);
+    let tilted = 0;
+    for (let v = 0; v < mesh.count; v += 1) {
+      if (Math.abs(mesh.smoothNormals![v * 3]!) > 1e-4) tilted += 1;
+      if (Math.abs(mesh.smoothNormals![v * 3 + 1]!) > 1e-4) tilted += 1;
+    }
+    expect(tilted).toBeGreaterThan(0);
+  });
+
+  it('gives one normal per grid point across the leaves that share it', () => {
+    // A subdivided, kicked mesh: every position has a single smooth normal in
+    // all of its vertex copies (adjacent leaves compute identical positions,
+    // so the averaged facets meet exactly at the shared point — no seam).
+    const mesh = build({ smoothShading: true, cells: 8, camera: [0, -120, 0] });
+    expect(subdivs(mesh).size).toBeGreaterThan(1);
+    const positions = normalsByPosition(mesh);
+    expect(positions.size).toBeGreaterThan(0);
+    // Each group was averaged over every incident triangle: the vertex count
+    // (three per triangle) is far above the distinct grid points.
+    expect(mesh.count).toBeGreaterThan(positions.size);
+  });
+
+  it('is the facet average: a plane keeps one constant normal everywhere', () => {
+    // A planar slope (z = col·10) has one facet normal for every triangle, so
+    // the smooth normal equals it at every vertex — the average cannot invent
+    // a direction the surface does not have.
+    const grid = paddedGrid(9, 9, (col) => col * 10);
+    const mesh = build({ smoothShading: true, grid, size: 32000, depthCap: 0 });
+    const length = Math.hypot(-10 / 30, 0, 1);
+    for (let v = 0; v < mesh.count; v += 1) {
+      expect(mesh.smoothNormals![v * 3]!).toBeCloseTo(-10 / 30 / length, 6);
+      expect(mesh.smoothNormals![v * 3 + 1]!).toBeCloseTo(0, 6);
+      expect(mesh.smoothNormals![v * 3 + 2]!).toBeCloseTo(1 / length, 6);
+    }
+  });
+
+  it('works on the streaming batches and the standalone pass alike', () => {
+    // buildDetailMeshes flushes batches whose vertices are a view of the reused
+    // sink: the pass runs per batch and the result must not alias it.
+    const batches: ReturnType<typeof build>[] = [];
+    buildDetailMeshes(inputs({ smoothShading: true, cells: 16, maxTriangles: 60 }), (batch) => {
+      expect(batch.smoothNormals).toHaveLength(batch.count * 3);
+      batches.push(batch);
+    });
+    expect(batches.length).toBeGreaterThan(1);
+    for (const batch of batches) {
+      for (let v = 0; v < batch.count; v += 1) {
+        const x = batch.vertices[v * DETAIL_VERTEX_FLOATS]!;
+        const y = batch.vertices[v * DETAIL_VERTEX_FLOATS + 1]!;
+        const length = Math.hypot(
+          batch.smoothNormals![v * 3]!,
+          batch.smoothNormals![v * 3 + 1]!,
+          batch.smoothNormals![v * 3 + 2]!,
+        );
+        // Every normal is unit length, and the pass never wrote positions.
+        expect(length).toBeCloseTo(1, 5);
+        expect(Math.abs(x)).toBeLessThanOrEqual(30 * 16);
+        expect(Math.abs(y)).toBeLessThanOrEqual(30 * 16);
+      }
+    }
+    // The standalone pass over the same sink shape is pure: zeros in, up out.
+    const flat = new Float32Array(6 * DETAIL_VERTEX_FLOATS);
+    for (let t = 0; t < 2; t += 1) {
+      for (let k = 0; k < 3; k += 1) {
+        const at = (t * 3 + k) * DETAIL_VERTEX_FLOATS;
+        flat[at + 2] = 0;
+        flat[at + 6] = 0;
+        flat[at + 7] = 0;
+        flat[at + 8] = 1;
+      }
+    }
+    const normals = smoothVertexNormals(flat, 6);
+    for (let v = 0; v < 6; v += 1) {
+      expect(normals[v * 3 + 2]!).toBeCloseTo(1, 6);
+    }
   });
 });

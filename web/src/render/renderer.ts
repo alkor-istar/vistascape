@@ -1465,7 +1465,14 @@ export class Renderer {
     if (key !== this.previewDetailKey) return { state: 'idle', triangles: 0, finished: true };
     if (
       mesh.count === 0 ||
-      !gpu.previewDetailMesh.upload(mesh.vertices, mesh.count, key, mesh.maxBytes)
+      !gpu.previewDetailMesh.upload(
+        mesh.vertices,
+        mesh.count,
+        key,
+        mesh.maxBytes,
+        false,
+        mesh.smoothNormals,
+      )
     ) {
       this.previewDetailFailedKey = key;
       return { state: 'failed', triangles: 0, finished: true };
@@ -3352,12 +3359,21 @@ export class Renderer {
     const gl = this.gl;
     const { heights, mesh } = gpu;
     const coloured = scene.maps !== null;
-    // Enhanced `continuousLod` also selects the smooth per-point irregularity
-    // field of the detail mesh (and the fragment shader's smooth diffuse
-    // normal); Classic keeps the per-leaf value.
+    // Enhanced `continuousLod` selects the smooth per-point irregularity
+    // field of the detail mesh; Classic keeps the per-leaf value. (The smooth
+    // *diffuse* normal is a separate scene setting — smooth_shading — compiled
+    // as the SMOOTH_SHADING define below.)
     const smoothNoise = (
       request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced')
     ).continuousLod;
+    // The scene's smooth-shading flag (settings.smooth_shading) ANDs into the
+    // feature define below: the shader's SMOOTH_SHADING branch only compiles
+    // when the Enhanced feature is resolved *and* the scene asks for it, so
+    // Classic and an Enhanced flag-off render keep the faceted shade exactly.
+    const smoothShading =
+      scene.document.settings.smooth_shading !== 0 &&
+      (request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced'))
+        .smoothShading;
     // Final renders draw the renderer's adaptive quadtree (`detailMesh.ts`);
     // the preview draws its own bounded copy of it (`previewDetail.ts`)
     // once one is uploaded for exactly this camera and frame, and the shared
@@ -3397,6 +3413,7 @@ export class Renderer {
           depthCap: knobs.depthCap,
           maxTriangles: DEFAULT_PREVIEW_DETAIL_TRIANGLE_BUDGET,
           smoothNoise,
+          smoothShading,
         });
         this.previewDetailInputs = inputs;
         this.previewDetailKey = detailMeshKey(inputs, 'preview');
@@ -3416,14 +3433,18 @@ export class Renderer {
     // render whose detail mesh cannot be drawn (an upload the driver refused)
     // calls this again without `MESH` and draws those chunks coarse.
     const setupProgram = (meshDefine: boolean): Program => {
+      const defines = programDefines(request, {
+        CLASSIC: (request.mode ?? 'classic') === 'classic',
+        MESH: meshDefine,
+      });
+      // `featureDefines` emits the app-level flag; the scene's setting wins
+      // here (see `smoothShading` above).
+      defines.SMOOTH_SHADING = smoothShading;
       const program = gpu.programs.get(
         coloured ? 'terrain-color' : 'terrain',
         TERRAIN_VERTEX,
         coloured ? TERRAIN_COLOR_FRAGMENT : TERRAIN_FRAGMENT,
-        programDefines(request, {
-          CLASSIC: (request.mode ?? 'classic') === 'classic',
-          MESH: meshDefine,
-        }),
+        defines,
       );
       program.use();
       gl.enable(gl.DEPTH_TEST);
@@ -3710,6 +3731,7 @@ export class Renderer {
         request.tile ?? null,
         planes,
         smoothNoise,
+        smoothShading,
       );
       if (missed.length === 0) {
         gl.bindVertexArray(null);
@@ -3995,6 +4017,7 @@ export class Renderer {
     tile: RenderTile | null,
     planes: Float32Array,
     smoothNoise: boolean,
+    smoothShading: boolean,
   ): readonly number[] {
     const grid = this.grid;
     if (!grid) return [];
@@ -4008,6 +4031,7 @@ export class Renderer {
     const inputs = this.detailInputs(grid, scene, maxdim, planes, {
       clipPlanes: tile ? planes : null,
       smoothNoise,
+      smoothShading,
     });
     const key = detailMeshKey(inputs, scope);
     if (gpu.detailMesh.key !== key) {
@@ -4022,7 +4046,16 @@ export class Renderer {
         // tile orphans the storage per batch, or an earlier batch's queued
         // draw would read the last batch's vertices (see `upload`'s
         // `orphan`).
-        if (!gpu.detailMesh.upload(batch.vertices, batch.count, key, batch.maxBytes, batches > 1)) {
+        if (
+          !gpu.detailMesh.upload(
+            batch.vertices,
+            batch.count,
+            key,
+            batch.maxBytes,
+            batches > 1,
+            batch.smoothNormals,
+          )
+        ) {
           failed = true;
           return;
         }
@@ -4078,6 +4111,7 @@ export class Renderer {
       maxTriangles?: number;
       clipPlanes?: Float32Array | null;
       smoothNoise?: boolean;
+      smoothShading?: boolean;
     } = {},
   ): DetailMeshKeyInputs {
     const settings = scene.document.settings;
@@ -4130,6 +4164,7 @@ export class Renderer {
       dither: settings.dither,
       irregularity: settings.lighting_roughness,
       smoothNoise: overrides.smoothNoise === true,
+      smoothShading: overrides.smoothShading === true,
       slotRoughness,
       zoneLines: {
         minElev: Math.trunc(scene.zoneRange[0] * scene.verticalScale),

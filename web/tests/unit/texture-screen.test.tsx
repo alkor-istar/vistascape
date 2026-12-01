@@ -1,8 +1,8 @@
 /**
  * Texture screen and its five texture-map dialogs (M8 step 7) against
- * docs/user-guide.md and docs/architecture.md rules 1–6: the level
- * with its derived subdivision values, the roughness gains, horizontal
- * deformation, Blend and Gouraud, and the slot map each dialog writes.
+ * docs/user-guide.md and docs/architecture.md rules 1–6: Blend and
+ * Gouraud, and the slot map each dialog writes. The 3D surface detail
+ * controls are tested on the Creation screen (terrain-screens.test.tsx).
  *
  * The slot helpers are pure, so those cases need no store; the dialog cases
  * drive the real screen against the app store with the install listing (fetch)
@@ -30,7 +30,6 @@ import {
 } from '@/screens/texture/textureSlots';
 import { bundledTexture } from '@/scene/bundledAssets';
 import { createDefaultDocument, type TextureRef } from '@/scene/document';
-import { textureDetail } from '@/scene/derived';
 import { useSceneStore } from '@/scene/store';
 import { useUiStore } from '@/scene/uiState';
 
@@ -142,49 +141,10 @@ describe('texture slot map (render/textures.md rule 2)', () => {
 });
 
 describe('Texture screen controls (features/texture.md)', () => {
-  it('writes the level and the size/depth it derives, keeping the mode', async () => {
+  it('toggles Blend colors and Gouraud coloring', async () => {
     const user = userEvent.setup();
     renderWithTheme(<TextureScreen />);
 
-    await user.click(screen.getByLabelText('3D surface detail'));
-    await user.click(screen.getByRole('option', { name: 'High' }));
-
-    expect(settings().texture_mode_level).toEqual([1, 3]);
-    expect(settings().fractal_texture_size).toBe(textureDetail(3)[0]);
-    expect(settings().fractal_texture_depth).toBe(textureDetail(3)[1]);
-    expect(textureDetail(3)).toEqual([10, 8]);
-
-    await user.click(screen.getByLabelText('3D surface detail'));
-    await user.click(screen.getByRole('option', { name: 'Off' }));
-    expect(settings().texture_mode_level).toEqual([1, 0]);
-    expect(settings().fractal_texture_size).toBe(32000);
-    expect(settings().fractal_texture_depth).toBe(0);
-  });
-
-  it('writes the two roughness gains', async () => {
-    const user = userEvent.setup();
-    renderWithTheme(<TextureScreen />);
-
-    const large = screen.getByLabelText('Large scale roughness');
-    expect(large).toHaveValue(100);
-    await user.clear(large);
-    await user.type(large, '120{Enter}');
-
-    const small = screen.getByLabelText('Small scale roughness');
-    expect(small).toHaveValue(50);
-    await user.clear(small);
-    await user.type(small, '70{Enter}');
-
-    expect(settings().texture_large_roughness).toBe(120);
-    expect(settings().texture_small_roughness).toBe(70);
-  });
-
-  it('toggles horizontal deformation, Blend colors and Gouraud coloring', async () => {
-    const user = userEvent.setup();
-    renderWithTheme(<TextureScreen />);
-
-    await user.click(within(fieldOf('Horizontal deformation')).getByRole('checkbox'));
-    expect(settings().horizontal_deformation).toBe(0);
     await user.click(within(fieldOf('Blend colors')).getByRole('checkbox'));
     expect(settings().blend).toBe(0);
     await user.click(within(fieldOf('Gouraud coloring')).getByRole('checkbox'));

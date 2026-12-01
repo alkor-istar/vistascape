@@ -2,7 +2,8 @@
  * File ▸ Settings… — app-level feature switches.
  *
  * Experimental gates the OhMyGod landscape tier (hidden by default); Enhanced
- * is reserved for the Enhanced feature set and changes no UI yet.
+ * unlocks the Enhanced feature set, whose first visible option is the smooth
+ * shading toggle on the Shading screen's 3D surface detail group.
  */
 import { act, cleanup, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -86,9 +87,10 @@ describe('Settings dialog', () => {
     expect(getFeatureSettings()).toEqual({ experimental: true, enhanced: true });
   });
 
-  it('lists no enhanced options yet', () => {
+  it('describes what Enhanced unlocks, including the smooth shading toggle', () => {
     renderWithTheme(<SettingsDialog open onClose={() => undefined} />);
-    expect(screen.getByText(/No enhanced options exist yet/)).toBeInTheDocument();
+    expect(screen.getByText(/Unlocks the Enhanced feature set/)).toBeInTheDocument();
+    expect(screen.getByText(/smooth shading toggle/)).toBeInTheDocument();
   });
 });
 

@@ -16,7 +16,7 @@ quality, window and help commands.
 2. The **Topo** panel shows the elevation grid from above, with the camera
    marker and the view wedge. The **3D view** shows the current camera.
 3. The screen panel is one scrolling page per group. The groups are **Terrain**
-   (Creation, Manipulation, Mountains, Water), **Landscape** (Tree, Texture,
+   (Creation, Manipulation, Shading, Water), **Landscape** (Tree, Texture,
    Light, Sky, Objects) and **Render** (Camera, Image, Path, Animation); the
    screens inside a group are stacked as collapsible sections.
 4. Press **Render** (bottom of the topo panel or the Render screen) to produce
@@ -49,8 +49,9 @@ not saved in a scene file or recorded in undo history.
 - **Experimental** reveals unfinished options that may be slow or use a lot of
   memory. Today it adds the **OhMyGod 4098²** landscape size on the Creation
   screen; with the switch off, that tier is hidden.
-- **Enhanced** reserves the Enhanced feature set. No enhanced options exist
-  yet, so it currently changes nothing.
+- **Enhanced** unlocks the Enhanced feature set (tone mapping, continuous LOD,
+  shadows and more). The **Smooth shading** toggle at the top of the Shading
+  screen's 3D surface detail group appears only while this is on.
 
 The legacy formats are read and written for interoperability. See
 [compatibility.md](compatibility.md) and the format specifications under
@@ -141,17 +142,19 @@ also affect the final render, not just the preview.
 
 ## Landscape screens
 
-### Terrain
+### Shading
 
-Chooses the fractal generator settings (random seed, fractal dimension,
-divisor, island mode, valley effect), the terrain colours (snow line, tree
-line), cliffs and strata, and the vertical scale and sea level. The vertical
-scale and sea level are non-destructive document parameters: the stored grid
-stays unchanged and the export bakes the same result a legacy renderer would
-write.
+The **3D surface detail** group comes first: the subdivision level
+(off/low/medium/high/ultra, which also drives the subdivision size and depth),
+the two roughness gains and horizontal deformation. With **Enhanced** enabled,
+it also shows **Smooth shading**: the terrain shades from the smooth heightfield
+normal instead of the flat facets, so the coarse 30 m surface stops banding
+while the detail mesh keeps its geometry.
 
-The screen also has the landscape-size presets and the **Enlarge**/**Shrink**
-operations. Resizing changes the cell spacing as well as the dimensions.
+Below it, the tree and snow lines, the boundary roughness, the valley effect,
+the cliffs and their strata (with the stacking direction) and the ground and
+cliff colour editors. The tree and snow lines are noisy bands; boundary
+roughness jitters each cell's effective elevation.
 
 ### Water
 
@@ -169,11 +172,9 @@ houses can also be placed on the map.
 
 ### Texture
 
-Controls 3D surface detail (off/low/medium/high/ultra), large- and small-scale
-roughness, horizontal deformation, colour blending and Gouraud shading. It also
-opens the texture-map pickers for ground, water, tree, house and sky/sun/moon
-maps. Each ground and water texture has a **Deformation** value (the UV jitter
-amplitude).
+Controls colour blending and Gouraud shading, and opens the texture-map pickers
+for ground, water, tree, house and sky/sun/moon maps. Each ground and water
+texture has a **Deformation** value (the UV jitter amplitude).
 
 The bundled texture library is available from the pickers. A `.V4S` scene may
 also embed its textures; **Save image…** writes a slot's texture back out as
@@ -185,7 +186,9 @@ PNG (Shift-click writes Targa).
 
 Generates or regenerates the landscape from the fractal settings and applies
 whole-grid operations such as stretch, smooth, erode, fractalize and the
-lake/river tools. Generation uses the current terrain parameters.
+lake/river tools. Generation uses the current terrain parameters. The
+landscape-size presets also live here, and resizing changes the cell spacing as
+well as the dimensions. The 3D surface detail group is on the Shading screen.
 
 ### Manipulation
 

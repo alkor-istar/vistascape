@@ -474,6 +474,10 @@ export class DetailMeshBuffer {
 
   private readonly gl: WebGL2RenderingContext;
   private buffer: VertexBuffer | null = null;
+  /** The per-vertex smooth normals (`aSmoothNormal`), smooth-shading builds only. */
+  private normals: VertexBuffer | null = null;
+  /** Byte size of the allocated normals buffer, 0 when there is none. */
+  private normalsCapacity = 0;
   private vertexArray: VertexArray | null = null;
   /** The program the VAO's attribute locations were bound for. */
   private vaoProgram = '';
@@ -508,6 +512,7 @@ export class DetailMeshBuffer {
     key: string,
     limitBytes = DETAIL_BUFFER_LIMIT_BYTES,
     orphan = false,
+    smoothNormals?: Float32Array,
   ): boolean {
     const gl = this.gl;
     const drawCount = Math.min(count, Math.floor(vertices.byteLength / DETAIL_VERTEX_BYTES));
@@ -534,6 +539,7 @@ export class DetailMeshBuffer {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices.subarray(0, drawCount * DETAIL_VERTEX_FLOATS));
       this.count = drawCount;
       this.triangles = Math.floor(drawCount / 3);
+      this.uploadNormals(smoothNormals, drawCount, orphan);
       return true;
     }
     this.discardBuffer();
@@ -565,7 +571,41 @@ export class DetailMeshBuffer {
     this.capacity = bytes;
     this.count = drawCount;
     this.triangles = Math.floor(drawCount / 3);
+    this.uploadNormals(smoothNormals, drawCount, orphan);
     return true;
+  }
+
+  /**
+   * The per-vertex smooth normals (`DetailMesh.smoothNormals`), uploaded
+   * beside the mesh and bound as `aSmoothNormal` — present only in
+   * smooth-shading builds. The allocation follows the main buffer's
+   * discipline: reuse while it fits (orphaning the storage when the draw is
+   * streamed), recreate when it must grow; a mesh without normals (the flag
+   * off) drops the buffer so no stale attribute stays bound.
+   */
+  private uploadNormals(
+    smoothNormals: Float32Array | undefined,
+    count: number,
+    orphan: boolean,
+  ): void {
+    const gl = this.gl;
+    if (!smoothNormals || smoothNormals.length < count * 3) {
+      this.normals?.dispose();
+      this.normals = null;
+      this.normalsCapacity = 0;
+      return;
+    }
+    const data = smoothNormals.subarray(0, count * 3);
+    const bytes = data.byteLength;
+    if (this.normals && bytes <= this.normalsCapacity) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.normals.buffer);
+      if (orphan) gl.bufferData(gl.ARRAY_BUFFER, this.normalsCapacity, gl.STREAM_DRAW);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+      return;
+    }
+    this.normals?.dispose();
+    this.normals = new VertexBuffer(gl, data, gl.DYNAMIC_DRAW);
+    this.normalsCapacity = bytes;
   }
 
   /** Forget the mesh's bindings and counts, keeping any allocated buffer. */
@@ -600,6 +640,12 @@ export class DetailMeshBuffer {
         if (location >= 0)
           array.attribute(location, this.buffer, size, DETAIL_VERTEX_BYTES, offset);
       }
+      // The smooth-shading variant's `aSmoothNormal` lives in its own buffer;
+      // the attribute exists only in programs compiled with SMOOTH_SHADING.
+      if (this.normals) {
+        const location = program.attribute('aSmoothNormal');
+        if (location >= 0) array.attribute(location, this.normals, 3, 12, 0);
+      }
       this.vertexArray = array;
     }
     this.vertexArray.bind();
@@ -617,6 +663,9 @@ export class DetailMeshBuffer {
   dispose(): void {
     this.clearMesh();
     this.discardBuffer();
+    this.normals?.dispose();
+    this.normals = null;
+    this.normalsCapacity = 0;
     this.key = '';
   }
 }

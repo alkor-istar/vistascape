@@ -27,6 +27,7 @@ export type EnhancedFeatureId =
   | 'waterReflection'
   | 'cloudDetail'
   | 'continuousLod'
+  | 'smoothShading'
   | 'nonDestructiveStretch'
   | 'poissonTrees'
   | 'starCatalogue';
@@ -47,6 +48,7 @@ export const DEFAULT_ENHANCED_FEATURES: Readonly<FeatureFlags> = Object.freeze({
   waterReflection: true,
   cloudDetail: true,
   continuousLod: true,
+  smoothShading: true,
   nonDestructiveStretch: true,
   poissonTrees: true,
   starCatalogue: true,
@@ -62,6 +64,7 @@ const FEATURE_DEFINE_NAMES: Record<EnhancedFeatureId, string> = {
   waterReflection: 'WATER_REFLECTION',
   cloudDetail: 'CLOUD_DETAIL',
   continuousLod: 'CONTINUOUS_LOD',
+  smoothShading: 'SMOOTH_SHADING',
   nonDestructiveStretch: 'NONDESTRUCTIVE_STRETCH',
   poissonTrees: 'POISSON_TREES',
   starCatalogue: 'STAR_CATALOGUE',

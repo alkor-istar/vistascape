@@ -2,8 +2,10 @@ import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { DEFAULT_FEATURE_SETTINGS, setFeatureSettings } from '@/app/featureSettings';
 import { CreationScreen } from '@/screens/CreationScreen';
 import { ManipulationScreen } from '@/screens/ManipulationScreen';
+import { TerrainScreen } from '@/screens/TerrainScreen';
 import {
   getTerrainRuntime,
   resetTerrainRuntime,
@@ -11,6 +13,7 @@ import {
   whenTerrainSettled,
 } from '@/scene/terrainRuntime';
 import { createDefaultDocument, type V4sImport } from '@/scene/document';
+import { textureDetail } from '@/scene/derived';
 import { useSceneStore } from '@/scene/store';
 import { resetTerrainBrush } from '@/scene/terrainBrush';
 import { useUiStore } from '@/scene/uiState';
@@ -51,6 +54,7 @@ afterEach(() => {
   resetTerrainRuntime();
   resetTerrainBrush();
   useUiStore.setState({ placement: 'none', pathTool: 'none', brush: 'none' });
+  setFeatureSettings(DEFAULT_FEATURE_SETTINGS);
 });
 
 describe('Creation screen', () => {
@@ -191,6 +195,86 @@ describe('Creation screen', () => {
     await whenTerrainSettled();
     expect(getTerrainRuntime().edits.at(-1)).toMatchObject({ kind: 'stretch', divisor: 4 });
     expect(screen.queryByTestId('stretch-preview-note')).toBeNull();
+  });
+});
+
+describe('Shading screen surface detail', () => {
+  const settings = () => useSceneStore.getState().document.settings;
+
+  it('opens the panel with the 3D surface detail group', () => {
+    renderWithTheme(<TerrainScreen />);
+
+    const detail = screen.getByLabelText('3D surface detail');
+    const treeLine = screen.getByLabelText('Tree line');
+    // The surface detail controls come before the altitude bands.
+    expect(detail.compareDocumentPosition(treeLine) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(4);
+  });
+
+  it('writes the level and the size/depth it derives, keeping the mode', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<TerrainScreen />);
+
+    await user.click(screen.getByLabelText('3D surface detail'));
+    await user.click(screen.getByRole('option', { name: 'High' }));
+
+    expect(settings().texture_mode_level).toEqual([1, 3]);
+    expect(settings().fractal_texture_size).toBe(textureDetail(3)[0]);
+    expect(settings().fractal_texture_depth).toBe(textureDetail(3)[1]);
+    expect(textureDetail(3)).toEqual([10, 8]);
+
+    await user.click(screen.getByLabelText('3D surface detail'));
+    await user.click(screen.getByRole('option', { name: 'Off' }));
+    expect(settings().texture_mode_level).toEqual([1, 0]);
+    expect(settings().fractal_texture_size).toBe(32000);
+    expect(settings().fractal_texture_depth).toBe(0);
+  });
+
+  it('writes the two roughness gains and horizontal deformation', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<TerrainScreen />);
+
+    const large = screen.getByLabelText('Large scale roughness');
+    expect(large).toHaveValue(100);
+    await user.clear(large);
+    await user.type(large, '120{Enter}');
+
+    const small = screen.getByLabelText('Small scale roughness');
+    expect(small).toHaveValue(50);
+    await user.clear(small);
+    await user.type(small, '70{Enter}');
+
+    expect(settings().texture_large_roughness).toBe(120);
+    expect(settings().texture_small_roughness).toBe(70);
+
+    const deformation = screen.getByRole('checkbox', { name: 'Horizontal deformation' });
+    expect(settings().horizontal_deformation).toBe(1);
+    await user.click(deformation);
+    expect(settings().horizontal_deformation).toBe(0);
+  });
+
+  it('shows the smooth shading toggle only with Enhanced on, and it is one undo step', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<TerrainScreen />);
+
+    // The toggle is an Enhanced feature (File ▸ Settings…): hidden by default.
+    expect(screen.queryByRole('checkbox', { name: 'Smooth shading' })).toBeNull();
+
+    act(() => setFeatureSettings({ enhanced: true }));
+    const smooth = screen.getByRole('checkbox', { name: 'Smooth shading' });
+    expect(smooth).not.toBeChecked();
+
+    await user.click(smooth);
+    expect(settings().smooth_shading).toBe(1);
+    expect(screen.getByRole('checkbox', { name: 'Smooth shading' })).toBeChecked();
+
+    // One undo step, like every settings write on the screen.
+    useSceneStore.getState().undo();
+    expect(settings().smooth_shading).toBe(0);
+
+    // Turning the switch off hides the toggle again; the flag stays in the
+    // document (the renderer ignores it outside the Enhanced feature set).
+    act(() => setFeatureSettings({ enhanced: false }));
+    expect(screen.queryByRole('checkbox', { name: 'Smooth shading' })).toBeNull();
   });
 });
 

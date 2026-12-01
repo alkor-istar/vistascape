@@ -1,15 +1,27 @@
 /**
- * Terrain screen (docs/user-guide.md): tree/snow line, boundary
+ * Shading screen (docs/user-guide.md): the 3D surface detail group (the
+ * subdivision level with its two roughness gains, horizontal deformation and
+ * the Enhanced-only smooth shading flag), then the tree/snow line, boundary
  * roughness, the valley term, cliffs and stratified cliffs, and the stacking
  * direction picker.
  *
  * The colour map is recomputed when any of these change (`scene/colorMaps.ts`);
  * the strata direction is stored as the unit vector the renderer saves
  * (`strata_dir = (−cos D·sin A, cos D·cos A, sin D)`).
+ *
+ * The surface detail level must never store its derived values as if they were
+ * independent: a level pick writes the level *and* `FrTextureSize`/
+ * `FrTextureDepth` (docs/architecture.md rule 6); those two are the terrain
+ * quadtree's stop criteria (rule 7), so a level change rewrites them and a
+ * script that sets them afterwards wins. The mode half of
+ * `texture_mode_level` is kept as stored: the renderer never reads it, but the
+ * file and the scripts do.
  */
 import { useState } from 'react';
 
-import { Button, Field, NumberField, PolarPicker, Stack, Toggle } from '@/app/ui';
+import { useFeatureSettings } from '@/app/featureSettings';
+import { Button, Field, NumberField, PolarPicker, SelectField, Stack, Toggle } from '@/app/ui';
+import { textureDetail } from '@/scene/derived';
 import { selectSettings, useSceneStore } from '@/scene/store';
 import { useUiStore } from '@/scene/uiState';
 
@@ -17,8 +29,18 @@ import { ColourEditorDialog } from './colours/ColourEditorDialog';
 import { FlagToggle, Group, GroupTitle, Note, Row, applySettings as apply } from './shared';
 import { strataAngles, strataVector } from './terrain/strataDirection';
 
+/** The renderer's four buttons plus Ultra (Quality menu / script only). */
+const TEXTURE_LEVELS = [
+  { value: 0, label: 'Off' },
+  { value: 1, label: 'Low' },
+  { value: 2, label: 'Medium' },
+  { value: 3, label: 'High' },
+  { value: 4, label: 'Ultra' },
+] as const;
+
 export function TerrainScreen() {
   const settings = useSceneStore(selectSettings);
+  const features = useFeatureSettings();
   const placement = useUiStore((state) => state.placement);
   const togglePlacement = useUiStore((state) => state.togglePlacement);
   const [coloursOpen, setColoursOpen] = useState(false);
@@ -30,9 +52,87 @@ export function TerrainScreen() {
     setColoursOpen(true);
   };
 
+  /**
+   * Writes the level, then the size/depth it derives (docs/architecture.md
+   * rule 6), keeping the mode half of `texture_mode_level` as stored.
+   */
+  const setDetailLevel = (level: number): void => {
+    const [size, depth] = textureDetail(level);
+    apply({
+      texture_mode_level: [settings.texture_mode_level[0], level],
+      fractal_texture_size: size,
+      fractal_texture_depth: depth,
+    });
+  };
+
   return (
     <>
       <Stack gap={8}>
+        <Group>
+          <GroupTitle>3D surface detail</GroupTitle>
+          <Field
+            label="3D surface detail"
+            help="Fractal surface detail level. It also sets the terrain subdivision size and depth (Off 32000/0, Low 20/4, Medium 15/6, High 10/8, Ultra 7/8); the altitude/shade mode is stored but never used."
+          >
+            <SelectField
+              value={settings.texture_mode_level[1]}
+              options={TEXTURE_LEVELS}
+              ariaLabel="3D surface detail"
+              onChange={setDetailLevel}
+            />
+          </Field>
+          <Row>
+            <Field
+              label="Large scale roughness"
+              help="Gain of the surface-detail noise at the coarsest subdivision depth (default 100)."
+            >
+              <NumberField
+                value={settings.texture_large_roughness}
+                step={1}
+                ariaLabel="Large scale roughness"
+                onChange={(value) => apply({ texture_large_roughness: Math.round(value) })}
+              />
+            </Field>
+            <Field
+              label="Small scale roughness"
+              help="Gain of the surface-detail noise at the finest subdivision depth (default 50)."
+            >
+              <NumberField
+                value={settings.texture_small_roughness}
+                step={1}
+                ariaLabel="Small scale roughness"
+                onChange={(value) => apply({ texture_small_roughness: Math.round(value) })}
+              />
+            </Field>
+          </Row>
+          <Field
+            label="Horizontal deformation"
+            help="Jitter the grid vertices sideways, so the mesh breaks into irregular triangles. Unrelated to a texture's Deformation."
+          >
+            <FlagToggle
+              value={settings.horizontal_deformation}
+              ariaLabel="Horizontal deformation"
+              onChange={(horizontal_deformation) => apply({ horizontal_deformation })}
+            />
+          </Field>
+          {/* Enhanced-only (File ▸ Settings…): shades from the smooth
+              heightfield normal instead of the flat facet normals. The
+              renderer also ignores the flag whenever Enhanced is off, so
+              Classic and shared scenes are unchanged. */}
+          {features.enhanced ? (
+            <Field
+              label="Smooth shading"
+              help="Shade the terrain from smooth per-vertex normals instead of the flat per-triangle facets: the coarse 30 m surface loses its banding and the detail mesh keeps its displaced relief. Enhanced features only."
+            >
+              <FlagToggle
+                value={settings.smooth_shading}
+                ariaLabel="Smooth shading"
+                onChange={(smooth_shading) => apply({ smooth_shading })}
+              />
+            </Field>
+          ) : null}
+        </Group>
+
         <Note>
           Colours by altitude and slope. The tree and snow lines are noisy bands: boundary roughness
           jitters each cell&apos;s effective elevation by up to ±253 m at the default.

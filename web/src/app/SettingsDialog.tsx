@@ -72,8 +72,9 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
             label="Enable enhanced features"
           />
           <Note>
-            Reserves the Enhanced feature set. No enhanced options exist yet, so turning this on
-            changes nothing for now.
+            Unlocks the Enhanced feature set (tone mapping, continuous LOD, shadows and more). The
+            smooth shading toggle on the Shading screen's 3D surface detail group appears only while
+            this is on.
           </Note>
         </Section>
       </div>

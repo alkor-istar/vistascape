@@ -320,6 +320,14 @@ export interface DetailMeshInputs {
    */
   smoothNoise?: boolean;
   /**
+   * Enhanced only (the scene's `smooth_shading` flag): emit per-vertex smooth
+   * normals of the *displaced* mesh (`smoothNormals`, one vec3 per vertex —
+   * the average of the incident leaf facets, kicks and jitter included), so
+   * smooth shading shades the subdivided surface instead of the coarse
+   * heightfield. Omitted/false keeps the 12-float vertex layout alone.
+   */
+  smoothShading?: boolean;
+  /**
    * The zone picker's inputs, for the canonical per-slot elevation table
    * (, `zoneElevationTable`). Omitted falls back to the real
    * elevation for every corner.
@@ -404,6 +412,7 @@ export const DETAIL_MESH_KEY_RULES: {
   slotRoughness: 'value',
   irregularity: 'value',
   smoothNoise: 'value',
+  smoothShading: 'value',
   zoneLines: 'value',
   valley: 'value',
   camera: 'value',
@@ -485,6 +494,18 @@ export interface DetailMesh {
   truncated?: boolean;
   /** The unavoidable floor: two triangles per candidate cell. */
   floorTriangles?: number;
+  /**
+   * Per-vertex smooth normals of the **displaced** mesh (x, y, z per vertex,
+   * normalized): the average of the facet normals of every triangle incident
+   * to the vertex's grid point, kicks and jitter included. Present only when
+   * the build ran with `smoothShading`; the renderer uploads it beside
+   * `vertices` and the shader's `SMOOTH_SHADING` branch shades from it. This
+   * is what makes smooth shading follow the subdivided surface — the
+   * in-shader heightfield normal misses the subdivision kicks entirely (and
+   * its central difference flattens by the subdivision factor), which reads as
+   * "the shadows disappear" on detail scenes.
+   */
+  smoothNormals?: Float32Array;
 }
 
 /**
@@ -638,6 +659,89 @@ class VertexSink {
   reset(): void {
     this.length = 0;
   }
+}
+
+/**
+ * The smooth (Gouraud) normals of the **displaced** detail mesh: one normal
+ * per emitted vertex, the average of the facet normals of every triangle
+ * incident to the vertex's grid point.
+ *
+ * The sink is a triangle list with duplicated vertices, but a grid point
+ * shared by adjacent leaves is emitted with bit-identical x/y floats (the same
+ * deterministic kicks and jitter), so the pass groups the vertices by their
+ * exact f32 x/y bits — no other mesh state is needed. Each triangle's facet
+ * normal is already in the layout (slots 6..8, flat across its three
+ * vertices), so the accumulation is six adds per triangle and the result
+ * survives the sink's reuse (the output is its own array).
+ */
+export function smoothVertexNormals(vertices: Float32Array, count: number): Float32Array {
+  const out = new Float32Array(count * 3);
+  if (count === 0) return out;
+  // f32(x/y) bits as exact group keys, nested so each lookup is two number-keyed
+  // Map gets. The accumulator is a doubling Float64Array of [nx, ny, nz] rows.
+  const scratch = new ArrayBuffer(4);
+  const scratchF32 = new Float32Array(scratch);
+  const scratchU32 = new Uint32Array(scratch);
+  const bits = (value: number): number => {
+    scratchF32[0] = value;
+    return scratchU32[0]!;
+  };
+  const groups = new Map<number, Map<number, number>>();
+  const owner = new Int32Array(count);
+  let accCount = 0;
+  let acc = new Float64Array(64 * 3);
+  for (let v = 0; v < count; v += 1) {
+    const at = v * DETAIL_VERTEX_FLOATS;
+    const xb = bits(vertices[at]!);
+    const yb = bits(vertices[at + 1]!);
+    let byX = groups.get(xb);
+    if (byX === undefined) {
+      byX = new Map();
+      groups.set(xb, byX);
+    }
+    let group = byX.get(yb);
+    if (group === undefined) {
+      if ((accCount + 1) * 3 > acc.length) {
+        const next = new Float64Array(acc.length * 2);
+        next.set(acc);
+        acc = next;
+      }
+      group = accCount * 3;
+      byX.set(yb, group);
+      accCount += 1;
+    }
+    owner[v] = group;
+  }
+  // Every triangle adds its own facet normal to its three corners' groups.
+  for (let v = 0; v < count; v += 3) {
+    const at = v * DETAIL_VERTEX_FLOATS;
+    const nx = vertices[at + 6]!;
+    const ny = vertices[at + 7]!;
+    const nz = vertices[at + 8]!;
+    for (let k = 0; k < 3; k += 1) {
+      const g = owner[v + k]!;
+      acc[g] = (acc[g] ?? 0) + nx;
+      acc[g + 1] = (acc[g + 1] ?? 0) + ny;
+      acc[g + 2] = (acc[g + 2] ?? 0) + nz;
+    }
+  }
+  for (let v = 0; v < count; v += 1) {
+    const g = owner[v]!;
+    const nx = acc[g]!;
+    const ny = acc[g + 1]!;
+    const nz = acc[g + 2]!;
+    const length = Math.hypot(nx, ny, nz);
+    if (length === 0) {
+      out[v * 3] = 0;
+      out[v * 3 + 1] = 0;
+      out[v * 3 + 2] = 1;
+    } else {
+      out[v * 3] = nx / length;
+      out[v * 3 + 1] = ny / length;
+      out[v * 3 + 2] = nz / length;
+    }
+  }
+  return out;
 }
 
 /** A growable list of `[col, row]` cells, flattened. */
@@ -1856,12 +1960,16 @@ export function buildDetailMesh(inputs: DetailMeshInputs): DetailMesh {
     buildCell(tree, cells.col(index), cells.row(index), limit);
   }
 
+  const vertices = tree.sink.finish();
   return {
-    vertices: tree.sink.finish(),
+    vertices,
     count: tree.sink.length,
     maxBytes: budget * 3 * DETAIL_VERTEX_BYTES,
     floorTriangles,
     truncated: tree.truncated,
+    ...(inputs.smoothShading
+      ? { smoothNormals: smoothVertexNormals(vertices, tree.sink.length) }
+      : {}),
   };
 }
 
@@ -1906,11 +2014,15 @@ export function buildDetailMeshes(
   const maxBytes = Math.max(budget, maxCellTriangles) * 3 * DETAIL_VERTEX_BYTES;
   const flush = (): void => {
     if (tree.triangles === 0) return;
+    const vertices = tree.sink.view();
     onMesh({
-      vertices: tree.sink.view(),
+      vertices,
       count: tree.sink.length,
       maxBytes,
       floorTriangles,
+      ...(inputs.smoothShading
+        ? { smoothNormals: smoothVertexNormals(vertices, tree.sink.length) }
+        : {}),
     });
     tree.sink.reset();
     tree.triangles = 0;

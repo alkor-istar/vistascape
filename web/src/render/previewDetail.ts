@@ -41,6 +41,7 @@ import {
   CellList,
   DETAIL_VERTEX_BYTES,
   DetailQuadtree,
+  smoothVertexNormals,
   type DetailChunkRect,
   type DetailMesh,
   type DetailMeshInputs,
@@ -156,10 +157,13 @@ export class PreviewDetailBuilder {
   private budget = 0;
   private finished = false;
   private result: DetailMesh | null = null;
+  /** The scene's smooth-shading flag: emit displaced vertex normals or not. */
+  private readonly smoothShading: boolean;
 
   constructor(inputs: DetailMeshInputs) {
     this.chunks = inputs.chunks;
     this.maxTriangles = inputs.maxTriangles ?? DEFAULT_PREVIEW_DETAIL_TRIANGLE_BUDGET;
+    this.smoothShading = inputs.smoothShading === true;
     this.tree = new DetailQuadtree(inputs, Math.min(this.maxTriangles, PRESIZE_TRIANGLES) * 3);
   }
 
@@ -365,10 +369,14 @@ export class PreviewDetailBuilder {
 
   private complete(): void {
     this.finished = true;
+    const vertices = this.tree.sink.finish();
     this.result = {
-      vertices: this.tree.sink.finish(),
+      vertices,
       count: this.tree.sink.length,
       maxBytes: this.budget * 3 * DETAIL_VERTEX_BYTES,
+      ...(this.smoothShading
+        ? { smoothNormals: smoothVertexNormals(vertices, this.tree.sink.length) }
+        : {}),
     };
   }
 
