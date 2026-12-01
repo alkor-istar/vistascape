@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { ColorInput as R95ColorInput } from 'react95';
 import styled from 'styled-components';
 
 const Wrap = styled.div`
@@ -6,33 +6,6 @@ const Wrap = styled.div`
   align-items: center;
   gap: 6px;
   min-width: 0;
-`;
-
-const Swatch = styled.span<{ $color: string }>`
-  width: 22px;
-  height: 18px;
-  flex: none;
-  background: ${({ $color }) => $color};
-  border-top: 1px solid ${({ theme }) => theme.borderDarkest};
-  border-left: 1px solid ${({ theme }) => theme.borderDarkest};
-  border-right: 1px solid ${({ theme }) => theme.borderLightest};
-  border-bottom: 1px solid ${({ theme }) => theme.borderLightest};
-`;
-
-const Picker = styled.input`
-  width: 22px;
-  height: 20px;
-  padding: 0;
-  border: none;
-  background: none;
-  cursor: pointer;
-
-  &::-webkit-color-swatch-wrapper {
-    padding: 0;
-  }
-  &::-webkit-color-swatch {
-    border: 1px solid ${({ theme }) => theme.borderDark};
-  }
 `;
 
 const Hex = styled.span`
@@ -54,7 +27,7 @@ export interface ColorSlotProps {
   className?: string;
 }
 
-/** Colour-map slot swatch with a native colour picker. */
+/** Colour-map slot picker built on react95's `ColorInput`. */
 export function ColorSlot({
   color,
   onChange,
@@ -63,13 +36,9 @@ export function ColorSlot({
   ariaLabel,
   className,
 }: ColorSlotProps) {
-  const id = useId();
   return (
     <Wrap className={className}>
-      <Swatch $color={color} data-testid="color-swatch" aria-hidden />
-      <Picker
-        id={id}
-        type="color"
+      <R95ColorInput
         value={color}
         disabled={disabled}
         aria-label={ariaLabel ?? (slot === undefined ? 'Colour' : `Colour slot ${slot}`)}

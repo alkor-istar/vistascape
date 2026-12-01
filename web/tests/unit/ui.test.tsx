@@ -342,8 +342,13 @@ describe('SelectField', () => {
 
 describe('ColorSlot', () => {
   it('shows the swatch, the hex value and the slot index', () => {
-    renderWithTheme(<ColorSlot color="#3d6b63" onChange={() => undefined} slot={12} />);
-    expect(screen.getByTestId('color-swatch')).toHaveStyle({ background: '#3d6b63' });
+    const { container } = renderWithTheme(
+      <ColorSlot color="#3d6b63" onChange={() => undefined} slot={12} />,
+    );
+    // react95's ColorInput renders its colour preview as role="presentation".
+    expect(container.querySelector('[role="presentation"]')).toHaveStyle({
+      background: '#3d6b63',
+    });
     expect(screen.getByText('#3d6b63')).toBeInTheDocument();
     expect(screen.getByText('#12')).toBeInTheDocument();
     expect(screen.getByLabelText('Colour slot 12')).toHaveValue('#3d6b63');
