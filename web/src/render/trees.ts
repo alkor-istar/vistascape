@@ -586,6 +586,8 @@ export class TreeRenderer {
   private templateKey = '';
   /** The program the VAOs' attribute locations belong to. */
   private programKey = '';
+  /** The attribute locations the VAOs currently enable (the last bound program's). */
+  private enabledLocations: number[] = [];
   /** The chunked layer, rebuilt when the layer or the sizes change. */
   private chunked: ChunkedLayer | null = null;
   private chunkedFor: { layer: TreeLayer | null; sizes: string } = { layer: null, sizes: '' };
@@ -1052,13 +1054,26 @@ export class TreeRenderer {
     const perInstance = locate(INSTANCE_ATTRIBUTES);
     const vertexStride = TEMPLATE_VERTEX_FLOATS * 4;
     const instanceStride = TREE_INSTANCE_FLOATS * 4;
+    // The VAOs keep the previous program's state. The lit and depth programs
+    // need not agree on locations (Firefox packs the depth program's fewer
+    // attributes densely, so its instanced aPos lands on the lit aNormal's
+    // slot), so a location this program does not use is disabled and a
+    // per-vertex one gets its divisor reset — a stale divisor of 1 reads the
+    // template buffer per instance, out of range, and WebGL drops the draw.
+    const used = new Set(
+      [...perVertex, ...perInstance].map(([location]) => location).filter((l) => l >= 0),
+    );
+    const stale = this.enabledLocations.filter((location) => !used.has(location));
+    this.enabledLocations = [...used];
     for (const template of this.templates) {
       gl.bindVertexArray(template.vao);
+      for (const location of stale) gl.disableVertexAttribArray(location);
       gl.bindBuffer(gl.ARRAY_BUFFER, template.vertexBuffer);
       for (const [location, size, offset] of perVertex) {
         if (location < 0) continue;
         gl.enableVertexAttribArray(location);
         gl.vertexAttribPointer(location, size, gl.FLOAT, false, vertexStride, offset);
+        gl.vertexAttribDivisor(location, 0);
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, template.instanceBuffer);
       for (const [location, size, offset] of perInstance) {

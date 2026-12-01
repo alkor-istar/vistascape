@@ -101,7 +101,7 @@ export function CreationScreen() {
   return (
     <>
       <Stack gap={8}>
-        <Note>Fractal landscape creation — deterministic output from the seed.</Note>
+        <Note>Fractal landscape creation</Note>
         {session.status === 'generating' ? <Pending>generating…</Pending> : null}
 
         <Field label="Landscape size" help="Working samples per side; the buffer is two larger.">
