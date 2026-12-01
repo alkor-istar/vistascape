@@ -10,19 +10,12 @@ import {
   type LandscapeSizeMode,
 } from '@/scene/landscapeSize';
 import { useSceneStore } from '@/scene/store';
-import { GRID_SIZE_LABELS, GRID_SIZES, type GridSize, type TerrainEdit } from '@/scene/terrain';
+import { GRID_SIZE_LABELS, GRID_SIZES, type GridSize } from '@/scene/terrain';
 
 import {
-  applyStretchPreview,
-  applyTerrainEdit,
-  cancelStretchPreview,
   cancelTerrainGeneration,
-  clearStretch,
   generateTerrain,
-  previewStretch,
-  setStretch,
   updateSource,
-  useNonDestructiveStretch,
   useTerrainRuntime,
 } from '@/scene/terrainRuntime';
 
@@ -58,9 +51,9 @@ const SIZE_MODE_OPTIONS: readonly { value: LandscapeSizeMode; label: string }[] 
 ];
 
 /**
- * Creation screen: generate a fractal landscape and apply the two
- * generation-adjacent actions (Roughen, Stretch). The 3D surface detail group
- * lives on the Shading screen.
+ * Creation screen: generate a fractal landscape. Roughen and Stretch live on
+ * the Manipulation screen. The 3D surface detail group lives on the Shading
+ * screen.
  *
  * The stored seed is shown next to the field (docs/architecture.md rule 11) and the
  * grid's sha256 is displayed so the landscape can be compared with the R6
@@ -69,7 +62,6 @@ const SIZE_MODE_OPTIONS: readonly { value: LandscapeSizeMode; label: string }[] 
 export function CreationScreen() {
   const session = useTerrainRuntime();
   const features = useFeatureSettings();
-  const nonDestructive = useNonDestructiveStretch();
   const busy = session.status !== 'idle';
   // The OhMyGod tier is experimental and hidden whenever the setting is off
   // (File ▸ Settings…).
@@ -105,20 +97,6 @@ export function CreationScreen() {
     updateSource({ size });
     setSizeMode(LANDSCAPE_SIZE_FIXED);
   };
-
-  const fractalize = (): void => {
-    const edit: TerrainEdit = {
-      kind: 'fractalize',
-      roughness: session.draft.roughness,
-      divisor: session.draft.featureSize,
-    };
-    void applyTerrainEdit(edit);
-  };
-
-  // Stretch is a preview first: the grid, its hash and every derived map show
-  // the stretched landscape while the document (and its undo history) stay
-  // untouched. Apply commits exactly that grid as one `stretch` edit.
-  const stretch = (): void => previewStretch(session.draft.featureSize);
 
   return (
     <>
@@ -198,85 +176,7 @@ export function CreationScreen() {
           {session.status === 'generating' ? (
             <Button onClick={cancelTerrainGeneration}>Cancel</Button>
           ) : null}
-          <Button onClick={fractalize} disabled={busy || !session.grid} data-testid="fractalize">
-            Roughen
-          </Button>
-          {nonDestructive ? (
-            <>
-              <Button
-                onClick={() => setStretch(session.draft.featureSize)}
-                disabled={busy || !session.grid}
-                data-testid="stretch-set"
-                title="Set the persistent Stretch parameter; it is applied at render time, never baked into the edit log"
-              >
-                {session.stretch ? 'Update stretch' : 'Stretch (non-destructive)'}
-              </Button>
-              {session.stretch ? (
-                <Button onClick={() => clearStretch()} disabled={busy} data-testid="stretch-clear">
-                  Clear stretch
-                </Button>
-              ) : null}
-            </>
-          ) : session.stretch ? (
-            <Button
-              onClick={() => clearStretch()}
-              disabled={busy}
-              data-testid="stretch-clear"
-              title="A persistent stretch is set; clear it before using Classic Stretch"
-            >
-              Clear stretch
-            </Button>
-          ) : session.stretchPreview === null ? (
-            <Button
-              onClick={stretch}
-              disabled={busy || !session.grid}
-              data-testid="stretch"
-              title="Preview the stretch; the landscape is only changed when you apply it"
-            >
-              Stretch preview
-            </Button>
-          ) : (
-            <>
-              <Button
-                primary
-                onClick={() => applyStretchPreview()}
-                disabled={busy}
-                data-testid="stretch-apply"
-              >
-                Apply stretch
-              </Button>
-              <Button
-                onClick={() => cancelStretchPreview()}
-                disabled={busy}
-                data-testid="stretch-cancel"
-              >
-                Cancel
-              </Button>
-            </>
-          )}
         </Row>
-
-        {nonDestructive && session.stretch ? (
-          <Note data-testid="stretch-note">
-            Non-destructive stretch (feature size {session.stretch.divisor}) — applied at render
-            time to the derived grid; the edit log and Undo are untouched. This is the Enhanced
-            path; Classic previews and bakes the stretch instead.
-          </Note>
-        ) : null}
-
-        {!nonDestructive && session.stretch ? (
-          <Note data-testid="stretch-classic-note">
-            This landscape carries a persistent stretch (feature size {session.stretch.divisor}),
-            applied at render time. Clear it to use Classic Stretch.
-          </Note>
-        ) : null}
-
-        {!nonDestructive && session.stretchPreview !== null ? (
-          <Note data-testid="stretch-preview-note">
-            Stretch preview (feature size {session.stretchPreview}) — the landscape, its hash and
-            the colour/shade maps show the stretched result. Nothing is committed until Apply.
-          </Note>
-        ) : null}
 
         {session.status === 'generating' && session.progress !== null ? (
           <Progress

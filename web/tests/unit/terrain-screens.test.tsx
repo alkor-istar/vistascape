@@ -64,7 +64,7 @@ describe('Creation screen', () => {
     const user = userEvent.setup();
     renderWithTheme(<CreationScreen />);
 
-    const seed = screen.getByLabelText('Seed value');
+    const seed = screen.getByLabelText('Seed');
     await user.clear(seed);
     await user.type(seed, '12345{Enter}');
     await user.click(screen.getByTestId('generate'));
@@ -82,7 +82,7 @@ describe('Creation screen', () => {
     const user = userEvent.setup();
     renderWithTheme(<CreationScreen />);
 
-    const seed = screen.getByLabelText('Seed value');
+    const seed = screen.getByLabelText('Seed');
     await user.clear(seed);
     await user.type(seed, '16777217{Enter}');
     expect(screen.getByTestId('stored-seed')).toHaveTextContent('stored 16777217');
@@ -150,7 +150,7 @@ describe('Creation screen', () => {
     // Focus loss (clicking another field) commits too.
     await user.clear(roughness);
     await user.type(roughness, '88');
-    await user.click(screen.getByLabelText('Seed value'));
+    await user.click(screen.getByLabelText('Seed'));
     expect(roughness).toHaveValue(88);
 
     // Escape cancels the edit and restores the last committed value.
@@ -161,40 +161,6 @@ describe('Creation screen', () => {
     // Every edit only updates the draft: the landscape is not regenerated.
     expect(kernel.sources).toHaveLength(1);
     expect(screen.getByTestId('grid-hash')).toHaveAttribute('data-hash', hash);
-  });
-
-  it('applies Roughen, previews Stretch and commits it on Apply', async () => {
-    const kernel = fakeKernel();
-    setTerrainKernel(kernel);
-    const user = userEvent.setup();
-    renderWithTheme(<CreationScreen />);
-
-    await user.click(screen.getByTestId('generate'));
-    await waitFor(() => expect(getTerrainRuntime().grid).not.toBeNull());
-
-    await user.click(screen.getByTestId('feature-size-4'));
-    await user.click(screen.getByTestId('fractalize'));
-    // The edit replays through the kernel, so under a loaded full-suite run the
-    // default 1 s waitFor is too tight (observed as a 1-in-9 flake).
-    await waitFor(() => expect(getTerrainRuntime().edits).toHaveLength(1), { timeout: 5000 });
-    // The log entry lands before the replay reaches the kernel.
-    await whenTerrainSettled();
-    expect(kernel.edits[0]).toEqual({ kind: 'fractalize', roughness: 100, divisor: 4 });
-
-    // Stretch is a preview first: the kernel replays the stretch but the edit
-    // log does not move (T6).
-    await user.click(screen.getByTestId('stretch'));
-    await waitFor(() => expect(getTerrainRuntime().stretchPreview).toBe(4), { timeout: 5000 });
-    await whenTerrainSettled();
-    expect(kernel.edits.at(-1)?.kind).toBe('stretch');
-    expect(getTerrainRuntime().edits).toHaveLength(1);
-    expect(screen.getByTestId('stretch-preview-note')).toBeInTheDocument();
-
-    await user.click(screen.getByTestId('stretch-apply'));
-    await waitFor(() => expect(getTerrainRuntime().edits).toHaveLength(2), { timeout: 5000 });
-    await whenTerrainSettled();
-    expect(getTerrainRuntime().edits.at(-1)).toMatchObject({ kind: 'stretch', divisor: 4 });
-    expect(screen.queryByTestId('stretch-preview-note')).toBeNull();
   });
 });
 
@@ -290,6 +256,43 @@ describe('Manipulation screen', () => {
 
     await user.click(screen.getByTestId('undo'));
     expect(screen.getByTestId('edit-count')).toHaveTextContent('0 edits');
+  });
+
+  it('applies Roughen, previews Stretch and commits it on Apply', async () => {
+    const kernel = fakeKernel();
+    setTerrainKernel(kernel);
+    const user = userEvent.setup();
+
+    // Generate first (the Creation screen owns that button), then manipulate.
+    const creation = renderWithTheme(<CreationScreen />);
+    await user.click(screen.getByTestId('generate'));
+    await waitFor(() => expect(getTerrainRuntime().grid).not.toBeNull());
+    creation.unmount();
+
+    renderWithTheme(<ManipulationScreen />);
+    await user.click(screen.getByTestId('feature-size-4'));
+    await user.click(screen.getByRole('button', { name: 'Roughen' }));
+    // The edit replays through the kernel, so under a loaded full-suite run the
+    // default 1 s waitFor is too tight (observed as a 1-in-9 flake).
+    await waitFor(() => expect(getTerrainRuntime().edits).toHaveLength(1), { timeout: 5000 });
+    // The log entry lands before the replay reaches the kernel.
+    await whenTerrainSettled();
+    expect(kernel.edits[0]).toEqual({ kind: 'fractalize', roughness: 100, divisor: 4 });
+
+    // Stretch is a preview first: the kernel replays the stretch but the edit
+    // log does not move (T6).
+    await user.click(screen.getByTestId('stretch'));
+    await waitFor(() => expect(getTerrainRuntime().stretchPreview).toBe(4), { timeout: 5000 });
+    await whenTerrainSettled();
+    expect(kernel.edits.at(-1)?.kind).toBe('stretch');
+    expect(getTerrainRuntime().edits).toHaveLength(1);
+    expect(screen.getByTestId('stretch-preview-note')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('stretch-apply'));
+    await waitFor(() => expect(getTerrainRuntime().edits).toHaveLength(2), { timeout: 5000 });
+    await whenTerrainSettled();
+    expect(getTerrainRuntime().edits.at(-1)).toMatchObject({ kind: 'stretch', divisor: 4 });
+    expect(screen.queryByTestId('stretch-preview-note')).toBeNull();
   });
 
   it('lists the applied edits and enables undo', async () => {

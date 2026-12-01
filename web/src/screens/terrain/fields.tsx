@@ -89,7 +89,7 @@ export interface SeedFieldProps {
 export function SeedField({ value, onChange, onRandomize, disabled = false }: SeedFieldProps) {
   return (
     <Field
-      label="Seed value"
+      label="Seed"
       inline
       help="Fractal seed, stored exactly as typed. Only .SCR RandomSeed/GenerateFractal round it through a 32-bit float."
     >
@@ -100,8 +100,8 @@ export function SeedField({ value, onChange, onRandomize, disabled = false }: Se
           step={1}
           precision={0}
           disabled={disabled}
-          ariaLabel="Seed value"
-          width={104}
+          ariaLabel="Seed"
+          width={96}
         />
         <Button size="sm" onClick={onRandomize} disabled={disabled} title="Randomize the seed">
           Randomize

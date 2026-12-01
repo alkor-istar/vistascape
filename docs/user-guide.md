@@ -184,16 +184,16 @@ PNG (Shift-click writes Targa).
 
 ### Creation
 
-Generates or regenerates the landscape from the fractal settings and applies
-whole-grid operations such as stretch, smooth, erode, fractalize and the
-lake/river tools. Generation uses the current terrain parameters. The
-landscape-size presets also live here, and resizing changes the cell spacing as
-well as the dimensions. The 3D surface detail group is on the Shading screen.
+Generates or regenerates the landscape from the fractal settings. Generation
+uses the current terrain parameters. The landscape-size presets also live here,
+and resizing changes the cell spacing as well as the dimensions. The 3D surface
+detail group is on the Shading screen.
 
 ### Manipulation
 
-Applies local terrain edits: raise/lower, smooth, flatten, set an exact
-altitude, and the vertical-scale field. The document keeps an ordered edit log,
+Applies terrain edits: local raise/lower, smooth, flatten, set an exact
+altitude, the whole-grid operations (roughen, stretch, erode, enlarge) and the
+vertical-scale field. The document keeps an ordered edit log,
 so every operation is undoable and reopening a `.vscape` replays it.
 
 ### Placement

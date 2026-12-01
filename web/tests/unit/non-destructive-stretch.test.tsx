@@ -34,6 +34,7 @@ import {
   whenTerrainSettled,
 } from '@/scene/terrainRuntime';
 import { CreationScreen } from '@/screens/CreationScreen';
+import { ManipulationScreen } from '@/screens/ManipulationScreen';
 
 import { renderWithTheme } from './helpers';
 
@@ -272,10 +273,12 @@ describe('non-destructive Stretch — UI', () => {
     const kernel = fakeKernel();
     setTerrainKernel(kernel);
     const user = userEvent.setup();
-    renderWithTheme(<CreationScreen />);
-
+    const creation = renderWithTheme(<CreationScreen />);
     await user.click(screen.getByTestId('generate'));
     await waitFor(() => expect(getTerrainRuntime().grid).not.toBeNull());
+    creation.unmount();
+
+    renderWithTheme(<ManipulationScreen />);
     await user.click(screen.getByTestId('feature-size-4'));
     await user.click(screen.getByTestId('stretch-set'));
 
