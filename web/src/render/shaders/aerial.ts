@@ -21,13 +21,11 @@ import {
   AERIAL_MAX_OPTICAL_DEPTH,
   AERIAL_MIN_DISTANCE,
 } from '../aerial';
-import { WATER_PLANE_Z } from '../waterReflection';
 
 export const AERIAL_GLSL = `#if AERIAL_PERSPECTIVE
 // Enhanced aerial perspective: the Classic haze term's replacement.
 const float AERIAL_MAX_OPTICAL_DEPTH = ${AERIAL_MAX_OPTICAL_DEPTH.toFixed(1)};
 const float AERIAL_MIN_DISTANCE = ${AERIAL_MIN_DISTANCE.toExponential(1)};
-const float AERIAL_WATER_PLANE_Z = ${WATER_PLANE_Z.toFixed(1)};
 const float AERIAL_DENSITY_REFERENCE = ${AERIAL_DENSITY_REFERENCE.toFixed(1)};
 const float AERIAL_DENSITY_EXPONENT = ${AERIAL_DENSITY_EXPONENT.toFixed(2)};
 
@@ -80,10 +78,12 @@ vec3 aerialPerspective(vec3 lit, vec3 world, vec3 hazeColour) {
   // direction above are already right.
   if (uReflectCamera.w > 0.5) {
     vec3 realCamera = uReflectCamera.xyz;
-    float down = max(realCamera.z - AERIAL_WATER_PLANE_Z, 0.0);
-    float up = max(world.z - AERIAL_WATER_PLANE_Z, 0.0);
+    // The plane is the frame's chosen water level (uReflectPlane.x).
+    float planeZ = uReflectPlane.x;
+    float down = max(realCamera.z - planeZ, 0.0);
+    float up = max(world.z - planeZ, 0.0);
     float t = down / max(down + up, 1e-4);
-    vec3 crossing = vec3(mix(realCamera.xy, world.xy, t), AERIAL_WATER_PLANE_Z);
+    vec3 crossing = vec3(mix(realCamera.xy, world.xy, t), planeZ);
     path = aerialSegmentPath(realCamera, crossing) + aerialSegmentPath(crossing, world);
   }
 #endif

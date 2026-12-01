@@ -11,18 +11,27 @@
  * with the rest of `GpuResources` after a context restore.
  *
  * Conventions match `camera.ts`: X east, Y north, Z up, camera space +z
- * forward. The water plane is horizontal at `WATER_PLANE_Z`.
+ * forward. The water plane is horizontal at a per-frame `planeZ`.
  *
- * ## Why z = 0 is the water surface
+ * ## Which plane
  *
  * The kernel's sea-level pass (`water::apply_sea_level`) clamps every cell at
  * or below the level up to it, marks the water/beach slots and then subtracts
- * the level from every height — so a sea cell's derived height is exactly 0 and
- * the shader's world z for it is `0 · verticalScale + wave(x, y)`. The wave
- * field is the only displacement, hence the plane is z = 0 and the shader
- * gates the reflection to fragments within `waterPlaneBand` of it (a lake or
- * river the tools carved at some other elevation keeps the Classic glint
- * instead of reflecting across a plane it does not lie on).
+ * the level from every height — so a sea cell's derived height is exactly 0
+ * (`WATER_PLANE_Z`, the default) and the shader's world z for it is
+ * `0 · verticalScale + wave(x, y)`. A lake or river the water tools carved is
+ * flat at its own elevation instead: its cells hold a water slot at a height
+ * of `h · verticalScale`.
+ *
+ * The renderer therefore picks the plane per frame from the water actually in
+ * view. Each chunk's water level (`chunkWaterLevel`: the mean derived height
+ * of its water-slot cells) is scanned once per map set. Among the flagged
+ * chunks that pass the frustum and RenderRange tests, the one nearest the
+ * camera whose level lies below the camera wins (`isBetterWaterPlane`,
+ * `selectWaterPlane`); its level is the plane. The shader gates the reflection
+ * to fragments within `waterPlaneBand` of that plane, so water at any other
+ * level keeps the Classic glint instead of reflecting across a plane it does
+ * not lie on. Sea at z = 0 selects exactly `WATER_PLANE_Z`, as before.
  *
  * ## Mirrored camera
  *
@@ -50,8 +59,9 @@
 import { type CameraFrame, type Mat4, type Vec3 } from './camera';
 
 /**
- * The world height of the flat sea surface (see the module comment). The wave
- * displacement is added on top of it by the terrain shader.
+ * The world height of the flat sea surface (see the module comment): the
+ * default plane. The wave displacement is added on top of it by the terrain
+ * shader.
  */
 export const WATER_PLANE_Z = 0;
 
@@ -60,6 +70,19 @@ export const WATER_PLANE_EPSILON = 0.5;
 
 /** Water's Fresnel reflectance at normal incidence (IOR 1.33, Schlick). */
 export const WATER_FRESNEL_F0 = 0.02;
+
+/**
+ * Minimum share of the reflection in a covered water pixel, however head-on
+ * the view. True Schlick (F0 0.02) leaves a camera looking down at water with
+ * a ~0.1-0.2 mirror weight, so the mirrored island barely tints the bright
+ * water colour. The water's own lit colour stays the body (material, glint,
+ * shadow, haze) and the reflection gets this floor, rising to 1 at grazing
+ * angles: R = mix(WATER_REFLECTION_FLOOR, 1, schlick). A floor was chosen over
+ * darkening the body by (1 - R) because it keeps the water's colour authored
+ * by the scene rather than silently dimming it. Mirrored in the shader's
+ * REFLECTION_FLOOR.
+ */
+export const WATER_REFLECTION_FLOOR = 0.35;
 
 /** The water colour slots (docs/architecture.md rule 1). */
 export const WATER_SLOT_FIRST = 0x33;
@@ -224,6 +247,16 @@ export function waterFresnel(cosTheta: number, f0: number = WATER_FRESNEL_F0): n
 }
 
 /**
+ * The effective reflectance used by the composite:
+ * `mix(floor, 1, waterFresnel(cosTheta))`. The shader's `waterReflectance` is
+ * the same curve.
+ */
+export function waterReflectance(cosTheta: number, floor: number = WATER_REFLECTION_FLOOR): number {
+  const lo = Number.isFinite(floor) ? Math.min(1, Math.max(0, floor)) : WATER_REFLECTION_FLOOR;
+  return lo + (1 - lo) * waterFresnel(cosTheta);
+}
+
+/**
  * The z band around the plane the shader accepts as "this water is the sea".
  *
  * Water cells of the sea sit at exactly the plane; the waves move them by up
@@ -288,6 +321,87 @@ export function hasWaterSurface(colour: ArrayLike<number>): boolean {
     if (slot >= WATER_SLOT_FIRST && slot <= WATER_SLOT_LAST) return true;
   }
   return false;
+}
+
+/**
+ * The water surface level of the colour-map cells a chunk touches: the mean of
+ * the `heights` samples whose colour slot is a water slot, or NaN when the
+ * chunk has none. `color` and `heights` share the grid's `width + 2` stride;
+ * the chunk covers the same corner samples as `chunkHasWater`. The result is
+ * in grid height units — multiply by the vertical scale for world z.
+ */
+export function chunkWaterLevel(
+  color: ArrayLike<number>,
+  heights: ArrayLike<number>,
+  width: number,
+  height: number,
+  col0: number,
+  row0: number,
+  quads: number,
+): number {
+  const stride = width + 2;
+  const col1 = Math.min(width, col0 + quads);
+  const row1 = Math.min(height, row0 + quads);
+  let sum = 0;
+  let count = 0;
+  for (let row = Math.max(0, row0); row <= row1; row += 1) {
+    for (let col = Math.max(0, col0); col <= col1; col += 1) {
+      const index = row * stride + col;
+      const slot = color[index]!;
+      if (slot < WATER_SLOT_FIRST || slot > WATER_SLOT_LAST) continue;
+      const value = heights[index]!;
+      if (!Number.isFinite(value)) continue;
+      sum += value;
+      count += 1;
+    }
+  }
+  return count > 0 ? sum / count : Number.NaN;
+}
+
+/**
+ * Whether a water chunk at `level` (world z) and `distance` from the camera
+ * beats the current best candidate: the level must be finite with the camera
+ * above it, and the chunk strictly nearer than `bestDistance` (pass Infinity
+ * for none yet).
+ */
+export function isBetterWaterPlane(
+  cameraZ: number,
+  level: number,
+  distance: number,
+  bestDistance: number,
+): boolean {
+  return (
+    Number.isFinite(level) &&
+    Number.isFinite(distance) &&
+    isAboveWaterPlane([0, 0, cameraZ], level) &&
+    distance < bestDistance
+  );
+}
+
+/** A visible water chunk: its world-z level and distance from the camera. */
+export interface WaterPlaneCandidate {
+  level: number;
+  distance: number;
+}
+
+/**
+ * The reflection plane for a camera at `cameraZ`: the level of the nearest
+ * candidate the camera is above (the first wins a tie), or null when there is
+ * none. The renderer applies `isBetterWaterPlane` inline over its chunks; this
+ * is the same rule over a list.
+ */
+export function selectWaterPlane(
+  cameraZ: number,
+  candidates: Iterable<WaterPlaneCandidate>,
+): number | null {
+  let best: number | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const candidate of candidates) {
+    if (!isBetterWaterPlane(cameraZ, candidate.level, candidate.distance, bestDistance)) continue;
+    best = candidate.level;
+    bestDistance = candidate.distance;
+  }
+  return best;
 }
 
 /** Everything the renderer needs to draw (and then sample) one reflection. */

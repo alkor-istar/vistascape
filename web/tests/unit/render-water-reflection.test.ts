@@ -31,6 +31,7 @@ import { Renderer } from '@/render/renderer';
 import { TERRAIN_COLOR_FRAGMENT } from '@/render/shaders/terrain';
 import {
   WATER_FRESNEL_F0,
+  WATER_REFLECTION_FLOOR,
   WATER_PLANE_Z,
   WaterReflectionTarget,
   hasWaterSurface,
@@ -43,8 +44,12 @@ import {
   reflectionViewport,
   chunkHasWater,
   chunkMayShowSea,
+  chunkWaterLevel,
+  isBetterWaterPlane,
+  selectWaterPlane,
   type ViewportRect,
   waterFresnel,
+  waterReflectance,
   waterPlaneBand,
 } from '@/render/waterReflection';
 
@@ -251,6 +256,83 @@ describe('sea chunk gate (M2)', () => {
     expect(chunkMayShowSea(true, -1, 20, 0, 2)).toBe(true);
     expect(chunkMayShowSea(true, 40, 90, 0, 2)).toBe(false);
     expect(chunkMayShowSea(false, -1, 20, 0, 2)).toBe(false);
+  });
+});
+
+describe('waterReflectance', () => {
+  it('has a readable floor head-on and is a full mirror at grazing', () => {
+    expect(waterReflectance(1)).toBeCloseTo(
+      WATER_REFLECTION_FLOOR + (1 - WATER_REFLECTION_FLOOR) * WATER_FRESNEL_F0,
+      12,
+    );
+    expect(waterReflectance(1)).toBeGreaterThanOrEqual(WATER_REFLECTION_FLOOR);
+    expect(waterReflectance(0)).toBeCloseTo(1, 12);
+  });
+
+  it('is monotonic, bounded and NaN-safe', () => {
+    let previous = waterReflectance(1);
+    for (let cos = 0.95; cos >= 0; cos -= 0.05) {
+      const value = waterReflectance(cos);
+      expect(value).toBeGreaterThanOrEqual(previous - 1e-12);
+      expect(value).toBeLessThanOrEqual(1);
+      previous = value;
+    }
+    expect(waterReflectance(Number.NaN)).toBeCloseTo(1, 12);
+    expect(waterReflectance(0.5, 0)).toBeCloseTo(waterFresnel(0.5), 12);
+  });
+
+  it('is the floor mixed to 1 by Schlick, matching the shader constant', () => {
+    expect(waterReflectance(0.6)).toBeCloseTo(
+      WATER_REFLECTION_FLOOR + (1 - WATER_REFLECTION_FLOOR) * waterFresnel(0.6),
+      12,
+    );
+    const on = preprocess(TERRAIN_COLOR_FRAGMENT, { WATER_REFLECTION: 1 });
+    expect(on).toContain(`const float REFLECTION_FLOOR = ${WATER_REFLECTION_FLOOR.toFixed(2)};`);
+    expect(on).toContain('mix(REFLECTION_FLOOR, 1.0, waterFresnel(cosTheta))');
+  });
+});
+
+describe('water plane selection', () => {
+  it('averages the heights of the water cells a chunk touches and reports none as NaN', () => {
+    const width = 8;
+    const height = 8;
+    const stride = width + 2;
+    const color = new Uint8Array(stride * (height + 2)).fill(0x26);
+    const heights = new Float32Array(stride * (height + 2)).fill(900);
+    color[5 * stride + 6] = 0x34;
+    color[5 * stride + 7] = 0x35;
+    heights[5 * stride + 6] = 600;
+    heights[5 * stride + 7] = 604;
+    expect(chunkWaterLevel(color, heights, width, height, 4, 4, 4)).toBe(602);
+    expect(chunkWaterLevel(color, heights, width, height, 0, 0, 4)).toBeNaN();
+  });
+
+  it('keeps the sea at the default plane', () => {
+    expect(selectWaterPlane(300, [{ level: 0, distance: 10 }])).toBe(WATER_PLANE_Z);
+  });
+
+  it('picks the nearest water the camera is above, ignoring higher and non-finite levels', () => {
+    expect(
+      selectWaterPlane(900, [
+        { level: 0, distance: 500 },
+        { level: 600, distance: 80 },
+        { level: 950, distance: 5 },
+        { level: Number.NaN, distance: 1 },
+        { level: 700, distance: Number.NaN },
+      ]),
+    ).toBe(600);
+    expect(selectWaterPlane(100, [{ level: 600, distance: 80 }])).toBeNull();
+    expect(selectWaterPlane(100, [])).toBeNull();
+  });
+
+  it('lets the first candidate win a distance tie', () => {
+    const picked = selectWaterPlane(900, [
+      { level: 600, distance: 40 },
+      { level: 0, distance: 40 },
+    ]);
+    expect(picked).toBe(600);
+    expect(isBetterWaterPlane(900, 0, 40, 40)).toBe(false);
+    expect(isBetterWaterPlane(900, 0, 39, 40)).toBe(true);
   });
 });
 
@@ -572,6 +654,9 @@ describe('water reflection pass gate', () => {
       return count;
     };
     expect(run(0, false)).toBe(1);
+    // A lake below the camera reflects across its own plane; one above it
+    // (the camera is at 300) cannot.
+    expect(run(100, false)).toBe(1);
     expect(run(4000, false)).toBe(0);
     expect(run(0, true)).toBe(0);
   });
@@ -667,8 +752,8 @@ describe('terrain shader water reflection', () => {
     expect(on).toContain('normal.xy * uWaterReflectionParams.z');
     expect(on).toContain('uViewProj * vec4(vWorld + vec3(normal.xy');
     expect(on).not.toContain('+ normal.xy * uWaterReflectionParams.z;');
-    expect(on).toContain('waterFresnel(facing) * reflected.a');
-    expect(on).toContain('reflected.rgb * waterFresnel(facing)');
+    expect(on).toContain('weight = reflectance * reflected.a');
+    expect(on).toContain('reflected.rgb * reflectance');
     // The sampler is inert unless the pass actually ran this frame.
     expect(on).toContain('uWaterReflectionParams.w > 0.5');
     // The clip plane and the water-surface exclusion are fragment discards.
@@ -677,7 +762,7 @@ describe('terrain shader water reflection', () => {
       'if (water && vWorld.z <= uWaterReflectionParams.x + uWaterReflectionParams.y) discard;',
     );
     // The composite lands after the tone-mapping branch, not in the lit terms.
-    expect(on.indexOf('reflected.rgb * waterFresnel')).toBeGreaterThan(
+    expect(on.indexOf('reflected.rgb * reflectance')).toBeGreaterThan(
       on.indexOf('toneMap(v / 255.0)'),
     );
   });

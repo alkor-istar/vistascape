@@ -161,10 +161,9 @@ import { currentFeatures, featureDefines, resolveFeatures, type FeatureFlags } f
 import {
   WATER_PLANE_Z,
   WaterReflectionTarget,
-  chunkHasWater,
-  chunkMayShowSea,
+  chunkWaterLevel,
   hasWaterSurface,
-  isAboveWaterPlane,
+  isBetterWaterPlane,
   mirrorCamera,
   mirrorViewProjection,
   reflectionTargetSize,
@@ -828,10 +827,11 @@ export class Renderer {
   private waterPresent = false;
   private waterMaps: DerivedMaps | null = null;
   /**
-   * Per terrain chunk: does it touch a water slot? Scanned lazily from the
-   * colour map for the Enhanced reflection's frustum gate (`seaInView`).
+   * Per terrain chunk: the mean grid height of its water-slot cells (NaN when
+   * it has none). Scanned lazily from the colour map and heights for the
+   * Enhanced reflection's plane choice (`waterPlaneInView`).
    */
-  private chunkWater: Uint8Array | null = null;
+  private chunkWater: Float32Array | null = null;
   private chunkWaterMaps: DerivedMaps | null = null;
   private chunkWaterGrid: TerrainGrid | null = null;
   private lastColours: SceneDocument['colours'] | null = null;
@@ -2252,6 +2252,7 @@ export class Renderer {
     viewProj: Mat4,
     camera: Vec3 = scene.document.settings.camera_position as Vec3,
     realCamera: Vec3 | null = null,
+    reflectPlaneZ = 0,
   ): void {
     const settings = scene.document.settings;
     // The lighting terms are constant for the frame (docs/architecture.md rules 3, 5, 6)
@@ -2265,6 +2266,7 @@ export class Renderer {
     if (realCamera)
       uniforms.setVec4('uReflectCamera', realCamera[0], realCamera[1], realCamera[2], 1);
     else uniforms.setVec4('uReflectCamera', 0, 0, 0, 0);
+    uniforms.setVec4('uReflectPlane', realCamera ? reflectPlaneZ : 0, 0, 0, 0);
     uniforms.setVec3('uSunDir', ...atmosphere.sunDir);
     uniforms.setVec3('uSkyHorizon', ...scene.colours.horizon);
     uniforms.setVec3('uSkyZenith', ...scene.colours.sky);
@@ -3162,22 +3164,22 @@ export class Renderer {
     if (!features.waterReflection) return null;
     if (!scene.maps || !this.grid || !this.waterPresent) return null;
     const camera = scene.document.settings.camera_position as Vec3;
-    if (!isAboveWaterPlane(camera, WATER_PLANE_Z)) return null;
-    const mirrored = mirrorCamera(camera, scene.frame, WATER_PLANE_Z);
-    if (!mirrored) return null;
     const tile = request.tile;
+    // The plane is the level of the nearest water chunk in view that the
+    // camera is above; with no such chunk (water behind the camera, out of
+    // range, or all above the eye) the half-resolution redraw is skipped.
+    const planeZ = this.waterPlaneInView(scene, tile);
+    if (planeZ === null) return null;
+    const mirrored = mirrorCamera(camera, scene.frame, planeZ);
+    if (!mirrored) return null;
     const settings = scene.document.settings;
     const band = waterPlaneBand(settings.wave_amplitude, settings.wave_length);
-    // Only a sea-level water chunk inside the real frustum can sample the
-    // reflection; a lake-only scene, or a view facing away from the sea, skips
-    // the half-resolution scene redraw entirely.
-    if (!this.seaInView(scene, tile, band)) return null;
     const drawWidth = tile ? tile.width : width;
     const drawHeight = tile ? tile.height : height;
     const size = reflectionTargetSize(drawWidth, drawHeight);
     const target = gpu.waterReflection;
     if (!target.ensure(size.width, size.height)) return null;
-    const mirroredProj = mirrorViewProjection(scene.viewProj, WATER_PLANE_Z);
+    const mirroredProj = mirrorViewProjection(scene.viewProj, planeZ);
     const viewProj = tile
       ? tileViewProjection(withIntegerFrame(mirroredProj, tile.frameWidth, tile.frameHeight), tile)
       : withIntegerFrame(mirroredProj, width, height);
@@ -3191,7 +3193,7 @@ export class Renderer {
       planes: frustumPlanes(viewProj),
       camera: mirrored.position,
       realCamera: camera,
-      planeZ: WATER_PLANE_Z,
+      planeZ,
       band,
       uvScale: reflectionUvScale(target.width, target.height),
       uvTransform: reflectionUvTransform(frameViewport, viewport, target.width, target.height),
@@ -3200,15 +3202,18 @@ export class Renderer {
   }
 
   /**
-   * Is a chunk with sea-level water inside the frame's real frustum (and
-   * RenderRange / bounding box)? The per-chunk water flags are scanned once per
-   * map set; the test then costs one frustum check per flagged chunk.
+   * The world z of the water plane to reflect this frame, or null when no
+   * water chunk qualifies: the nearest chunk with water that is inside the
+   * frame's real frustum (and RenderRange / bounding box) and whose level the
+   * camera is above (`isBetterWaterPlane`). The per-chunk water levels are
+   * scanned once per map set; the pick then costs one frustum check per
+   * flagged chunk. Sea chunks have level 0, so the sea keeps its old plane.
    */
-  private seaInView(scene: SceneSnapshot, tile: RenderRequest['tile'], band: number): boolean {
+  private waterPlaneInView(scene: SceneSnapshot, tile: RenderRequest['tile']): number | null {
     const gpu = this.gpu;
     const grid = this.grid;
     const maps = this.waterMaps;
-    if (!gpu || !grid || !maps) return false;
+    if (!gpu || !grid || !maps) return null;
     const mesh = gpu.mesh;
     if (
       !this.chunkWater ||
@@ -3216,37 +3221,46 @@ export class Renderer {
       this.chunkWaterGrid !== grid ||
       this.chunkWater.length !== mesh.chunks.length
     ) {
-      const flags = new Uint8Array(mesh.chunks.length);
+      const levels = new Float32Array(mesh.chunks.length);
       mesh.chunks.forEach((chunk, index) => {
-        flags[index] = chunkHasWater(
+        levels[index] = chunkWaterLevel(
           maps.color,
+          grid.data,
           grid.width,
           grid.height,
           chunk.col0,
           chunk.row0,
           CHUNK_QUADS,
-        )
-          ? 1
-          : 0;
+        );
       });
-      this.chunkWater = flags;
+      this.chunkWater = levels;
       this.chunkWaterMaps = maps;
       this.chunkWaterGrid = grid;
     }
-    const flags = this.chunkWater;
-    const camera = scene.document.settings.camera_position as Vec3;
+    const levels = this.chunkWater;
+    const settings = scene.document.settings;
+    const camera = settings.camera_position as Vec3;
+    // The mesh bounds use the same scale (the kernel pass already subtracted
+    // the sea level, so the mesh's own level argument is 0).
+    const verticalScale = settings.vertical_scale;
     const planes = tile
       ? tileFrustumPlanes(withIntegerFrame(scene.viewProj, tile.frameWidth, tile.frameHeight), tile)
       : scene.planes;
+    let best: number | null = null;
+    let bestDistance = Number.POSITIVE_INFINITY;
     for (let index = 0; index < mesh.chunks.length; index += 1) {
-      if (!flags[index]) continue;
+      const raw = levels[index]!;
+      if (Number.isNaN(raw)) continue;
       const chunk = mesh.chunks[index]!;
-      if (!chunkMayShowSea(true, chunk.min[2], chunk.max[2], WATER_PLANE_Z, band)) continue;
+      const level = raw * verticalScale;
+      const distance = chunkDistance(camera, chunk.min, chunk.max);
+      if (!isBetterWaterPlane(camera[2], level, distance, bestDistance)) continue;
       if (!aabbInFrustum(planes, chunk.min, chunk.max)) continue;
       if (!chunkInRenderRange(scene.renderRange, camera, chunk.min, chunk.max)) continue;
-      return true;
+      best = level;
+      bestDistance = distance;
     }
-    return false;
+    return best;
   }
 
   /**
@@ -3284,7 +3298,7 @@ export class Renderer {
     // water's own colour instead of fading to black.
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    this.uploadFrameUniforms(gpu, scene, pass.viewProj, pass.camera, pass.realCamera);
+    this.uploadFrameUniforms(gpu, scene, pass.viewProj, pass.camera, pass.realCamera, pass.planeZ);
     // Sky first (flat, no depth write), then the terrain over it. The stars,
     // sun and moon are omitted: the reflection is sampled at half resolution
     // through a rippled Fresnel and a tessellated disc adds nothing a pixel

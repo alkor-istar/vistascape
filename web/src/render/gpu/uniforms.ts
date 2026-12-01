@@ -38,6 +38,7 @@ export const PER_FRAME_FIELDS: readonly UniformField[] = [
   { name: 'uToneParams', size: 4 },
   { name: 'uAerialParams', size: 4 },
   { name: 'uReflectCamera', size: 4 },
+  { name: 'uReflectPlane', size: 4 },
 ];
 
 /** The GLSL declaration that matches `PER_FRAME_FIELDS` exactly. */
@@ -73,6 +74,8 @@ export const PER_FRAME_GLSL = `layout(std140) uniform PerFrame {
   // perspective and RenderRange terms, and 1 in w while the pass draws (0 and
   // an unused xyz otherwise). uCameraPos is the mirrored eye there.
   vec4 uReflectCamera;
+  // Water reflection pass only: the chosen water plane's world z in x.
+  vec4 uReflectPlane;
 };`;
 
 /** The binding point the per-frame block is bound to. */

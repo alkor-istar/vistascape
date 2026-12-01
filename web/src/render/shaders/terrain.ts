@@ -615,6 +615,14 @@ float waterFresnel(float cosTheta) {
   float c2 = c * c;
   return 0.02 + 0.98 * c2 * c2 * c;
 }
+
+// Effective reflection share: a floor under Schlick so head-on water still
+// shows a readable mirror (the water's own colour stays the body). The twin of
+// waterReflectance / WATER_REFLECTION_FLOOR in waterReflection.ts.
+const float REFLECTION_FLOOR = 0.35;
+float waterReflectance(float cosTheta) {
+  return mix(REFLECTION_FLOOR, 1.0, waterFresnel(cosTheta));
+}
 #endif
 uniform sampler2DArray uTex0;
 uniform sampler2DArray uTex1;
@@ -1465,12 +1473,13 @@ void main() {
     vec2 uv = gl_FragCoord.xy * uWaterReflectionScale.xy + uWaterReflectionScale.zw + uvShift;
     // Premultiplied by coverage (alpha 0 where the pass drew no sky/terrain).
     vec4 reflected = texture(uWaterReflection, clamp(uv, vec2(0.0), vec2(1.0)));
-    float weight = waterFresnel(facing) * reflected.a;
+    float reflectance = waterReflectance(facing);
+    float weight = reflectance * reflected.a;
     // The sun's glint is a mirror image of the sun, not a share of the
-    // diffuse colour: the Fresnel mix would scale it by (1 - F) ~ 0.2, so the
+    // diffuse colour: the reflectance mix would scale it by (1 - R), so the
     // reflected-sun term is added back on top (it already carries the shadow).
     vec3 glint = specular * (uLight.w / 128.0) / 255.0;
-    display = display * (1.0 - weight) + reflected.rgb * waterFresnel(facing)
+    display = display * (1.0 - weight) + reflected.rgb * reflectance
             + clamp(glint, 0.0, 1.0) * weight;
   }
 #endif
