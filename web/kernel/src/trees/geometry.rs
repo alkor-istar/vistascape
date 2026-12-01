@@ -120,15 +120,18 @@ pub struct Prologue {
 /// keeps the vector the shader needs and a mode telling it which formula to
 /// evaluate; 2D blades and the billboard carry `SHADE_FLAT`.
 pub const SHADE_FLAT: f32 = 0.0;
-/// The 12-sided prism's per-face normal (VistaScape's branch quads).
+/// The 12-sided prism (VistaScape's branch quads): the shade vector is the
+/// vertex's edge direction across the quad and the uv the octahedral face
+/// normal (see `Mesh::quad_prism`).
 pub const SHADE_PRISM: f32 = 1.0;
 /// The ribbon / leaf quad: the vector is the branch direction.
 pub const SHADE_RIBBON: f32 = 2.0;
 
 /// A GPU-ready triangle list: position (3 f32) + colour slot (1 f32) + texture
 /// uv (2 f32) + shade vector (3 f32) + shade mode (1 f32) per vertex. Only the
-/// textured billboard (rule 6) has a uv; the blade and branch meshes carry
-/// `(0, 0)`, and only the 3D branch mesh carries a shade vector.
+/// textured billboard (rule 6) has a texture uv; the 3D prism quads reuse the
+/// slot for their octahedral face normal, everything else carries `(0, 0)`.
+/// Only the 3D branch mesh carries a shade vector.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mesh {
     pub vertices: Vec<f32>,
@@ -186,6 +189,30 @@ impl Mesh {
         let b = self.vertex_shaded(*corners[1], slot, normal, mode);
         let c = self.vertex_shaded(*corners[2], slot, normal, mode);
         let d = self.vertex_shaded(*corners[3], slot, normal, mode);
+        self.indices.extend([a, b, c, a, c, d]);
+    }
+
+    /// A branch quad shaded as the visible half of its prism (`SHADE_PRISM`).
+    ///
+    /// The corners run `start − w, start + w, end + w, end − w`, `w` being the
+    /// quad's unit width direction. Each vertex carries its own edge vector
+    /// (`−w` or `+w`) as the shade vector, so the interpolated value is
+    /// `s·w` with `s` running −1..1 across the quad, and the uv carries the
+    /// face normal octahedral-encoded (constant across the quad). The shader
+    /// rebuilds the round prism's normal `s·w + √(1 − s²)·n` from the pair,
+    /// turned toward the camera, so a branch has a lit and a shaded side
+    /// instead of one flat value across its width.
+    fn quad_prism(&mut self, corners: [&[f64; 3]; 4], slot: u8, width: [f64; 3], face: [f64; 3]) {
+        let uv = octahedral(face);
+        let minus = [-width[0], -width[1], -width[2]];
+        let mut push = |p: &[f64; 3], edge: [f64; 3]| {
+            let edge = [edge[0] as f32, edge[1] as f32, edge[2] as f32];
+            self.push(*p, slot, uv, edge, SHADE_PRISM)
+        };
+        let a = push(corners[0], minus);
+        let b = push(corners[1], width);
+        let c = push(corners[2], width);
+        let d = push(corners[3], minus);
         self.indices.extend([a, b, c, a, c, d]);
     }
 
@@ -1809,6 +1836,23 @@ fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
+/// The octahedral encoding of a unit vector (two floats in −1..1), the form
+/// a prism quad's face normal travels in through the uv slot.
+pub fn octahedral(n: [f64; 3]) -> [f32; 2] {
+    let l1 = n[0].abs() + n[1].abs() + n[2].abs();
+    if l1 <= 0.0 {
+        return [0.0, 0.0];
+    }
+    let (x, y, z) = (n[0] / l1, n[1] / l1, n[2] / l1);
+    let sign = |v: f64| if v < 0.0 { -1.0 } else { 1.0 };
+    let (u, v) = if z < 0.0 {
+        ((1.0 - y.abs()) * sign(x), (1.0 - x.abs()) * sign(y))
+    } else {
+        (x, y)
+    };
+    [u as f32, v as f32]
+}
+
 /// A normalised vector, or `None` for a degenerate one.
 fn normalize(v: [f64; 3]) -> Option<[f64; 3]> {
     let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -1900,10 +1944,11 @@ pub fn branches_to_mesh(sp: u8, segments: &[Segment], leaves: &Foliage, leaf_siz
             segment.end[2] - side[2] * tip,
         ];
         // The quad's face normal (either sign: the shader turns it toward the
-        // camera, the way the renderer culls the prism's back half). This is
-        // the 12-sided prism's per-face shade.
+        // camera, the way the renderer culls the prism's back half) and its
+        // width axis: the shader rebuilds the prism's round normal across the
+        // quad from the pair (`Mesh::quad_prism`).
         let normal = normalize(cross3(side, axis)).unwrap_or([0.0, 0.0, 1.0]);
-        mesh.quad_shaded([&a, &b, &c, &d], slot, normal, SHADE_PRISM);
+        mesh.quad_prism([&a, &b, &c, &d], slot, side, normal);
         // The second quad, rotated 90° about the axis: `axis × side`.
         let mut cross = cross3(axis, side);
         let nc = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
@@ -1923,7 +1968,7 @@ pub fn branches_to_mesh(sp: u8, segments: &[Segment], leaves: &Foliage, leaf_siz
                 corner(&segment.end, -1.0, tip),
             );
             let normal = normalize(cross3(cross, axis)).unwrap_or([0.0, 0.0, 1.0]);
-            mesh.quad_shaded([&e, &f, &g, &h], slot, normal, SHADE_PRISM);
+            mesh.quad_prism([&e, &f, &g, &h], slot, cross, normal);
         }
     }
     // The oak's kite and cactus-A's arm quad are real-size at the terminal
@@ -2096,6 +2141,36 @@ mod tests {
         assert!(ys.iter().any(|y| y.abs() > 0.0));
     }
 
+    /// The shader's `octDecode`, for the round-trip checks.
+    fn decode_octahedral(e: [f64; 2]) -> [f64; 3] {
+        let mut v = [e[0], e[1], 1.0 - e[0].abs() - e[1].abs()];
+        if v[2] < 0.0 {
+            let sign = |x: f64| if x < 0.0 { -1.0 } else { 1.0 };
+            let (x, y) = (v[0], v[1]);
+            v[0] = (1.0 - y.abs()) * sign(x);
+            v[1] = (1.0 - x.abs()) * sign(y);
+        }
+        normalize(v).unwrap()
+    }
+
+    #[test]
+    fn the_octahedral_encoding_round_trips() {
+        for n in [
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+            [1.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.6, -0.48, 0.64],
+            [-0.36, 0.48, -0.8],
+        ] {
+            let uv = octahedral(n);
+            let back = decode_octahedral([uv[0] as f64, uv[1] as f64]);
+            for k in 0..3 {
+                assert!((back[k] - n[k]).abs() < 1e-6, "{:?} -> {:?}", n, back);
+            }
+        }
+    }
+
     #[test]
     fn branches_and_leaves_carry_their_shade_vectors() {
         //  shades a prism face by its normal;  shades a
@@ -2123,13 +2198,42 @@ mod tests {
         assert_eq!(mesh.modes.len(), count);
         // Two branch quads (the segment is a major limb) then the leaf quad.
         assert_eq!(count, 12);
-        for vertex in 0..8 {
-            assert_eq!(mesh.modes[vertex], SHADE_PRISM);
-            let n = &mesh.normals[vertex * 3..vertex * 3 + 3];
-            // Perpendicular to the +z axis and normalised.
-            assert!(n[2].abs() < 1e-6, "{:?}", n);
-            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            assert!((len - 1.0).abs() < 1e-6, "{:?}", n);
+        for quad in 0..2 {
+            let edge = |vertex: usize| {
+                let n = &mesh.normals[vertex * 3..vertex * 3 + 3];
+                [n[0] as f64, n[1] as f64, n[2] as f64]
+            };
+            let first = quad * 4;
+            for vertex in first..first + 4 {
+                assert_eq!(mesh.modes[vertex], SHADE_PRISM);
+                let n = edge(vertex);
+                // The edge vector: perpendicular to the +z axis and normalised.
+                assert!(n[2].abs() < 1e-6, "{:?}", n);
+                let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                assert!((len - 1.0).abs() < 1e-6, "{:?}", n);
+                // The uv decodes to the face normal: unit, perpendicular to the
+                // axis and to the width.
+                let uv = &mesh.uvs[vertex * 2..vertex * 2 + 2];
+                let face = decode_octahedral([uv[0] as f64, uv[1] as f64]);
+                assert!(face[2].abs() < 1e-6, "{:?}", face);
+                assert!(
+                    (face[0] * n[0] + face[1] * n[1]).abs() < 1e-6,
+                    "{:?} {:?}",
+                    face,
+                    n
+                );
+            }
+            // −w, +w, +w, −w: the interpolated edge vector runs −w..+w across.
+            let (a, b, c, d) = (
+                edge(first),
+                edge(first + 1),
+                edge(first + 2),
+                edge(first + 3),
+            );
+            for k in 0..3 {
+                assert!((a[k] + b[k]).abs() < 1e-6 && (b[k] - c[k]).abs() < 1e-6);
+                assert!((a[k] - d[k]).abs() < 1e-6);
+            }
         }
         for vertex in 8..12 {
             assert_eq!(mesh.modes[vertex], SHADE_RIBBON);

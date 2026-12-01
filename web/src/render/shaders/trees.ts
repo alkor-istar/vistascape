@@ -64,6 +64,9 @@ uniform vec2 uTexSize;
 // the same the implementation/the implementation pair the house pass uses (2 x 800 at the refs).
 uniform vec2 uTreeLod;
 
+// The 3D crown's ellipsoid centre in template-local metres (trees.ts crownOf).
+uniform vec3 uCrownCentre;
+
 uniform ivec2 uTiles;
 uniform int uTileSize;
 uniform vec2 uGridMax;
@@ -77,13 +80,17 @@ flat out vec3 vJitter;
 out float vShade;
 out vec2 vUv;
 flat out float vMip;
-// The 3D shading (rules 5 and 8): the face normal / branch direction and the
-// formula the renderer evaluates (SHADE_PRISM / SHADE_RIBBON), plus the
-// cell's whole shade word: bit 0x100 is the self-shadow flag and bit 0x200
-// the tree stamp, which zeroes the cell-shade term.
-flat out vec3 vNormal;
+// The 3D shading (rules 5 and 8): the prism's edge vector / the ribbon's
+// branch direction and the formula the renderer evaluates (SHADE_PRISM /
+// SHADE_RIBBON), plus the cell's whole shade word: bit 0x100 is the
+// self-shadow flag and bit 0x200 the tree stamp, which zeroes the cell-shade
+// term. vNormal is interpolated: a prism quad's edge vector runs −w..+w
+// across its width (trees::geometry::Mesh::quad_prism).
+out vec3 vNormal;
 flat out float vMode;
 flat out float vShadeWord;
+// The vertex relative to the crown centre, template-local metres.
+out vec3 vCrown;
 
 uint shadeAt(ivec2 c) {
   c = clamp(c, ivec2(0), ivec2(uGridMax));
@@ -126,6 +133,7 @@ void main() {
   vMip = mip;
   vNormal = aNormal;
   vMode = aMode;
+  vCrown = aLocal - uCrownCentre;
   // The cell's shade word (the low 8 bits are the terrain shade, bit 0x100 the
   // self-shadow flag, bit 0x200 the tree stamp).
   ivec2 cell = ivec2(floor(aPos.xy / vec2(uGridParams.x, uGridParams.y)));
@@ -149,11 +157,14 @@ flat in vec3 vJitter;
 in float vShade;
 in vec2 vUv;
 flat in float vMip;
-flat in vec3 vNormal;
+in vec3 vNormal;
 flat in float vMode;
 flat in float vShadeWord;
+in vec3 vCrown;
 
 uniform sampler2D uColorTable;
+// The 3D crown's ellipsoid half-axes (template-local metres; zero = none).
+uniform vec3 uCrownRadius;
 // The colour-slot Phong attributes the Enhanced hilite reads.
 uniform sampler2D uAttributes;
 // The billboard's texture (rule 6): the slot index plus the four size-class
@@ -189,6 +200,34 @@ layout(location = 1) out vec4 fragSlot;
  * A leaf quad is the renderer's ribbon: (2·branch·sun + view·sun)/3, both
  * terms ftol(256··), then /8 when shadowed, with **no** cell-shade term.
  */
+/** The octahedral-encoded unit vector a prism quad carries in its uv. */
+vec3 octDecode(vec2 e) {
+  vec3 v = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+  if (v.z < 0.0) {
+    vec2 s = vec2(e.x < 0.0 ? -1.0 : 1.0, e.y < 0.0 ? -1.0 : 1.0);
+    v.xy = (1.0 - abs(v.yx)) * s;
+  }
+  return normalize(v);
+}
+
+/**
+ * The 3D shading normal. A ribbon/leaf keeps its branch direction. A branch
+ * quad is VistaScape's stand-in for the renderer's 12-sided prism, whose
+ * visible half faces the camera (its back-face cull): the quad's face normal
+ * (the uv) is turned toward the camera and bent across the width by the
+ * interpolated edge vector s·w, giving the round prism's s·w + √(1 − s²)·n.
+ * One flat normal across the whole quad made every trunk and limb a single
+ * flat tone with no lit or shaded side.
+ */
+vec3 treeNormal() {
+  if (vMode > 1.5) return normalize(vNormal);
+  vec3 n = octDecode(vUv);
+  if (dot(n, uCameraPos.xyz - vWorld) < 0.0) n = -n;
+  vec3 edge = vNormal;
+  float s2 = min(dot(edge, edge), 1.0);
+  return normalize(edge + sqrt(1.0 - s2) * n);
+}
+
 float treeShade() {
   vec3 sun = normalize(uSunDir.xyz);
   uint word = uint(vShadeWord + 0.5);
@@ -200,16 +239,48 @@ float treeShade() {
     if (shadow) shade = floor(shade / 8.0);
     return clamp(shade, 0.0, 255.0);
   }
-  // VistaScape's branch quad is a two-sided stand-in for the prism face: turn
-  // the face normal toward the camera, as the renderer's back-face cull does.
-  vec3 n = normalize(vNormal);
-  if (dot(n, uCameraPos.xyz - vWorld) < 0.0) n = -n;
-  float t = floor(256.0 * max(dot(n, sun), 0.0));
+  float t = floor(256.0 * max(dot(treeNormal(), sun), 0.0));
   if (shadow) t = floor(t / 8.0);
   t = clamp(t, 0.0, 255.0);
   float cell = (word & 0x200u) != 0u ? 0.0 : float(word & 0xffu);
   return floor((3.0 * t + cell) / 4.0);
 }
+
+#if SHADOW_MAPS
+/**
+ * Enhanced crown self-shadow. The shadow map's texels are metres wide, far
+ * too coarse to darken one leaf behind another inside a crown, so every crown
+ * read as one flat tone. The crown is treated as a uniform foliage volume (its
+ * bounding ellipsoid): the direct light reaching a fragment falls off with the
+ * foliage depth along the ray toward the sun (Beer–Lambert, exp(−k·L/R)), so
+ * the sun-facing side stays lit and the far side and the trunk under the
+ * canopy go dark. x: the direct-light transmittance, y: the ambient occlusion
+ * (the crown's interior sees less sky).
+ */
+vec2 crownShadow() {
+  if (uCrownRadius.x <= 0.0) return vec2(1.0);
+  // Unit-sphere space: p + t·d hits the ellipsoid where |p + t·d| = 1, with t
+  // in template-local metres.
+  vec3 p = vCrown / uCrownRadius;
+  vec3 d = normalize(uSunDir.xyz) / uCrownRadius;
+  float a = dot(d, d);
+  float b = dot(p, d);
+  float c = dot(p, p) - 1.0;
+  float disc = b * b - a * c;
+  float inside = 0.0;
+  if (disc > 0.0) {
+    float root = sqrt(disc);
+    float t0 = max((-b - root) / a, 0.0);
+    float t1 = max((-b + root) / a, 0.0);
+    inside = t1 - t0;
+  }
+  float meanRadius = (uCrownRadius.x + uCrownRadius.y + uCrownRadius.z) / 3.0;
+  // Crossing the whole crown (two radii) leaves ~15 % of the sun.
+  float transmittance = exp(-0.95 * inside / meanRadius);
+  float occlusion = mix(0.6, 1.0, clamp(length(p), 0.0, 1.0));
+  return vec2(transmittance, occlusion);
+}
+#endif
 
 ${TEXTURE_CLASS_SAMPLE_GLSL}
 void main() {
@@ -234,10 +305,24 @@ void main() {
   // the shade byte, plus the Enhanced-only Blinn-Phong hilite below. The 2D
   // blades and the billboard pass the cell's shade; the 3D branches and leaves
   // shade per face (rule 8).
-  float shade = uBillboard > 0.5 || uFlat > 0.5 ? vShade : treeShade();
+  bool solid = uBillboard < 0.5 && uFlat < 0.5;
+  float shade = solid ? treeShade() : vShade;
+  // The 3D faces' shading normal (the slope bias of the shadow-map lookup and
+  // the hilite); the 2D paths keep their (zero) vector.
+  vec3 normal = solid ? treeNormal() : vNormal;
   vec3 ambient = floor(m * uAmbient.rgb / 256.0);
+  // The 3D crown's own self-shadow (direct) and interior occlusion (ambient),
+  // Enhanced only (crownShadow).
+  float crownLight = 1.0;
+#if SHADOW_MAPS
+  if (solid) {
+    vec2 crown = crownShadow();
+    crownLight = crown.x;
+    ambient *= crown.y;
+  }
+#endif
   // The shadow map (SHADOW_MAPS) attenuates the direct term only.
-  vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0 * shadowVisibility(vWorld, vNormal);
+  vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0 * shadowVisibility(vWorld, normal) * crownLight;
   vec3 v = ambient + diffuse;
 
 #if BLINN_PHONG
@@ -252,10 +337,9 @@ void main() {
     vec4 attributes = floor(texelFetch(uAttributes, ivec2(int(vSlot + 0.5), 0), 0) * 255.0
                             + 0.5);
     if (attributes.r > 0.0) {
-      // A branch quad's face normal is turned toward the camera, exactly as
-      // treeShade does; a leaf ribbon keeps its own.
-      vec3 n = normalize(vNormal);
-      if (vMode <= 1.5 && dot(n, uCameraPos.xyz - vWorld) < 0.0) n = -n;
+      // The branch quad's prism normal (turned toward the camera) or the leaf
+      // ribbon's own vector, exactly as treeShade uses.
+      vec3 n = normal;
       vec3 sun = normalize(uSunDir.xyz);
       vec3 halfSum = sun + normalize(uCameraPos.xyz - vWorld);
       // sun and view are unit, so the sum vanishes only when the sun lies
@@ -270,7 +354,7 @@ void main() {
       if ((uint(vShadeWord + 0.5) & 0x100u) != 0u) spec = floor(spec / 8.0);
       // A face turned away from the sun takes no highlight, and the shadow
       // map attenuates it like the diffuse term (SHADOW_MAPS; 1.0 otherwise).
-      float lit = step(0.0, dot(n, sun)) * shadowVisibility(vWorld, n);
+      float lit = step(0.0, dot(n, sun)) * shadowVisibility(vWorld, n) * crownLight;
       v += floor(uLight.rgb * attributes.r * spec * lit / 65536.0);
     }
   }

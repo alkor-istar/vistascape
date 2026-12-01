@@ -18,6 +18,7 @@ import {
   TreeRenderer,
   capDistance,
   chunkLayer,
+  crownOf,
   parseTemplates,
   quadSplitCount,
   speckleAmplitude,
@@ -422,6 +423,36 @@ describe('tree pass', () => {
     expect(blades.kind).toBe(KIND_2D);
     expect(Array.from(blades.vertices.slice(4, 6))).toEqual([0, 0]);
     expect(Array.from(blades.vertices.slice(9, 10))).toEqual([0]);
+  });
+
+  it('bounds a 3D crown by its foliage vertices and leaves the 2D kinds without one', () => {
+    // Two bark vertices (the trunk) and three foliage vertices (the crown).
+    const vertex = (x: number, y: number, z: number, slot: number) => [
+      x,
+      y,
+      z,
+      slot,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+    ];
+    const vertices = new Float32Array([
+      ...vertex(0, 0, 0, 0x41),
+      ...vertex(0, 0, 6, 0x41),
+      ...vertex(-3, -2, 5, 0x23),
+      ...vertex(3, 2, 11, 0x23),
+      ...vertex(1, 0, 8, 0x23),
+    ]);
+    expect(crownOf(vertices, 5)).toEqual({ centre: [0, 0, 8], radius: [3, 2, 3] });
+    // No foliage at all (leaves off): the whole mesh, with a minimum radius.
+    const bare = new Float32Array([...vertex(0, 0, 0, 0x41), ...vertex(0, 0, 4, 0x41)]);
+    expect(crownOf(bare, 2)).toEqual({ centre: [0, 0, 2], radius: [0.05, 0.05, 2] });
+    expect(crownOf(new Float32Array(0), 0)).toBeNull();
+    expect(parseTemplates(packedTemplates())[0]!.crown).toBeNull();
+    expect(parseTemplates(packedBillboards())[0]!.crown).toBeNull();
   });
 
   it('chunks every tree exactly once', () => {

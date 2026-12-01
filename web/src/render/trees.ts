@@ -70,6 +70,8 @@ interface GpuTemplate {
   variant: number;
   vertexCount: number;
   indexCount: number;
+  /** The 3D crown's bounding ellipsoid (`crownOf`); null for the 2D kinds. */
+  crown: TreeCrown | null;
   vao: WebGLVertexArrayObject | null;
   vertexBuffer: WebGLBuffer | null;
   indexBuffer: WebGLBuffer | null;
@@ -131,6 +133,7 @@ function createTemplate(gl: WebGL2RenderingContext, template: ParsedTemplate): G
     variant: template.variant,
     vertexCount: template.vertexCount,
     indexCount: template.indexCount,
+    crown: template.crown,
     vao: objects.vao,
     vertexBuffer: objects.vertexBuffer,
     indexBuffer: objects.indexBuffer,
@@ -233,6 +236,56 @@ export interface ParsedTemplate {
   /** Interleaved `TEMPLATE_VERTEX_FLOATS` per vertex: x, y, z, slot, u, v, nx, ny, nz, mode. */
   vertices: Float32Array;
   indices: Uint32Array;
+  /** The 3D crown's bounding ellipsoid (`crownOf`); null for the 2D kinds. */
+  crown: TreeCrown | null;
+}
+
+/**
+ * A 3D template's crown as an axis-aligned ellipsoid, in template-local metres
+ * (the instance scale is uniform and a 3D tree is never yawed, so the shader
+ * can test the template-local vertex against it directly).
+ */
+export interface TreeCrown {
+  centre: [number, number, number];
+  radius: [number, number, number];
+}
+
+/** The foliage colour slots (`0x22 + species`); the bark is `0x40 + species`. */
+const FOLIAGE_SLOT_MIN = 0x22;
+const FOLIAGE_SLOT_MAX = 0x25;
+
+/**
+ * The crown ellipsoid of a 3D template: the bounding box of its foliage-slot
+ * vertices (the leaves and the foliage-coloured terminal branches), or of the
+ * whole mesh when it has none. The Enhanced crown self-shadow reads it.
+ */
+export function crownOf(vertices: Float32Array, vertexCount: number): TreeCrown | null {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  const scan = (foliageOnly: boolean): boolean => {
+    let found = false;
+    for (let v = 0; v < vertexCount; v += 1) {
+      const base = v * TEMPLATE_VERTEX_FLOATS;
+      const slot = vertices[base + 3]!;
+      if (foliageOnly && (slot < FOLIAGE_SLOT_MIN || slot > FOLIAGE_SLOT_MAX)) continue;
+      found = true;
+      for (let k = 0; k < 3; k += 1) {
+        const value = vertices[base + k]!;
+        if (value < min[k]!) min[k] = value;
+        if (value > max[k]!) max[k] = value;
+      }
+    }
+    return found;
+  };
+  if (!scan(true) && !scan(false)) return null;
+  // A flat crown (a single leaf plane) still needs a non-zero radius.
+  const radius = [0, 1, 2].map((k) => Math.max((max[k]! - min[k]!) / 2, 0.05)) as [
+    number,
+    number,
+    number,
+  ];
+  const centre = [0, 1, 2].map((k) => (min[k]! + max[k]!) / 2) as [number, number, number];
+  return { centre, radius };
 }
 
 /** Floats per packed vertex: position (3), colour slot (1), uv (2), shade (4). */
@@ -259,7 +312,8 @@ export function parseTemplates(packed: Float32Array): ParsedTemplate[] {
     offset += vertexCount * TEMPLATE_VERTEX_FLOATS;
     const indices = Uint32Array.from(packed.subarray(offset, offset + indexCount));
     offset += indexCount;
-    out.push({ species, depth, kind, variant, vertexCount, indexCount, vertices, indices });
+    const crown = kind === KIND_3D ? crownOf(vertices, vertexCount) : null;
+    out.push({ species, depth, kind, variant, vertexCount, indexCount, vertices, indices, crown });
   }
   return out;
 }
@@ -610,6 +664,20 @@ export class TreeRenderer {
     gl.uniform1f(program.uniform('uTreeSize'), params.sizes[template.species] ?? 1);
     const texture = params.billboards[template.species] ?? null;
     gl.uniform2f(program.uniform('uTexSize'), texture?.width ?? 0, texture?.height ?? 0);
+    // The Enhanced crown self-shadow's ellipsoid; a zero radius turns it off.
+    const crown = template.crown;
+    gl.uniform3f(
+      program.uniform('uCrownCentre'),
+      crown?.centre[0] ?? 0,
+      crown?.centre[1] ?? 0,
+      crown?.centre[2] ?? 0,
+    );
+    gl.uniform3f(
+      program.uniform('uCrownRadius'),
+      crown?.radius[0] ?? 0,
+      crown?.radius[1] ?? 0,
+      crown?.radius[2] ?? 0,
+    );
   }
 
   /** Draw every visible tree; returns the counters the status bar reports. */

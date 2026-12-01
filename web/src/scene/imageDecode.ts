@@ -42,7 +42,11 @@ export async function decodeBrowserImage(
       typeof OffscreenCanvas === 'undefined'
         ? Object.assign(document.createElement('canvas'), { width, height })
         : new OffscreenCanvas(width, height);
-    const context = canvas.getContext('2d') as
+    // A CPU-backed canvas: the only use is one getImageData readback, and a
+    // GPU-accelerated 2D canvas (Firefox's default on many systems) can read
+    // a drawn ImageBitmap back as transparent black. The tree billboards
+    // alpha-test every texel, so such a decode made textured 2D trees vanish.
+    const context = canvas.getContext('2d', { willReadFrequently: true }) as
       CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
     if (!context) throw new Error(`cannot decode ${ext}: no 2D canvas context`);
     context.drawImage(bitmap, 0, 0);
