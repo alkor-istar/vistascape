@@ -37,7 +37,7 @@ describe('menu bar', () => {
     expect(text).not.toContain('accelerator');
   });
 
-  it('wires File ▸ New Landscape to the default-scene reset', () => {
+  it('wires File ▸ New Landscape to the startup-scene reset', () => {
     const file = menuDefinitions.find((menu) => menu.id === 'file');
     const first = file?.items[0];
     expect(first?.kind === 'item' ? first.action : undefined).toBe('new-scene');

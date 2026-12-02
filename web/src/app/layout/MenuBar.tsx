@@ -66,8 +66,8 @@ export const menuDefinitions: readonly MenuDefinition[] = [
     id: 'file',
     label: 'File',
     items: [
-      // Replaces the open scene with the compiled-in default document
-      // (`createDefaultDocument`), asking first when there are unsaved edits.
+      // Replaces the open scene with the bundled startup scene
+      // (`public/scenes/startup.vscape`), asking first when there are unsaved edits.
       action('New Landscape', 'new-scene'),
       separator,
       action('Open Landscape…', 'open-landscape'),

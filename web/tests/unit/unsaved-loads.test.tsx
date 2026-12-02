@@ -22,6 +22,11 @@ import { MemoryBlobStore, setSceneBlobStore } from '@/io/blobStore';
 import { openFile, openFiles, saveFile } from '@/io/fileAccess';
 import { createDefaultDocument, type SceneDocument } from '@/scene/document';
 import { documentToNative } from '@/scene/native';
+import {
+  STARTUP_SCENE_NAME,
+  loadStartupSceneDocument,
+  startupSceneOrDefault,
+} from '@/scene/startupScene';
 import { useSceneStore } from '@/scene/store';
 
 import { renderWithTheme } from './helpers';
@@ -78,6 +83,28 @@ const openFileMock = vi.mocked(openFile);
 const openFilesMock = vi.mocked(openFiles);
 const saveFileMock = vi.mocked(saveFile);
 
+/** The heading the mocked bundled startup scene is told apart by. */
+const STARTUP_HEADING = vi.hoisted(() => 555);
+
+// File ▸ New Landscape and the first-run load go through the bundled startup
+// scene; here it is a default document with a distinctive heading.
+vi.mock('@/scene/startupScene', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    loadStartupSceneDocument: vi.fn(),
+    startupSceneOrDefault: vi.fn(async () => {
+      const { createDefaultDocument } = await import('@/scene/document');
+      const document = createDefaultDocument();
+      document.settings.heading = STARTUP_HEADING;
+      return document;
+    }),
+  };
+});
+
+const loadStartupDocumentMock = vi.mocked(loadStartupSceneDocument);
+const startupSceneMock = vi.mocked(startupSceneOrDefault);
+
 /** A default document told apart by its heading. */
 function markedDocument(heading: number): SceneDocument {
   const document = createDefaultDocument();
@@ -103,6 +130,8 @@ beforeEach(() => {
   openFileMock.mockReset();
   openFilesMock.mockReset();
   saveFileMock.mockReset();
+  loadStartupDocumentMock.mockReset();
+  startupSceneMock.mockClear();
 });
 
 afterEach(() => {
@@ -111,7 +140,7 @@ afterEach(() => {
 });
 
 describe('File ▸ New Landscape on unsaved work', () => {
-  const defaultHeading = () => createDefaultDocument().settings.heading;
+  const startupHeading = () => STARTUP_HEADING;
 
   it('resets a clean scene at once, with no question', async () => {
     const { result } = renderHook(() => useSceneFile());
@@ -120,11 +149,11 @@ describe('File ▸ New Landscape on unsaved work', () => {
 
     expect(result.current.unsaved).toBeNull();
     const state = useSceneStore.getState();
-    expect(state.document.settings.heading).toBe(defaultHeading());
+    expect(state.document.settings.heading).toBe(startupHeading());
     expect(state.fileName).toBeNull();
     expect(state.isDirty()).toBe(false);
     expect(state.past).toHaveLength(0);
-    expect(result.current.message).toContain('default scene');
+    expect(result.current.message).toContain('startup scene');
   });
 
   it('asks first, and Cancel keeps the open scene and its edits', async () => {
@@ -139,7 +168,7 @@ describe('File ▸ New Landscape on unsaved work', () => {
     expect(result.current.unsaved).toMatchObject({
       action: 'new',
       sceneName: 'current.vscape',
-      target: 'the default scene',
+      target: 'the startup scene',
     });
     // Nothing is replaced while the question is open.
     expect(heading()).toBe(10);
@@ -157,7 +186,7 @@ describe('File ▸ New Landscape on unsaved work', () => {
     expect(result.current.message).toContain('the open scene is unchanged');
   });
 
-  it('Discard replaces the scene with the default document', async () => {
+  it('Discard replaces the scene with the bundled startup scene', async () => {
     editDocument();
     const { result } = renderHook(() => useSceneFile());
 
@@ -172,8 +201,8 @@ describe('File ▸ New Landscape on unsaved work', () => {
     });
 
     const state = useSceneStore.getState();
-    expect(state.document.settings.heading).toBe(defaultHeading());
-    expect(state.document.settings.haze).toBe(createDefaultDocument().settings.haze);
+    expect(state.document.settings.heading).toBe(startupHeading());
+    expect(state.document.settings.haze).toBe((await startupSceneMock()).settings.haze);
     expect(state.fileName).toBeNull();
     expect(state.isDirty()).toBe(false);
     expect(state.past).toHaveLength(0);
@@ -202,7 +231,36 @@ describe('File ▸ New Landscape on unsaved work', () => {
       await reset;
     });
     expect(result.current.unsaved).toBeNull();
-    expect(useSceneStore.getState().document.settings.heading).toBe(defaultHeading());
+    expect(useSceneStore.getState().document.settings.heading).toBe(startupHeading());
+  });
+});
+
+describe('the bundled startup scene load', () => {
+  it('installs the bundled document without an unsaved question, even on a dirty scene', async () => {
+    editDocument();
+    loadStartupDocumentMock.mockResolvedValue(await startupSceneMock());
+    const { result } = renderHook(() => useSceneFile());
+
+    await act(() => result.current.loadStartupScene());
+
+    expect(result.current.unsaved).toBeNull();
+    const state = useSceneStore.getState();
+    expect(state.document.settings.heading).toBe(STARTUP_HEADING);
+    expect(state.fileName).toBe(STARTUP_SCENE_NAME);
+    expect(state.isDirty()).toBe(false);
+    expect(state.past).toHaveLength(0);
+    expect(result.current.message).toContain('startup scene');
+  });
+
+  it('leaves the open scene untouched when the bundle cannot be read', async () => {
+    loadStartupDocumentMock.mockResolvedValue(null);
+    const { result } = renderHook(() => useSceneFile());
+
+    await act(() => result.current.loadStartupScene());
+
+    expect(heading()).toBe(10);
+    expect(useSceneStore.getState().fileName).toBe('current.vscape');
+    expect(result.current.message).toBeNull();
   });
 });
 

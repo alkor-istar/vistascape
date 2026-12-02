@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import type { ThemeMode } from './theme';
+import { themes, type ThemeMode, type ThemePreference } from './theme';
+
+export type { ThemePreference } from './theme';
 
 const STORAGE_KEY = 'vistascape.theme-mode';
 
-/** `system` follows `prefers-color-scheme`; the other two are explicit overrides. */
-export type ThemePreference = ThemeMode | 'system';
+const themeIds = new Set<string>(Object.keys(themes));
 
+/** `system` follows `prefers-color-scheme`; anything else is a theme id. */
 const isPreference = (value: unknown): value is ThemePreference =>
-  value === 'light' || value === 'dark' || value === 'system';
+  value === 'system' || (typeof value === 'string' && themeIds.has(value));
 
 function readStoredPreference(): ThemePreference {
   try {
@@ -25,17 +27,15 @@ function systemMode(): ThemeMode {
 }
 
 export interface ThemeModeState {
-  /** The mode actually rendered. */
+  /** The theme actually rendered. */
   mode: ThemeMode;
   /** What the user chose (`system` by default). */
   preference: ThemePreference;
   setPreference: (next: ThemePreference) => void;
-  /** Cycles light → dark → system. */
-  cycle: () => void;
 }
 
 /**
- * Theme mode = manual override, else the OS setting.
+ * Theme = manual override, else the OS setting.
  * Persisted in localStorage so the choice survives reloads.
  */
 export function useThemeMode(): ThemeModeState {
@@ -59,14 +59,9 @@ export function useThemeMode(): ThemeModeState {
     }
   }, []);
 
-  const cycle = useCallback(() => {
-    setPreference(preference === 'system' ? 'light' : preference === 'light' ? 'dark' : 'system');
-  }, [preference, setPreference]);
-
   return {
     mode: preference === 'system' ? osMode : preference,
     preference,
     setPreference,
-    cycle,
   };
 }

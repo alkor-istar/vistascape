@@ -49,10 +49,14 @@ const file = {
   placement: null,
   openInstallFile: vi.fn(() => Promise.resolve()),
   resolvePlacement: vi.fn(),
+  loadStartupScene: vi.fn(() => Promise.resolve()),
 } as unknown as SceneFileApi;
+
+const loadStartupMock = file.loadStartupScene as ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   loadMock.mockReset();
+  loadStartupMock.mockClear();
   clearMock.mockClear();
   loadPromptOffMock.mockReset();
   loadPromptOffMock.mockResolvedValue(false);
@@ -129,6 +133,37 @@ describe('restore prompt', () => {
     await user.click(screen.getByRole('button', { name: 'Turn it back on' }));
     await waitFor(() => expect(clearPromptOffMock).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByTestId('restore-prompt-off')).toBeNull());
+  });
+});
+
+describe('the bundled startup scene on a first run', () => {
+  it('loads it when there is no autosave record', async () => {
+    loadMock.mockResolvedValue(null);
+    renderWithTheme(<SceneSession file={file} onMessage={() => undefined} />);
+    await waitFor(() => expect(loadStartupMock).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not load it while a record is offered, and loads it after Discard', async () => {
+    const user = userEvent.setup();
+    await showPrompt();
+    expect(loadStartupMock).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(loadStartupMock).toHaveBeenCalledTimes(1));
+  });
+
+  it('loads it after Discard forever', async () => {
+    const user = userEvent.setup();
+    await showPrompt();
+    await user.click(screen.getByRole('button', { name: 'Discard forever' }));
+    await waitFor(() => expect(loadStartupMock).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not load it when the prompt is dismissed (the record stays for the next visit)', async () => {
+    const user = userEvent.setup();
+    await showPrompt();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByText('Restore last session?')).toBeNull());
+    expect(loadStartupMock).not.toHaveBeenCalled();
   });
 });
 

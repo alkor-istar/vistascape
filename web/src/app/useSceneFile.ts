@@ -46,7 +46,12 @@ import {
   placementFits,
   requestLandscapePlacement,
 } from '@/screens/topo/manualPlacement';
-import { createDefaultDocument, type SceneDocument } from '@/scene/document';
+import type { SceneDocument } from '@/scene/document';
+import {
+  STARTUP_SCENE_NAME,
+  loadStartupSceneDocument,
+  startupSceneOrDefault,
+} from '@/scene/startupScene';
 import { applyLoadRange } from '@/scene/colorInputs';
 import { assertFixedSizeFit, LANDSCAPE_SIZE_FIXED } from '@/scene/landscapeSize';
 import { documentFromNative, documentToNative } from '@/scene/native';
@@ -161,12 +166,18 @@ export interface SceneFileApi {
    */
   resolveUnsaved: (answer: UnsavedAnswer) => Promise<void>;
   /**
-   * File ▸ New Landscape: reset the open scene to the compiled-in default
-   * document (camera, terrain source, colours, path, …), asking first when the
-   * scene has unsaved edits. The reset is a document *load*: it clears the undo
+   * File ▸ New Landscape: reset the open scene to the bundled startup scene
+   * (`public/scenes/startup.vscape`, falling back to the compiled-in default
+   * document when the bundle cannot be read), asking first when the scene has
+   * unsaved edits. The reset is a document *load*: it clears the undo
    * history, like Open Landscape.
    */
   newScene: () => Promise<void>;
+  /**
+   * Load the bundled startup scene without asking: the first run (no autosave
+   * to restore) and the autosave Discard paths have no unsaved edits to drop.
+   */
+  loadStartupScene: () => Promise<void>;
   openLandscape: () => Promise<void>;
   /** Save Landscape: the native `.vscape` archive (zip of scene.json + blobs). */
   saveLandscape: () => Promise<void>;
@@ -704,7 +715,7 @@ export function useSceneFile(): SceneFileApi {
   );
 
   /**
-   * File ▸ New Landscape: replace the document with the compiled-in default.
+   * File ▸ New Landscape: replace the document with the bundled startup scene.
    * It goes through the same load guard and unsaved-changes question as a file
    * open, because the reset clears the undo history with the old scene.
    */
@@ -713,15 +724,36 @@ export function useSceneFile(): SceneFileApi {
       guard(
         'New Landscape',
         async () => {
-          if (!(await confirmUnsaved('new', 'the default scene'))) {
+          if (!(await confirmUnsaved('new', 'the startup scene'))) {
             return 'New Landscape cancelled — the open scene is unchanged';
           }
-          store.getState().replaceDocument(createDefaultDocument());
-          return 'New landscape: the default scene is open';
+          store.getState().replaceDocument(await startupSceneOrDefault());
+          return 'New landscape: the startup scene is open';
         },
         LOAD,
       ),
     [confirmUnsaved, guard, store],
+  );
+
+  /**
+   * The bundled startup scene, installed without the unsaved-changes question:
+   * it only runs on a first visit (no autosave record) and after the record is
+   * discarded, when the open placeholder has nothing to lose. An unreadable
+   * bundle leaves the placeholder in place.
+   */
+  const loadStartupScene = useCallback(
+    () =>
+      guard(
+        'Startup scene',
+        async () => {
+          const document = await loadStartupSceneDocument();
+          if (!document) return null;
+          store.getState().replaceDocument(document, STARTUP_SCENE_NAME);
+          return `${STARTUP_SCENE_NAME}: the bundled startup scene is open`;
+        },
+        LOAD,
+      ),
+    [guard, store],
   );
 
   const openLandscape = useCallback(
@@ -1180,6 +1212,7 @@ export function useSceneFile(): SceneFileApi {
       confirmUnsaved,
       resolveUnsaved,
       newScene,
+      loadStartupScene,
       openLandscape,
       saveLandscape,
       exportV4s,
@@ -1205,6 +1238,7 @@ export function useSceneFile(): SceneFileApi {
       confirmUnsaved,
       resolveUnsaved,
       newScene,
+      loadStartupScene,
       openLandscape,
       saveLandscape,
       exportV4s,

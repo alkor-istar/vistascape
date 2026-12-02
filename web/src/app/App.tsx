@@ -1,5 +1,6 @@
 import isPropValid from '@emotion/is-prop-valid';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Select } from 'react95';
 import styled, { StyleSheetManager, ThemeProvider } from 'styled-components';
 
 import { getAnimationRun, subscribeAnimationRun } from '@/app/animationRun';
@@ -28,7 +29,7 @@ import { StatusBar } from '@/app/layout/StatusBar';
 import { TopoMap } from '@/app/layout/TopoMap';
 import { Viewport, type ViewportSize } from '@/app/layout/Viewport';
 import { ViewportHost, ViewportSlot } from '@/app/layout/ViewportHost';
-import { themes } from '@/app/theme';
+import { themeOptions, themes, type ThemePreference } from '@/app/theme';
 import { stackCss, Toaster } from '@/app/ui';
 import { useHashRoute } from '@/app/useHashRoute';
 import { useKernel } from '@/app/useKernel';
@@ -694,14 +695,17 @@ export function App() {
           </ActionButton>
         </>
       ) : null}
-      <ActionButton
-        type="button"
-        onClick={themeState.cycle}
-        title={`Theme: ${themeState.preference} (click to cycle light → dark → system)`}
-        aria-label={`Theme: ${themeState.preference}. Click to change.`}
-      >
-        theme: {themeState.preference}
-      </ActionButton>
+      <Select<ThemePreference>
+        aria-label={`Theme: ${themeState.preference}`}
+        title={`Theme: ${themeState.preference}`}
+        value={themeState.preference}
+        options={themeOptions.map((option) => ({ ...option }))}
+        menuMaxHeight={320}
+        width={150}
+        onChange={(option) => {
+          if (option) themeState.setPreference(option.value);
+        }}
+      />
     </>
   );
 

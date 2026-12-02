@@ -1,3 +1,5 @@
+import react95Themes from 'react95/dist/themes';
+
 /**
  * react95's theme shape (mirrors `react95/dist/common/themes/types`). Declared
  * locally because the package does not re-export the type from its root entry.
@@ -158,6 +160,52 @@ export const darkTheme: VistaTheme = {
   },
 };
 
-export const themes = { light: lightTheme, dark: darkTheme } as const;
+/**
+ * App tokens derived from a react95 palette so every bundled react95 theme
+ * renders the whole shell, not just the react95 widgets. The viewport keeps
+ * the theme's desktop background as its surround.
+ */
+function appTokensFor(theme: React95Theme): AppTokens {
+  return {
+    viewportSurround: theme.desktopBackground,
+    viewportBorder: theme.borderDarkest,
+    panelBackground: theme.flatLight,
+    textMuted: theme.materialTextDisabled,
+    statusBackground: theme.material,
+    accent: theme.headerBackground,
+    accentText: theme.headerText,
+    menuSurface: theme.canvas,
+    overlay: 'rgba(0, 0, 0, 0.45)',
+  };
+}
 
-export type ThemeMode = keyof typeof themes;
+/** Every react95 theme the package ships, lifted to a full `VistaTheme`. */
+export const bundledReact95Themes: Record<React95ThemeId, VistaTheme> = Object.fromEntries(
+  Object.entries(react95Themes).map(([id, theme]) => [id, { ...theme, app: appTokensFor(theme) }]),
+) as Record<React95ThemeId, VistaTheme>;
+
+export type React95ThemeId = keyof typeof react95Themes;
+
+export const themes: Record<ThemeMode, VistaTheme> = {
+  light: lightTheme,
+  dark: darkTheme,
+  ...bundledReact95Themes,
+};
+
+export type ThemeMode = 'light' | 'dark' | React95ThemeId;
+
+/** What the user can pick in the theme dropdown: a mode override, or `system`. */
+export type ThemePreference = ThemeMode | 'system';
+
+export interface ThemeOption {
+  label: string;
+  value: ThemePreference;
+}
+
+/** Dropdown entries: the built-ins and every bundled react95 theme. */
+export const themeOptions: readonly ThemeOption[] = [
+  { label: 'System', value: 'system' },
+  { label: 'VistaScape Light', value: 'light' },
+  { label: 'VistaScape Dark', value: 'dark' },
+  ...(Object.keys(react95Themes) as React95ThemeId[]).map((id) => ({ label: id, value: id })),
+];

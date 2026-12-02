@@ -45,6 +45,7 @@ const idle = {
   binaryElevation: null,
   openInstallFile: vi.fn(() => Promise.resolve()),
   resolvePlacement: vi.fn(),
+  loadStartupScene: vi.fn(() => Promise.resolve()),
 } as unknown as SceneFileApi;
 
 beforeEach(() => {

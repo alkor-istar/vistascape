@@ -1,6 +1,6 @@
 /**
  * Session glue for the scene: autosave, the "restore last session" prompt, the
- * dev-server startup scene, and the Manual/Auto placement prompt.
+ * bundled startup scene, and the Manual/Auto placement prompt.
  *
  * Mounted once by `App`; it renders only dialogs, never layout.
  */
@@ -89,8 +89,8 @@ export interface SceneSessionProps {
  * Autosave + restore prompt + startup scene.
  *
  * Startup order: an autosaved session wins and is offered for
- * restore; otherwise the dev server loads `startup.v4s` from the install
- * directory. A "Discard forever" preference skips the offer and behaves
+ * restore; otherwise the bundled startup scene (`public/scenes/startup.vscape`)
+ * is loaded. A "Discard forever" preference skips the offer and behaves
  * like the no-record case. A production build starts from the compiled-in
  * default document.
  */
@@ -222,9 +222,10 @@ export function SceneSession({ file, onMessage, closed = false }: SceneSessionPr
     });
   }
 
-  // Offer the last session, or load the dev startup scene. A stored "Discard
-  // forever" flag skips the offer (the record is left alone) and goes straight
-  // to the startup scene, so opting out behaves like a fresh install.
+  // Offer the last session, or load the bundled startup scene. A stored
+  // "Discard forever" flag skips the offer (the record is left alone) and goes
+  // straight to the startup scene, so opting out behaves like a fresh install.
+  const { loadStartupScene } = file;
   useEffect(() => {
     if (testMode) return;
     let cancelled = false;
@@ -237,13 +238,18 @@ export function SceneSession({ file, onMessage, closed = false }: SceneSessionPr
         setRestorable({ savedAt: record.savedAt, fileName: record.fileName });
         return;
       }
-      if (!cancelled) markSessionReady();
+      if (cancelled) return;
+      markSessionReady();
+      // First run (no autosave record): start from the bundled startup scene.
+      // A record the "discard forever" preference skips is left alone — loading
+      // a scene would autosave over it — so the placeholder stays until an edit.
+      if (!record) void loadStartupScene();
     })();
     return () => {
       cancelled = true;
     };
     // The startup decision is made once per page.
-  }, [testMode]);
+  }, [testMode, loadStartupScene]);
 
   useEffect(() => {
     if (file.message) onMessage(file.message);
@@ -282,12 +288,15 @@ export function SceneSession({ file, onMessage, closed = false }: SceneSessionPr
     await clearAutosave();
     setRestorable(null);
     markSessionReady();
+    // The record is gone: behaves like a fresh install, so the bundled
+    // startup scene opens (and autosaves over nothing).
+    void loadStartupScene();
   };
 
   /**
    * "Discard forever": discard the record and store the preference, so
    * the prompt is not offered on later visits. The notice that appears next
-   * carries the preference's only undo.
+   * carries the preference's only undo. Like Discard, the startup scene opens.
    */
   const discardForever = async () => {
     await clearAutosave();
@@ -295,6 +304,7 @@ export function SceneSession({ file, onMessage, closed = false }: SceneSessionPr
     setRestorable(null);
     setRestorePromptOff(true);
     markSessionReady();
+    void loadStartupScene();
     onMessage('Discarded the autosaved session; the restore prompt is now off.');
   };
 
@@ -325,7 +335,7 @@ export function SceneSession({ file, onMessage, closed = false }: SceneSessionPr
           {restorable?.fileName ? ` (${restorable.fileName})` : ''}.
         </Text>
         <Text>
-          Restore it, or discard it and start from the default scene. Closing this prompt keeps the
+          Restore it, or discard it and start from the startup scene. Closing this prompt keeps the
           autosave for the next visit until you edit the scene. Discard forever also stops offering
           to restore on later visits.
         </Text>

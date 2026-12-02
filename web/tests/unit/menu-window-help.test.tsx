@@ -144,7 +144,7 @@ describe('Window menu (S1)', { timeout: 20000 }, () => {
 });
 
 describe('File ▸ New Landscape (web port)', { timeout: 20000 }, () => {
-  it('resets a dirty scene to the default after confirmation', async () => {
+  it('resets a dirty scene to the bundled startup scene after confirmation', async () => {
     useSceneStore.getState().update((draft) => {
       draft.settings.haze = 42;
     });
@@ -159,7 +159,7 @@ describe('File ▸ New Landscape (web port)', { timeout: 20000 }, () => {
     await choose('File', 'New Landscape');
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('New Landscape')).toBeInTheDocument();
-    expect(within(dialog).getByText(/the default scene will replace it/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/the startup scene will replace it/)).toBeInTheDocument();
 
     const user = userEvent.setup();
     await user.click(within(dialog).getByRole('button', { name: 'Start over without saving' }));

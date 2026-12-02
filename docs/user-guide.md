@@ -11,8 +11,9 @@ quality, window and help commands.
 
 ## First run
 
-1. **File ▸ New Landscape** creates the default scene (a generated fractal
-   landscape). If the current scene has unsaved edits, the app asks first.
+1. The app opens the bundled startup scene (a generated fractal landscape,
+   shipped as `public/scenes/startup.vscape`); **File ▸ New Landscape** resets
+   to it. If the current scene has unsaved edits, the app asks first.
 2. The **Topo** panel shows the elevation grid from above, with the camera
    marker and the view wedge. The **3D view** shows the current camera.
 3. The screen panel is one scrolling page per group. The groups are **Terrain**
@@ -30,7 +31,7 @@ progress bar and can be stopped with **Escape**.
 
 | Command                        | What it does                                                                                                    |
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| File ▸ New Landscape           | Replace the scene with the default generated landscape.                                                         |
+| File ▸ New Landscape           | Replace the scene with the bundled startup scene (a generated landscape).                                       |
 | File ▸ Open Landscape…         | Open a native `.vscape` scene, a legacy `.V4S` landscape or `.SCM` colour scheme, or a legacy `.DEM` landscape. |
 | File ▸ Open Region…            | Pick several legacy `.DEM` tiles at once and assemble them into one landscape (overlapping edges are merged).   |
 | File ▸ Save Landscape…         | Save the native `.vscape` scene archive. This is lossless; use it for work in progress.                         |
