@@ -9,6 +9,7 @@
  * state as the scene.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Focus, Move, SearchX, ZoomIn, ZoomOut } from 'lucide-react';
 import styled from 'styled-components';
 
 import { Button } from '@/app/ui';
@@ -833,7 +834,7 @@ export function TopoMapView({ className }: TopoMapViewProps) {
           disabled={!rect}
           onClick={() => zoomFromCentre(ZOOM_STEP)}
         >
-          +
+          <ZoomIn size={16} aria-hidden />
         </Button>
         <Button
           type="button"
@@ -843,7 +844,7 @@ export function TopoMapView({ className }: TopoMapViewProps) {
           disabled={!rect}
           onClick={() => zoomFromCentre(1 / ZOOM_STEP)}
         >
-          −
+          <ZoomOut size={16} aria-hidden />
         </Button>
         <Button
           type="button"
@@ -853,7 +854,7 @@ export function TopoMapView({ className }: TopoMapViewProps) {
           disabled={!rect}
           onClick={() => setView(null)}
         >
-          ⟲
+          <SearchX size={16} aria-hidden />
         </Button>
         <Button
           type="button"
@@ -864,18 +865,7 @@ export function TopoMapView({ className }: TopoMapViewProps) {
           disabled={!rect}
           onClick={centreOnCamera}
         >
-          C
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          square
-          aria-label="Centre on target"
-          title="Centre on target (T)"
-          disabled={!rect}
-          onClick={centreOnTarget}
-        >
-          T
+          <Focus size={16} aria-hidden />
         </Button>
         <Button
           type="button"
@@ -888,7 +878,7 @@ export function TopoMapView({ className }: TopoMapViewProps) {
           disabled={!rect}
           onClick={() => togglePlacement('move')}
         >
-          ✥
+          <Move size={16} aria-hidden />
         </Button>
       </ZoomRow>
       {brush !== 'none' && brushPoint && brushRadius > 0 ? (

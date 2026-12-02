@@ -596,11 +596,10 @@ describe('topo map component', () => {
     expect(screen.getByTestId('topo-empty')).toHaveTextContent('No landscape yet');
     expect(screen.getByLabelText('Zoom in')).toBeDisabled();
     expect(screen.getByLabelText('Centre on camera')).toBeDisabled();
-    expect(screen.getByLabelText('Centre on target')).toBeDisabled();
     expect(screen.getByRole('img', { name: /Topographic map/ })).toBeInTheDocument();
   });
 
-  it('centres the map on the camera and the target from the zoom row (S10)', async () => {
+  it('centres the map on the camera from the zoom row (S10)', async () => {
     setTerrainKernel(flatKernel());
     await refreshTerrain();
     expect(getTerrainRuntime().grid).not.toBeNull();
@@ -608,13 +607,10 @@ describe('topo map component', () => {
     const user = userEvent.setup();
     renderWithTheme(<TopoScreen />);
     const camera = screen.getByRole('button', { name: 'Centre on camera' });
-    const target = screen.getByRole('button', { name: 'Centre on target' });
     expect(camera).toBeEnabled();
-    expect(target).toBeEnabled();
     await user.click(camera);
-    await user.click(target);
     // The C / T keys are a local shortcut (the map's own handler), so a plain
-    // keydown from the body is the same request as the buttons.
+    // keydown from the body is the same request as the button.
     fireEvent.keyDown(document, { key: 'c' });
     fireEvent.keyDown(document, { key: 'T' });
   });
