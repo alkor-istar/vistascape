@@ -341,58 +341,93 @@ describe('the compositor UV', () => {
     expect(v).toBeCloseTo(0.5 / 475, 10);
   });
 
-  it('is 1:1, not a stretch: x = 400 of row 0 samples texel column 400', () => {
+  it('fits the image to the whole frame by default (scale 1.00 = the output size)', () => {
+    // Default placement (0, 0, 1, 1): output x = 400 samples image column
+    // 400 × 710/800 = 355, and the frame's right/bottom edges reach the
+    // image's last texels — the image is scaled to the output, not copied 1:1.
     const { u } = imageUv(400.5, 599.5, frame, image);
-    expect(Math.floor(u * image.width)).toBe(400);
+    expect(Math.floor(u * image.width)).toBe(355);
+    const last = imageUv(799.5, 0.5, frame, image);
+    expect(last.inside).toBe(true);
+    expect(Math.floor(last.u * image.width)).toBe(709);
+    expect(Math.floor(last.v * image.height)).toBe(474);
   });
 
   it('samples the texel centre, not its edge (R14)', () => {
     // Texel 0's centre is image x = 0.5, so the top-left frame pixel reads the
     // first texel with no half-texel bias. An edge UV (0/710) was measured one
-    // texel up-left of the expected 1:1 copy on the sunset sky band.
+    // texel up-left of the expected copy on the sunset sky band.
     const { u, v } = imageUv(0.5, 599.5, frame, image);
     expect(u * image.width).toBeCloseTo(0.5, 10);
     expect(v * image.height).toBeCloseTo(0.5, 10);
-    const last = imageUv(709.5, 599.5 - 474, frame, image);
-    expect(last.u * image.width).toBeCloseTo(709.5, 10);
-    expect(last.v * image.height).toBeCloseTo(474.5, 10);
+    // With the frame the image's own size the default placement is exactly
+    // 1:1, so the frame's bottom-right pixel reads the last texel's centre.
+    const same: FrameSize = { width: image.width, height: image.height };
+    const last = imageUv(image.width - 0.5, 0.5, same, image);
+    expect(last.inside).toBe(true);
+    expect(last.u * image.width).toBeCloseTo(image.width - 0.5, 10);
+    expect(last.v * image.height).toBeCloseTo(image.height - 0.5, 10);
   });
 
-  it('replicates a supersampled block onto one texel at scale 2', () => {
-    // Output pixel 400 is drawing pixels 800 and 801 (gl_FragCoord 800.5 and
-    // 801.5): floor(drawing / 2) = 400 for both, so a whole 2×2 block reads one
-    // image texel and the reduce reproduces it exactly.
+  it('replicates a supersampled block onto one output pixel at scale 2', () => {
+    // Output pixel (400, top-down row 0) is drawing pixels 800/801 × 1198/1199
+    // (gl_FragCoord 800.5/801.5, 1199.5/1198.5): floor(drawing / 2) = 400/599
+    // for the whole 2×2 block, so it reads one image texel and the reduce
+    // reproduces it exactly. Default placement maps it to texel (355, 0).
     for (const fragmentX of [800.5, 801.5]) {
       for (const fragmentY of [1199.5, 1198.5]) {
         const { u, v, inside } = imageUv(fragmentX, fragmentY, frame, image, undefined, 2);
         expect(inside).toBe(true);
-        expect(Math.floor(u * image.width)).toBe(400);
+        expect(Math.floor(u * image.width)).toBe(355);
         expect(Math.floor(v * image.height)).toBe(0);
       }
     }
     expect(Math.floor(imageUv(799.5, 1199.5, frame, image, undefined, 2).u * image.width)).toBe(
-      399,
+      354,
     );
   });
 
-  it('stops at the image edge instead of tiling', () => {
-    expect(imageUv(709.5, 599.5, frame, image).inside).toBe(true);
-    expect(imageUv(710.5, 599.5, frame, image).inside).toBe(false);
-    expect(imageUv(0.5, 599.5 - 475, frame, image).inside).toBe(false);
-    expect(imageUv(0.5, 599.5 - 474, frame, image).inside).toBe(true);
+  it('stops at the placed image edge instead of tiling', () => {
+    // Scale 0.5 draws the image at 400×300 output pixels from (0, 0).
+    const half = { x: 0, y: 0, scaleX: 0.5, scaleY: 0.5 };
+    expect(imageUv(399.5, 599.5, frame, image, undefined, 1, half).inside).toBe(true);
+    expect(imageUv(400.5, 599.5, frame, image, undefined, 1, half).inside).toBe(false);
+    // Top-down row 299 is the last covered row (outputY 300 → fragmentY 300.5).
+    expect(imageUv(0.5, 300.5, frame, image, undefined, 1, half).inside).toBe(true);
+    expect(imageUv(0.5, 299.5, frame, image, undefined, 1, half).inside).toBe(false);
   });
 
-  it('keeps the last texel inside at scale 2 (a centre at 1419.5, not 1421.5)', () => {
-    // Output column 709 = drawing columns 1418/1419; column 710 = 1420/1421.
-    expect(imageUv(1418.5, 1199.5, frame, image, undefined, 2).inside).toBe(true);
-    expect(imageUv(1419.5, 1199.5, frame, image, undefined, 2).inside).toBe(true);
-    expect(imageUv(1421.5, 1199.5, frame, image, undefined, 2).inside).toBe(false);
+  it('offsets the image by its X/Y placement in output pixels', () => {
+    const shifted = { x: 100, y: 50, scaleX: 1, scaleY: 1 };
+    // Top-down pixel (100, 50) is the image's top-left texel: bottom-up
+    // fragmentY = 599 - 50 + 0.5 = 549.5.
+    const first = imageUv(100.5, 549.5, frame, image, undefined, 1, shifted);
+    expect(first.inside).toBe(true);
+    expect(first.u * image.width).toBeCloseTo(0.5, 10);
+    expect(first.v * image.height).toBeCloseTo(0.5, 10);
+    // One pixel left of or above the offset is outside the image.
+    expect(imageUv(99.5, 549.5, frame, image, undefined, 1, shifted).inside).toBe(false);
+    expect(imageUv(100.5, 550.5, frame, image, undefined, 1, shifted).inside).toBe(false);
+  });
+
+  it('zooms the image by its scale (2.00 draws it twice the output size)', () => {
+    const zoomed = { x: 0, y: 0, scaleX: 2, scaleY: 2 };
+    // Output x = 400 samples image 400 × 710 / 1600 = 177.5 → texel 177.
+    const { u, inside } = imageUv(400.5, 599.5, frame, image, undefined, 1, zoomed);
+    expect(inside).toBe(true);
+    expect(Math.floor(u * image.width)).toBe(177);
+  });
+
+  it('treats a non-positive scale as covering nothing', () => {
+    const zero = { x: 0, y: 0, scaleX: 0, scaleY: 1 };
+    expect(imageUv(0.5, 599.5, frame, image, undefined, 1, zero).inside).toBe(false);
   });
 
   it('mirrors the shader, which samples the same texel centre (R14)', () => {
     // A GLSL program cannot be executed here, so pin the two lines that carry
     // the convention; the tiling parity spec gates the actual pixels.
-    expect(IMAGE_FRAGMENT).toContain('(topDown + 0.5) / uImageSize');
+    expect(IMAGE_FRAGMENT).toContain('(floor(imagePixel) + 0.5) / uImageSize');
+    expect(IMAGE_FRAGMENT).toContain('uImageZoom');
     expect(IMAGE_FRAGMENT).toContain('uImageAlpha');
   });
 
@@ -406,12 +441,15 @@ describe('the compositor UV', () => {
       height: 300,
     };
     // The tile covers the frame's bottom-left 300×300: its top row is
-    // top-down row 300 (frame bottom-up row 299).
-    const { u, v } = imageUv(0.5, 299.5, frame, image, { x: tile.x, y: tile.y });
+    // top-down row 300 (frame bottom-up row 299). Default placement maps
+    // frame pixel (0, 300) to image texel (0, 300 × 475/600 = 237).
+    const { u, v, inside } = imageUv(0.5, 299.5, frame, image, { x: tile.x, y: tile.y });
+    expect(inside).toBe(true);
     expect(Math.floor(u * image.width)).toBe(0);
-    expect(Math.floor(v * image.height)).toBe(300);
-    // Its bottom-left pixel is frame row 599, below the 475-row image.
-    expect(imageUv(0.5, 0.5, frame, image, { x: tile.x, y: tile.y }).inside).toBe(false);
+    expect(Math.floor(v * image.height)).toBe(237);
+    // Its bottom-left pixel is frame top-down row 599 → image row
+    // 599 × 475/600 = 474, the image's last row: still covered.
+    expect(imageUv(0.5, 0.5, frame, image, { x: tile.x, y: tile.y }).inside).toBe(true);
   });
 
   it('uses the full-frame pixel for a middle tile', () => {
@@ -424,10 +462,10 @@ describe('the compositor UV', () => {
       height: 300,
     };
     // Tile-local (0.5, 0.5) is frame pixel (300, 300) bottom-up = top-down
-    // row 299, column 300.
+    // (300, 299) → image texel (300 × 710/800 = 266, 299 × 475/600 = 236).
     const { u, v } = imageUv(0.5, 0.5, frame, image, { x: tile.x, y: tile.y });
-    expect(Math.floor(u * image.width)).toBe(300);
-    expect(Math.floor(v * image.height)).toBe(299);
+    expect(Math.floor(u * image.width)).toBe(266);
+    expect(Math.floor(v * image.height)).toBe(236);
   });
 
   it('uses the full-frame pixel for the last, overhanging tile', () => {
@@ -436,21 +474,31 @@ describe('the compositor UV', () => {
     // 3 columns of 267 px and 2 rows of 300 px: the last tile overhangs the
     // frame's right edge by one column (534 + 267 = 801).
     expect([last.x, last.y, last.width, last.height]).toEqual([534, 300, 267, 300]);
-    // The tile's own top-left pixel: local (0.5, height - 0.5).
+    // The tile's own top-left pixel: local (0.5, height - 0.5) is frame
+    // pixel (534, 599) bottom-up = top-down (534, 0) → image texel
+    // (534 × 710/800 = 473.9 → 473, 0).
     const { u, v, inside } = imageUv(0.5, last.height - 0.5, frame, image, {
       x: last.x,
       y: last.y,
     });
     expect(inside).toBe(true);
-    expect(Math.floor(u * image.width)).toBe(534);
+    expect(Math.floor(u * image.width)).toBe(473);
     expect(Math.floor(v * image.height)).toBe(0);
-    // Tile column 176 is frame column 710, the first one past the image.
-    expect(imageUv(176.5, last.height - 0.5, frame, image, { x: last.x, y: last.y }).inside).toBe(
-      false,
-    );
-    expect(imageUv(175.5, last.height - 0.5, frame, image, { x: last.x, y: last.y }).inside).toBe(
-      true,
-    );
+    // Tile column 176 is frame column 710 → image column 710 × 710/800 = 630.1 → 630.
+    const column = imageUv(176.5, last.height - 0.5, frame, image, { x: last.x, y: last.y });
+    expect(column.inside).toBe(true);
+    expect(Math.floor(column.u * image.width)).toBe(630);
+  });
+
+  it('applies the placement after the tile origin', () => {
+    // Tile (300, 300), placement offset (100, 50): tile-local (0.5, 0.5) is
+    // frame top-down (300, 299) → image ((300−100) × 710/800 = 177.5,
+    // (299−50) × 475/600 = 197.7) → texel (177, 197).
+    const shifted = { x: 100, y: 50, scaleX: 1, scaleY: 1 };
+    const { u, v, inside } = imageUv(0.5, 0.5, frame, image, { x: 300, y: 300 }, 1, shifted);
+    expect(inside).toBe(true);
+    expect(Math.floor(u * image.width)).toBe(177);
+    expect(Math.floor(v * image.height)).toBe(197);
   });
 });
 
@@ -489,13 +537,73 @@ describe('the foreground key', () => {
       width: 3,
       height: 1,
       pixels: new Uint8Array([
-        0, 0, 0, 0, // fully transparent: the frame shows through
-        0, 0, 0, 128, // half-transparent black: a 50% blend towards black
-        255, 255, 255, 255, // opaque white
+        0,
+        0,
+        0,
+        0, // fully transparent: the frame shows through
+        0,
+        0,
+        0,
+        128, // half-transparent black: a 50% blend towards black
+        255,
+        255,
+        255,
+        255, // opaque white
       ]),
     };
     const out = compositeForeground(frame, 3, 1, image);
     expect(Array.from(out)).toEqual([200, 200, 200, 255, 100, 100, 100, 255, 255, 255, 255, 255]);
+  });
+
+  it('scales the foreground to the whole output by default (scale 1.00 = the frame)', () => {
+    // A 2×1 image over a 4×2 frame: each image texel fills a 2×2 output block.
+    const frame = new Uint8Array(4 * 2 * 4).fill(100);
+    for (let i = 3; i < frame.length; i += 4) frame[i] = 255;
+    const image = {
+      width: 2,
+      height: 1,
+      pixels: new Uint8Array([10, 20, 30, 255, 40, 50, 60, 255]),
+    };
+    const out = compositeForeground(frame, 4, 2, image);
+    expect(Array.from(out)).toEqual([
+      10, 20, 30, 255, 10, 20, 30, 255, 40, 50, 60, 255, 40, 50, 60, 255, 10, 20, 30, 255, 10, 20,
+      30, 255, 40, 50, 60, 255, 40, 50, 60, 255,
+    ]);
+  });
+
+  it('offsets and scales the foreground by its placement', () => {
+    // Placement (1, 0, 0.5, 1) on a 4×2 frame draws the 2×1 image at output
+    // x = 1..2 (drawn width 4 × 0.5 = 2): output pixel x samples image texel
+    // (x − 1) × 2 / 2 = x − 1.
+    const frame = new Uint8Array(4 * 2 * 4).fill(100);
+    for (let i = 3; i < frame.length; i += 4) frame[i] = 255;
+    const image = {
+      width: 2,
+      height: 1,
+      pixels: new Uint8Array([10, 20, 30, 255, 40, 50, 60, 255]),
+    };
+    const out = compositeForeground(frame, 4, 2, image, { x: 1, y: 0, scaleX: 0.5, scaleY: 1 });
+    expect(Array.from(out)).toEqual([
+      100, 100, 100, 255, 10, 20, 30, 255, 40, 50, 60, 255, 100, 100, 100, 255, 100, 100, 100, 255,
+      10, 20, 30, 255, 40, 50, 60, 255, 100, 100, 100, 255,
+    ]);
+  });
+
+  it('leaves the frame alone where the placement does not cover or the scale is not positive', () => {
+    const frame = new Uint8Array([1, 2, 3, 255, 4, 5, 6, 255]);
+    const image = {
+      width: 2,
+      height: 1,
+      pixels: new Uint8Array([10, 20, 30, 255, 40, 50, 60, 255]),
+    };
+    // Offset past the frame: nothing is covered.
+    expect(
+      Array.from(compositeForeground(frame, 2, 1, image, { x: 5, y: 0, scaleX: 1, scaleY: 1 })),
+    ).toEqual(Array.from(frame));
+    // Zero scale: nothing is covered (no division by zero).
+    expect(
+      Array.from(compositeForeground(frame, 2, 1, image, { x: 0, y: 0, scaleX: 0, scaleY: 1 })),
+    ).toEqual(Array.from(frame));
   });
 });
 

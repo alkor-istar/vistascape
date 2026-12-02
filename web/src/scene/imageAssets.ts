@@ -4,11 +4,14 @@
  * The renderer draws the background before the sweep and the foreground after
  * it (docs/architecture.md rule 10, docs/user-guide.md):
  *
- *  - **background** — tiled at native size from the frame's top-left, opaque,
- *    so it only shows where the sky/terrain do not cover it;
- *  - **foreground** — overlaid at native size from the frame's top-left after
- *    the sweep, transparent where its alpha channel says so (PNG/WebP with
- *    real transparency) or where it is pure black (legacy keyed art).
+ *  - **background** — placed by `settings.background_placement` (X/Y offset
+ *    in output pixels, scale where 1.00 spans the full output; the default
+ *    0, 0, 1, 1 fits the whole frame), opaque, so it only shows where the
+ *    sky/terrain do not cover it;
+ *  - **foreground** — overlaid after the sweep, placed by
+ *    `settings.foreground_placement` the same way, transparent where its
+ *    alpha channel says so (PNG/WebP with real transparency) or where it is
+ *    pure black (legacy keyed art).
  *
  * The document keeps one `SceneImageRef` per side (`images.background` /
  * `images.foreground`) pointing at the decoded RGBA pixels in the blob store,

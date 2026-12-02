@@ -73,6 +73,8 @@ import {
   compositeForeground,
   hasAlphaTransparency,
   imagePassFrame,
+  placementOf,
+  type ImagePlacement,
 } from './imageQuad';
 import {
   exposureGain,
@@ -351,6 +353,8 @@ interface RenderPlan {
   dither: DitherOptions | null;
   /** The foreground overlay, composited after the reduce (null when off). */
   foreground: ImageAsset | null;
+  /** The foreground's placement on the output frame (`foreground_placement`). */
+  foregroundPlacement: ImagePlacement;
   /** The per-slot flare table, or null when the pass is off. */
   flare: FlareTable | null;
   tiles: RenderTile[];
@@ -1690,6 +1694,7 @@ export class Renderer {
     // The foreground is painted after the frame is rendered, so it belongs on
     // the reduced output, not on the supersampled frame.
     const foreground = settings.foreground !== 0 ? (this.scene.foreground ?? null) : null;
+    const foregroundPlacement = placementOf(settings.foreground_placement);
     // The per-slot flare post-pass: gated by `flare` (V4S 0x2dc, default 1) and
     // driven by the colour table's per-slot
     // flare attributes. Null when the switch is off or no slot glows.
@@ -1717,6 +1722,7 @@ export class Renderer {
       filter,
       dither,
       foreground,
+      foregroundPlacement,
       flare,
       tiles: tileGrid(frameWidth, frameHeight, limit),
     };
@@ -2145,8 +2151,9 @@ export class Renderer {
   }
 
   /**
-   * The background overlay: native size from the frame's top-left, un-keyed
-   * (every texel writes colour).
+   * The background overlay: placed by `background_placement` (offset in
+   * output pixels, scale where 1.00 spans the full output), un-keyed (every
+   * covered texel writes colour).
    *
    * In a final render it writes alpha 0, the dither's "background only" mask
    * (`drawImagePass`): the renderer composites it before the sweep, so the
@@ -2160,11 +2167,20 @@ export class Renderer {
     height: number,
   ): void {
     if (!scene.backgroundOn || !scene.background) return;
-    this.drawImagePass(gpu, gpu.background, scene.background, request, width, height, false);
+    this.drawImagePass(
+      gpu,
+      gpu.background,
+      scene.background,
+      request,
+      width,
+      height,
+      false,
+      placementOf(scene.document.settings.background_placement),
+    );
   }
 
   /**
-   * The foreground overlay: native size from the frame's top-left, keyed on
+   * The foreground overlay: placed by `foreground_placement`, keyed on
    * its alpha channel when it has one, pure black otherwise.
    */
   private drawForeground(
@@ -2180,7 +2196,16 @@ export class Renderer {
     // `finishedImage` (after the dither and the AA reduce); only the preview,
     // which is always 1×, draws it here.
     if (request.target === 'final') return;
-    this.drawImagePass(gpu, gpu.foreground, scene.foreground, request, width, height, true);
+    this.drawImagePass(
+      gpu,
+      gpu.foreground,
+      scene.foreground,
+      request,
+      width,
+      height,
+      true,
+      placementOf(scene.document.settings.foreground_placement),
+    );
   }
 
   /**
@@ -2199,6 +2224,7 @@ export class Renderer {
     width: number,
     height: number,
     keyed: boolean,
+    placement: ImagePlacement,
   ): void {
     const gl = this.gl;
     const program = gpu.programs.get(
@@ -2214,6 +2240,8 @@ export class Renderer {
     gl.uniform2f(program.uniform('uImageFrame'), frame.width, frame.height);
     gl.uniform2f(program.uniform('uImageSize'), asset.width, asset.height);
     gl.uniform1f(program.uniform('uImageScale'), scale);
+    gl.uniform2f(program.uniform('uImageOffset'), placement.x, placement.y);
+    gl.uniform2f(program.uniform('uImageZoom'), placement.scaleX, placement.scaleY);
     gl.uniform1f(program.uniform('uImageKey'), keyed ? FOREGROUND_BLACK_KEY : -1);
     // A foreground that carries real transparency is keyed on its alpha
     // channel, not on pure black (vignette.webp is black in every RGB texel).
@@ -4398,8 +4426,9 @@ function reducedImage(plan: RenderPlan, reducer: FrameReducer): RenderedImage {
 }
 
 /**
- * The foreground is overlaid after the frame, on the reduced output:
- * native size, top-left, undithered.
+ * The foreground is overlaid after the frame, on the reduced output: placed
+ * by `foreground_placement` (offset in output pixels, scale where 1.00 spans
+ * the full output), undithered.
  *
  * The alpha channel is the scene-coverage mask the dither reads (0 = only the
  * background wrote the pixel). It has done its job by here, and the result is
@@ -4408,7 +4437,13 @@ function reducedImage(plan: RenderPlan, reducer: FrameReducer): RenderedImage {
  */
 function overlaidImage(plan: RenderPlan, reduced: Uint8Array): RenderedImage {
   const pixels = plan.foreground
-    ? compositeForeground(reduced, plan.width, plan.height, plan.foreground)
+    ? compositeForeground(
+        reduced,
+        plan.width,
+        plan.height,
+        plan.foreground,
+        plan.foregroundPlacement,
+      )
     : reduced;
   for (let index = 3; index < pixels.length; index += 4) pixels[index] = 255;
   return { width: plan.width, height: plan.height, rgba: pixels, cancelled: false };

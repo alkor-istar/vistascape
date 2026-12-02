@@ -231,6 +231,10 @@ export interface SceneSettings {
   image_supersample: number;
   /** Smooth shading — Shades the terrain from smooth per-vertex normals (the displaced mesh's averaged facets) instead of the flat per-facet shading, at every subdivision level. Enhanced features only: the renderer ignores the flag when Enhanced is off. */
   smooth_shading: number;
+  /** Background placement (px, px, ×, ×) — Background overlay placement [x, y, scaleX, scaleY]: x/y are the image top-left corner in output pixels (0, 0 = the render top-left), scaleX/scaleY scale the image so 1.00 spans the full output width/height. The image is sampled nearest-neighbour, never tiled. Port addition: the renderer copies the image 1:1 from the top-left; the port scales it to the output (preview viewport or render size). */
+  background_placement: [number, number, number, number];
+  /** Foreground placement (px, px, ×, ×) — Foreground overlay placement [x, y, scaleX, scaleY]: x/y are the image top-left corner in output pixels (0, 0 = the render top-left), scaleX/scaleY scale the image so 1.00 spans the full output width/height. The image is sampled nearest-neighbour, never tiled. Port addition: the renderer copies the image 1:1 from the top-left; the port scales it to the output (preview viewport or render size). */
+  foreground_placement: [number, number, number, number];
 }
 
 /** The compiled-in default scene (docs/parameters.md "Conventions"). */
@@ -333,6 +337,8 @@ export const SCENE_DEFAULTS: SceneSettings = {
   frame_rate: 15,
   image_supersample: 1,
   smooth_shading: 0,
+  background_placement: [0, 0, 1, 1],
+  foreground_placement: [0, 0, 1, 1],
 };
 
 /** Runtime metadata for every setting (V4S fields, default). */
@@ -1012,6 +1018,18 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
     kind: 'setting',
     v4s: [],
     default: 0,
+  },
+  background_placement: {
+    id: 'background_placement',
+    kind: 'setting',
+    v4s: [],
+    default: [0, 0, 1, 1],
+  },
+  foreground_placement: {
+    id: 'foreground_placement',
+    kind: 'setting',
+    v4s: [],
+    default: [0, 0, 1, 1],
   },
 };
 

@@ -74,6 +74,29 @@ export interface FrameSize {
 }
 
 /**
+ * An overlay's placement: `x`/`y` are the image's top-left corner in output
+ * pixels (0, 0 = the render's top-left), `scaleX`/`scaleY` scale the image so
+ * 1.00 spans the full output width/height. The settings store this as the
+ * `[x, y, scaleX, scaleY]` tuple (`background_placement` /
+ * `foreground_placement`); the default `{0, 0, 1, 1}` fits the image to the
+ * entire output.
+ */
+export interface ImagePlacement {
+  x: number;
+  y: number;
+  scaleX: number;
+  scaleY: number;
+}
+
+/** The placement settings tuple → the renderer's placement struct. */
+export function placementOf(tuple: readonly [number, number, number, number]): ImagePlacement {
+  return { x: tuple[0], y: tuple[1], scaleX: tuple[2], scaleY: tuple[3] };
+}
+
+/** The placement that fits the image to the whole output frame. */
+export const FIT_FRAME_PLACEMENT: ImagePlacement = { x: 0, y: 0, scaleX: 1, scaleY: 1 };
+
+/**
  * Where one framebuffer pixel of an overlay pass samples the image.
  *
  * `fragmentX`/`fragmentY` are `gl_FragCoord.xy` — bottom-up, relative to the
@@ -82,13 +105,18 @@ export interface FrameSize {
  * also bottom-up (0, 0 for a single pass), and `scale` is the supersampling
  * factor the background shader divides the drawing pixel by (its
  * `uImageScale`). A drawing pixel belongs to the output pixel
- * `floor(drawingPixel / scale)`, whose centre is `outputPixel + 0.5` — the
- * image is indexed by **texel centres**, so output pixel x samples image texel
- * x (the renderer copies pixels 1:1). Sampling a texel *edge* instead let the
- * driver's NEAREST rounding pick the texel up-left of the renderer's copy
- * (R14: that read the whole top sky band one texel off, mean 3.5 levels).
- * `inside` is false where the image does not cover the frame, which the shader
- * discards: texel `width − 1` is inside, texel `width` is not.
+ * `floor(drawingPixel / scale)`.
+ *
+ * The placement maps that output pixel — top-down — into image texels: the
+ * image is drawn at `(x, y)` with size `frame × (scaleX, scaleY)`, so output
+ * pixel `p` samples image position `(p − offset) × image / (frame × zoom)`,
+ * rounded **down** to a whole texel (NEAREST, the renderer copies pixels, it
+ * never interpolates). The image is indexed by **texel centres**, so texel
+ * `t` is sampled at `(t + 0.5) / image` — a texel *edge* UV let the driver's
+ * NEAREST rounding pick the texel up-left of the renderer's copy (R14: that
+ * read the whole top sky band one texel off, mean 3.5 levels). `inside` is
+ * false where the placed image does not cover the frame, which the shader
+ * discards: the image is never tiled.
  */
 export function imageUv(
   fragmentX: number,
@@ -97,14 +125,22 @@ export function imageUv(
   image: FrameSize,
   origin: { x: number; y: number } = { x: 0, y: 0 },
   scale = 1,
+  placement: ImagePlacement = FIT_FRAME_PLACEMENT,
 ): { u: number; v: number; inside: boolean } {
   // `frame` is the *output* frame; the tile origin is in drawing pixels.
   const outputX = Math.floor((fragmentX + origin.x) / scale);
   const outputY = Math.floor((fragmentY + origin.y) / scale);
-  const topDown = frame.height - 1 - outputY;
-  const u = (outputX + 0.5) / image.width;
-  const v = (topDown + 0.5) / image.height;
-  return { u, v, inside: u >= 0 && v >= 0 && u < 1 && v < 1 };
+  const topDownX = outputX;
+  const topDownY = frame.height - 1 - outputY;
+  if (!(placement.scaleX > 0) || !(placement.scaleY > 0)) {
+    return { u: 0, v: 0, inside: false };
+  }
+  const imageX = ((topDownX - placement.x) * image.width) / (frame.width * placement.scaleX);
+  const imageY = ((topDownY - placement.y) * image.height) / (frame.height * placement.scaleY);
+  const inside = imageX >= 0 && imageY >= 0 && imageX < image.width && imageY < image.height;
+  const u = (Math.floor(imageX) + 0.5) / image.width;
+  const v = (Math.floor(imageY) + 0.5) / image.height;
+  return { u, v, inside };
 }
 
 /**
@@ -143,9 +179,11 @@ export function imagePassFrame(
  *
  * The renderer calls the foreground pass **after** `render_frame`
  * ( → ), so it lands on the final W×H image, not on the
- * 2× buffer: the image covers its own native pixels from the top-left and
- * nothing is dithered. This mirrors the overlay shader (`imageUv`) at
- * scale 1.
+ * 2× buffer: nothing of it is dithered. This mirrors the overlay shader
+ * (`imageUv`) at scale 1: every output pixel samples the placed image —
+ * top-down pixel `p` reads texel `floor((p − offset) × image / (frame ×
+ * zoom))`, nearest-neighbour, and pixels the image does not cover keep the
+ * frame.
  *
  * The transparency gate is per image: the **alpha channel** when the pixels
  * carry real transparency (`hasAlphaTransparency` — semi-transparent texels
@@ -157,14 +195,20 @@ export function compositeForeground(
   width: number,
   height: number,
   image: { width: number; height: number; pixels: Uint8Array },
+  placement: ImagePlacement = FIT_FRAME_PLACEMENT,
 ): Uint8Array {
   const out = new Uint8Array(rgba);
-  const columns = Math.min(width, image.width);
-  const rows = Math.min(height, image.height);
   const useAlpha = hasAlphaTransparency(image.pixels);
-  for (let y = 0; y < rows; y += 1) {
-    for (let x = 0; x < columns; x += 1) {
-      const source = (y * image.width + x) * 4;
+  const { x: offsetX, y: offsetY, scaleX, scaleY } = placement;
+  if (!(scaleX > 0) || !(scaleY > 0)) return out;
+  for (let y = 0; y < height; y += 1) {
+    const imageY = ((y - offsetY) * image.height) / (height * scaleY);
+    if (imageY < 0 || imageY >= image.height) continue;
+    const texelY = Math.floor(imageY);
+    for (let x = 0; x < width; x += 1) {
+      const imageX = ((x - offsetX) * image.width) / (width * scaleX);
+      if (imageX < 0 || imageX >= image.width) continue;
+      const source = (texelY * image.width + Math.floor(imageX)) * 4;
       const r = image.pixels[source]!;
       const g = image.pixels[source + 1]!;
       const b = image.pixels[source + 2]!;

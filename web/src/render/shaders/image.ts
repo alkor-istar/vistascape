@@ -1,7 +1,8 @@
 /**
  * The Image screen's overlay pass: one full-viewport quad that
- * samples a background or foreground image at its native size from the
- * frame's top-left (docs/architecture.md rule 10).
+ * samples a background or foreground image placed by the overlay's
+ * placement settings (`background_placement` / `foreground_placement`,
+ * docs/architecture.md rule 10).
  *
  * The UV is built from `gl_FragCoord` — the framebuffer pixel — rather than
  * from an interpolated vertex UV, so the same shader is exact for the
@@ -12,19 +13,23 @@
  * `uImageScale` is the supersampling factor. The background is painted at
  * output resolution before the sweep, then replicated 2×2 into the
  * supersampled buffer: dividing the drawing pixel by the scale
- * (floor) makes one image texel fill the whole block, which is why the
+ * (floor) makes one output pixel fill the whole block, which is why the
  * overlay is not resampled or softened by the AA pass. The foreground is
  * composited after the reduce (`compositeForeground`) instead, so it never
  * sees a scale above 1.
  *
- * Sampling is NEAREST (the renderer copies pixels 1:1, no scaling), and the
- * UV is built from the **texel centre**: `outputPixel` is a 0-based texel
- * index, so its centre is `outputPixel + 0.5` in image pixels (a texel edge
- * would make NEAREST depend on how the driver rounds an exact integer
- * coordinate, and was measured one texel up-left of the renderer's copy).
- * A pixel outside the image is discarded: the image covers exactly its own
- * `width × height` pixels, the rest of the frame keeps what was drawn before
- * it. `uImageKey` is the transparency key — pure black for a black-keyed
+ * `uImageOffset`/`uImageZoom` are the placement: the image is drawn at
+ * `(x, y)` output pixels from the frame's top-left with size
+ * `frame × zoom`, so output pixel `p` (top-down) samples image position
+ * `(p − offset) × imageSize / (frame × zoom)`. Sampling is NEAREST — the
+ * renderer copies pixels, it never interpolates — rounded down to a whole
+ * texel, and the UV is built from the **texel centre**: texel `t` is sampled
+ * at `(t + 0.5) / imageSize` (a texel edge would make NEAREST depend on how
+ * the driver rounds an exact integer coordinate, and was measured one texel
+ * up-left of the renderer's copy, R14). A pixel the placed image does not
+ * cover is discarded: the image is never tiled. At the default placement
+ * `(0, 0, 1, 1)` the image is scaled to fit the entire output frame.
+ * `uImageKey` is the transparency key — pure black for a black-keyed
  * foreground (`FOREGROUND_BLACK_KEY`), and negative for the background,
  * which is opaque. `uImageUseAlpha` switches a foreground to its **alpha
  * channel** instead: PNG/WebP art that carries real transparency (e.g.
@@ -64,6 +69,10 @@ uniform vec2 uImageFrame;
 uniform vec2 uImageSize;
 // Drawing pixels per output pixel (1, 2 or 4): the background is replicated.
 uniform float uImageScale;
+// Placement: the image's top-left corner in output pixels (0, 0 = the frame's
+// top-left) and the zoom where 1.00 spans the full output width/height.
+uniform vec2 uImageOffset;
+uniform vec2 uImageZoom;
 // Pixels whose largest channel is at or below this are transparent (0 = black).
 uniform float uImageKey;
 // 1 when the alpha channel — not the black key — is the transparency gate.
@@ -87,10 +96,15 @@ void main() {
   // indexed from the top-left, and outputPixel.y is the bottom-up pixel index
   // (0-based), so the top-down row is height - 1 - outputPixel.y.
   vec2 topDown = vec2(outputPixel.x, uImageFrame.y - 1.0 - outputPixel.y);
-  // A texel index's *centre* in image pixels: the renderer's copy is 1:1, so
-  // output pixel x reads image texel x.
-  vec2 uv = (topDown + 0.5) / uImageSize;
-  if (uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0) discard;
+  // The placement: the image is drawn at uImageOffset with size
+  // uImageFrame * uImageZoom, so this output pixel samples image position
+  // (topDown - offset) * imageSize / (frame * zoom), rounded down to a whole
+  // texel (NEAREST; the renderer copies pixels, it never interpolates).
+  if (uImageZoom.x <= 0.0 || uImageZoom.y <= 0.0) discard;
+  vec2 imagePixel = (topDown - uImageOffset) * uImageSize / (uImageFrame * uImageZoom);
+  if (imagePixel.x < 0.0 || imagePixel.y < 0.0 || imagePixel.x >= uImageSize.x || imagePixel.y >= uImageSize.y) discard;
+  // A texel index's *centre* in UV: texel t is sampled at (t + 0.5) / size.
+  vec2 uv = (floor(imagePixel) + 0.5) / uImageSize;
   vec4 texel = texture(uImage, uv);
   if (uImageUseAlpha > 0.5) {
     // Alpha-keyed foreground: blend by texel.a (the pass runs with SRC_ALPHA,

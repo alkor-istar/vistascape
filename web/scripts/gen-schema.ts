@@ -96,11 +96,41 @@ export const PORT_SETTINGS: readonly CatalogParameter[] = [
     unit: null,
     range: '0/1',
     effect:
-      'Shades the terrain from smooth per-vertex normals (the displaced mesh\'s averaged facets) instead of the flat per-facet shading, at every subdivision level.',
+      "Shades the terrain from smooth per-vertex normals (the displaced mesh's averaged facets) instead of the flat per-facet shading, at every subdivision level.",
     notes: 'Enhanced features only: the renderer ignores the flag when Enhanced is off.',
     script: [],
     v4s: null,
     default: 0,
+  },
+  {
+    id: 'background_placement',
+    label: 'Background placement',
+    group: 'Image and output',
+    kind: 'setting',
+    unit: 'px, px, ×, ×',
+    range: 'x/y -8192…8192 px; scale 0.05…100',
+    effect:
+      'Background overlay placement [x, y, scaleX, scaleY]: x/y are the image top-left corner in output pixels (0, 0 = the render top-left), scaleX/scaleY scale the image so 1.00 spans the full output width/height. The image is sampled nearest-neighbour, never tiled.',
+    notes:
+      'Port addition: the renderer copies the image 1:1 from the top-left; the port scales it to the output (preview viewport or render size).',
+    script: [],
+    v4s: null,
+    default: [0, 0, 1, 1],
+  },
+  {
+    id: 'foreground_placement',
+    label: 'Foreground placement',
+    group: 'Image and output',
+    kind: 'setting',
+    unit: 'px, px, ×, ×',
+    range: 'x/y -8192…8192 px; scale 0.05…100',
+    effect:
+      'Foreground overlay placement [x, y, scaleX, scaleY]: x/y are the image top-left corner in output pixels (0, 0 = the render top-left), scaleX/scaleY scale the image so 1.00 spans the full output width/height. The image is sampled nearest-neighbour, never tiled.',
+    notes:
+      'Port addition: the renderer copies the image 1:1 from the top-left; the port scales it to the output (preview viewport or render size).',
+    script: [],
+    v4s: null,
+    default: [0, 0, 1, 1],
   },
 ];
 

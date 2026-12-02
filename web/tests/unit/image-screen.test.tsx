@@ -229,6 +229,66 @@ describe('Image screen overlays (features/image.md)', () => {
   });
 });
 
+describe('Image screen overlay placement (features/image.md)', () => {
+  it('defaults to x 0, y 0, scale 1.00 × 1.00 for both overlays', () => {
+    renderWithTheme(<ImageScreen />);
+    expect(settings().background_placement).toEqual([0, 0, 1, 1]);
+    expect(settings().foreground_placement).toEqual([0, 0, 1, 1]);
+    expect(screen.getByLabelText('Background X')).toHaveValue(0);
+    expect(screen.getByLabelText('Background Y')).toHaveValue(0);
+    expect(screen.getByLabelText('Background scale X')).toHaveValue(1);
+    expect(screen.getByLabelText('Background scale Y')).toHaveValue(1);
+    expect(screen.getByLabelText('Foreground scale X')).toHaveValue(1);
+  });
+
+  it('writes the X/Y offset fields as whole output pixels', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<ImageScreen />);
+
+    const x = screen.getByLabelText('Background X');
+    await user.clear(x);
+    await user.type(x, '120{Enter}');
+    expect(settings().background_placement).toEqual([120, 0, 1, 1]);
+
+    const y = screen.getByLabelText('Foreground Y');
+    await user.clear(y);
+    await user.type(y, '-40{Enter}');
+    expect(settings().foreground_placement).toEqual([0, -40, 1, 1]);
+  });
+
+  it('steps the scale fields by 0.05 at 2 digits of precision', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<ImageScreen />);
+
+    await user.click(screen.getByRole('button', { name: 'Foreground scale X: Increase' }));
+    expect(settings().foreground_placement).toEqual([0, 0, 1.05, 1]);
+    await user.click(screen.getByRole('button', { name: 'Foreground scale X: Decrease' }));
+    await user.click(screen.getByRole('button', { name: 'Foreground scale X: Decrease' }));
+    expect(settings().foreground_placement).toEqual([0, 0, 0.95, 1]);
+
+    const scaleY = screen.getByLabelText('Background scale Y');
+    await user.clear(scaleY);
+    await user.type(scaleY, '1.234{Enter}');
+    // Committed at the field's 2-digit precision.
+    expect(settings().background_placement).toEqual([0, 0, 1, 1.23]);
+  });
+
+  it('clamps the placement fields to their ranges', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<ImageScreen />);
+
+    const x = screen.getByLabelText('Background X');
+    await user.clear(x);
+    await user.type(x, '99999{Enter}');
+    expect(settings().background_placement[0]).toBe(8192);
+
+    const scaleX = screen.getByLabelText('Foreground scale X');
+    await user.clear(scaleX);
+    await user.type(scaleX, '0{Enter}');
+    expect(settings().foreground_placement[2]).toBe(0.05);
+  });
+});
+
 describe('Image screen size and output (features/image.md)', () => {
   it('writes a preset and switches to Custom when a field is edited', async () => {
     const user = userEvent.setup();

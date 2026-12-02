@@ -204,6 +204,86 @@ export function ImageScreen() {
     });
   };
 
+  /**
+   * One overlay's placement fields: X/Y in output pixels from the render's
+   * top-left, Scale X/Y where 1.00 spans the full output width/height (the
+   * preview's viewport or the final render's image size). Stored as the
+   * `[x, y, scaleX, scaleY]` tuple `background_placement` /
+   * `foreground_placement`; the scale fields step 0.05 at 2 digits.
+   */
+  const placementRow = (side: ImageSide, label: string) => {
+    const placement =
+      side === 'background' ? settings.background_placement : settings.foreground_placement;
+    const setPlacement = (index: 0 | 1 | 2 | 3, value: number): void => {
+      const next = [...placement] as [number, number, number, number];
+      next[index] = value;
+      apply(
+        side === 'background' ? { background_placement: next } : { foreground_placement: next },
+      );
+    };
+    const [x, y, scaleX, scaleY] = placement;
+    return (
+      <Row>
+        <Field
+          label="X"
+          help={`${label} image's left edge in output pixels, 0 = the render's left edge.`}
+        >
+          <NumberField
+            value={x}
+            min={-8192}
+            max={8192}
+            step={1}
+            unit="px"
+            ariaLabel={`${label} X`}
+            onChange={(value) => setPlacement(0, Math.round(value))}
+          />
+        </Field>
+        <Field
+          label="Y"
+          help={`${label} image's top edge in output pixels, 0 = the render's top edge.`}
+        >
+          <NumberField
+            value={y}
+            min={-8192}
+            max={8192}
+            step={1}
+            unit="px"
+            ariaLabel={`${label} Y`}
+            onChange={(value) => setPlacement(1, Math.round(value))}
+          />
+        </Field>
+        <Field
+          label="Scale X"
+          help={`${label} image width: 1.00 spans the full render/viewport width.`}
+        >
+          <NumberField
+            value={scaleX}
+            min={0.05}
+            max={100}
+            step={0.05}
+            precision={2}
+            ariaLabel={`${label} scale X`}
+            onChange={(value) => setPlacement(2, value)}
+          />
+        </Field>
+        <Field
+          label="Scale Y"
+          help={`${label} image height: 1.00 spans the full render/viewport height.`}
+        >
+          <NumberField
+            value={scaleY}
+            min={0.05}
+            max={100}
+            step={0.05}
+            precision={2}
+            ariaLabel={`${label} scale Y`}
+            onChange={(value) => setPlacement(3, value)}
+          />
+        </Field>
+      </Row>
+    );
+  };
+
   const overlayRow = (side: ImageSide, label: string) => {
     const ref = images[side];
     return (
@@ -241,6 +321,7 @@ export function ImageScreen() {
         <OverlayName data-testid={`${side}-name`} title={ref?.name ?? undefined}>
           {ref ? ref.name : '(none)'}
         </OverlayName>
+        {placementRow(side, label)}
       </OverlayRow>
     );
   };
@@ -328,10 +409,13 @@ export function ImageScreen() {
         <Group>
           <GroupTitle>Background and foreground</GroupTitle>
           <Note>
-            The background is drawn before the scene and the foreground over it, both at native size
-            from the top-left; the foreground is transparent where its alpha channel says so, or
-            where it is pure black when it has no alpha channel. Each overlay comes from a file of
-            your own or from the bundled library; loading either switches it on.
+            The background is drawn before the scene and the foreground over it. Each is placed by
+            its X/Y (output pixels from the render's top-left, 0 = the top-left corner) and scaled
+            by Scale X/Y, where 1.00 spans the full output — the preview's viewport size or the
+            final render's image size. At the default 0, 0, 1.00, 1.00 the image fits the entire
+            output. The foreground is transparent where its alpha channel says so, or where it is
+            pure black when it has no alpha channel. Each overlay comes from a file of your own or
+            from the bundled library; loading either switches it on.
           </Note>
           {overlayRow('background', 'Background')}
           {overlayRow('foreground', 'Foreground')}
@@ -447,7 +531,7 @@ export function ImageScreen() {
           title={`Bundled ${choosing} images`}
           folder={choosing === 'background' ? 'BackGr' : 'ForeGr'}
           current={images[choosing]?.name ?? null}
-          note="The overlay keeps its bundled name in the scene and draws at native size from the top-left; the pixels come from the bundled library. Loading one switches the overlay on."
+          note="The overlay keeps its bundled name in the scene and draws placed by its X/Y and Scale X/Y settings (1.00 = the full frame); the pixels come from the bundled library. Loading one switches the overlay on."
           onPick={(file) => void chooseBundledOverlay(choosing, file)}
           onClose={() => setChoosing(null)}
         />
