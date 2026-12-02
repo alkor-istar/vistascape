@@ -74,13 +74,6 @@ const Section = styled.span`
   color: ${({ theme }) => theme.canvasText};
 `;
 
-const Note = styled.p`
-  margin: 6px 0 0;
-  font-size: 16px;
-  line-height: 1.45;
-  color: ${({ theme }) => theme.app.textMuted};
-`;
-
 type Four = [number, number, number, number];
 
 function copyFour(values: readonly number[]): Four {
