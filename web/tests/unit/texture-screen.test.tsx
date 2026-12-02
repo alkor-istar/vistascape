@@ -9,17 +9,13 @@
  * and the file picker stubbed, and the decode swapped through the module's test
  * seam so the blob + document write is exercised for real.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { MemoryBlobStore, sceneBlobStore, setSceneBlobStore } from '@/io/blobStore';
+import { MemoryBlobStore, setSceneBlobStore } from '@/io/blobStore';
 import { TextureScreen } from '@/screens/TextureScreen';
-import {
-  clearTextureFileListings,
-  setTextureFileDecoder,
-  setTexturePngEncoder,
-} from '@/screens/texture/textureFiles';
+import { clearTextureFileListings, setTextureFileDecoder } from '@/screens/texture/textureFiles';
 import {
   TEXTURE_GROUPS,
   clearTextureSlot,
@@ -38,7 +34,6 @@ import { renderWithTheme } from './helpers';
 afterEach(() => {
   vi.unstubAllGlobals();
   setTextureFileDecoder(null);
-  setTexturePngEncoder(null);
   clearTextureFileListings();
   setSceneBlobStore(null);
   useSceneStore.getState().replaceDocument(createDefaultDocument());
@@ -188,9 +183,9 @@ describe('Texture screen controls (features/texture.md)', () => {
       for (const row of group.slots) {
         expect(within(dialog).getByTestId(`texture-row-${row.slot}`)).toBeInTheDocument();
         expect(within(dialog).getByTestId(`texture-name-${row.slot}`)).toHaveTextContent('(none)');
-        // F11: every group's rows offer Save image… (disabled while empty).
+        // Clear is the only row action that needs a map: disabled while empty.
         expect(
-          within(dialog).getByRole('button', { name: `Save ${row.label} texture image` }),
+          within(dialog).getByRole('button', { name: `Clear ${row.label} texture` }),
         ).toBeDisabled();
       }
       await user.click(within(dialog).getByRole('button', { name: 'OK' }));
@@ -211,20 +206,20 @@ describe('texture picker (features/texture.md dialogs)', () => {
 
     // A modal over the picker, opened on the ground group's own folder.
     const tiles = gallery();
-    expect(within(tiles).getByTestId('texture-gallery-folder-Ground')).toHaveAttribute(
+    expect(within(tiles).getByTestId('bundled-gallery-folder-Ground')).toHaveAttribute(
       'aria-pressed',
       'true',
     );
     // The tiles are the manifest's maps, not a directory listing.
-    expect(within(tiles).getByTestId('texture-gallery-tile-Ground-Sand2')).toBeInTheDocument();
+    expect(within(tiles).getByTestId('bundled-gallery-tile-Ground-Sand2')).toBeInTheDocument();
 
-    await user.click(within(tiles).getByTestId('texture-gallery-tile-Ground-Grass2'));
+    await user.click(within(tiles).getByTestId('bundled-gallery-tile-Ground-Grass2'));
 
-    const grass = bundledTexture('Texture\\Ground\\Grass2.tga')!;
+    const grass = bundledTexture('Ground/Grass2.webp')!;
     expect(textures()).toEqual([
       {
         slot: 0x2d,
-        name: 'Texture/Ground/Grass2.tga',
+        name: 'Ground/Grass2.webp',
         blobId: null,
         width: grass.width,
         height: grass.height,
@@ -233,9 +228,7 @@ describe('texture picker (features/texture.md dialogs)', () => {
     ]);
     // The gallery closes alone; the picker shows the chosen name behind it.
     expect(screen.queryByRole('dialog', { name: /^Bundled textures/ })).toBeNull();
-    expect(within(dialog).getByTestId('texture-name-45')).toHaveTextContent(
-      'Texture/Ground/Grass2.tga',
-    );
+    expect(within(dialog).getByTestId('texture-name-45')).toHaveTextContent('Ground/Grass2.webp');
   });
 
   it('turns tree_texture on with a species map and off when the last clears', async () => {
@@ -247,10 +240,10 @@ describe('texture picker (features/texture.md dialogs)', () => {
     await user.click(screen.getByRole('button', { name: 'Tree texture maps' }));
     const dialog = screen.getByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Bundled Oak texture' }));
-    await user.click(within(gallery()).getByTestId('texture-gallery-tile-Tree-Oak'));
+    await user.click(within(gallery()).getByTestId('bundled-gallery-tile-Tree-oak1'));
 
     // Choosing a tree map is the expected TreeTextureOn (trees.md rule 6).
-    expect(textureRefOf(textures(), 0x23)?.name).toBe('Texture/Tree/Oak.tga');
+    expect(textureRefOf(textures(), 0x23)?.name).toBe('Tree/oak1.webp');
     expect(settings().tree_texture).toBe(2);
 
     // A second species keeps the flag on when the first is cleared...
@@ -274,7 +267,7 @@ describe('texture picker (features/texture.md dialogs)', () => {
     await user.click(screen.getByRole('button', { name: 'Ground texture maps' }));
     const dialog = screen.getByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Bundled Snow 4 texture' }));
-    await user.click(within(gallery()).getByTestId('texture-gallery-tile-Ground-Grass2'));
+    await user.click(within(gallery()).getByTestId('bundled-gallery-tile-Ground-Grass2'));
     expect(textures()).toHaveLength(1);
 
     useSceneStore.getState().undo();
@@ -375,60 +368,5 @@ describe('texture picker (features/texture.md dialogs)', () => {
     await user.click(screen.getByRole('button', { name: 'Water texture maps' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByLabelText('Beach deformation')).toBeDisabled();
-  });
-
-  it('saves a slot’s level 0 as PNG, and as Targa with Shift (F11)', async () => {
-    // A 2×1 map with known colours: red, green. The TGA writer stores BGR and
-    // writes the image's last row first (height 1 makes that the same row).
-    const pixels = new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255]);
-    setSceneBlobStore(new MemoryBlobStore());
-    const blobId = await sceneBlobStore().put(pixels);
-    useSceneStore.getState().update((draft) => {
-      draft.textures = [
-        { slot: 0x2d, name: 'Ground\\Snow4.png', blobId, width: 2, height: 1, deformation: 100 },
-      ];
-    });
-
-    // jsdom has no canvas: the PNG encoder seam stands in for it. The bytes
-    // the save writes are still the ones `dataUrlBytes` decodes from it.
-    const png = new TextEncoder().encode('PNG-BYTES');
-    setTexturePngEncoder(() => `data:image/png;base64,${btoa(String.fromCharCode(...png))}`);
-
-    const saved: { name: string; bytes: Uint8Array }[] = [];
-    vi.stubGlobal(
-      'showSaveFilePicker',
-      vi.fn(async (options: { suggestedName?: string }) => ({
-        name: options.suggestedName,
-        createWritable: async () => ({
-          write: async (data: Uint8Array) => {
-            saved.push({ name: options.suggestedName ?? '', bytes: new Uint8Array(data) });
-          },
-          close: async () => {},
-        }),
-      })),
-    );
-
-    const user = userEvent.setup();
-    renderWithTheme(<TextureScreen />);
-    await user.click(screen.getByRole('button', { name: 'Ground texture maps' }));
-    const dialog = screen.getByRole('dialog');
-    const save = within(dialog).getByRole('button', { name: 'Save Snow 4 texture image' });
-    expect(save).toBeEnabled();
-
-    await user.click(save);
-    await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0]!.name).toBe('Snow4.png');
-    expect([...saved[0]!.bytes]).toEqual([...png]);
-
-    fireEvent.click(save, { shiftKey: true });
-    await waitFor(() => expect(saved).toHaveLength(2));
-    const targa = saved[1]!;
-    expect(targa.name).toBe('Snow4.tga');
-    // An uncompressed 24-bit Targa, 2×1, bottom-left origin.
-    expect([...targa.bytes.subarray(0, 18)]).toEqual([
-      0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 24, 0,
-    ]);
-    // Red then green in BGR order.
-    expect([...targa.bytes.subarray(18)]).toEqual([0, 0, 255, 0, 255, 0]);
   });
 });

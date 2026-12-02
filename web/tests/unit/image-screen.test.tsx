@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as ImageAssetsModule from '@/scene/imageAssets';
 import { ImageScreen, imageSizePresetId, IMAGE_SIZE_PRESETS } from '@/screens/ImageScreen';
 import { createDefaultDocument } from '@/scene/document';
-import { loadBackgroundImage, loadForegroundImage } from '@/scene/imageAssets';
+import { loadBackgroundImage, loadBundledImage, loadForegroundImage } from '@/scene/imageAssets';
 import { useSceneStore } from '@/scene/store';
 
 import { renderWithTheme } from './helpers';
@@ -27,15 +27,18 @@ vi.mock('@/scene/imageAssets', async (importOriginal) => {
     ...actual,
     loadBackgroundImage: vi.fn(async () => {}),
     loadForegroundImage: vi.fn(async () => {}),
+    loadBundledImage: vi.fn(async () => {}),
   };
 });
 
 const backgroundLoader = vi.mocked(loadBackgroundImage);
 const foregroundLoader = vi.mocked(loadForegroundImage);
+const bundledLoader = vi.mocked(loadBundledImage);
 
 beforeEach(() => {
   backgroundLoader.mockClear();
   foregroundLoader.mockClear();
+  bundledLoader.mockClear();
 });
 
 afterEach(() => {
@@ -150,20 +153,73 @@ describe('Image screen overlays (features/image.md)', () => {
     expect(backgroundLoader).not.toHaveBeenCalled();
   });
 
+  it('loads a bundled background from the gallery and switches it on', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<ImageScreen />);
+
+    await user.click(screen.getByRole('button', { name: 'Bundled background' }));
+    const gallery = screen.getByRole('dialog', { name: 'Bundled background images' });
+    // The background gallery opens on the bundled background folder.
+    expect(within(gallery).getByTestId('bundled-gallery-folder-BackGr')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await user.click(within(gallery).getByTestId('bundled-gallery-tile-BackGr-Clouds1'));
+
+    await waitFor(() =>
+      expect(bundledLoader).toHaveBeenCalledWith('background', 'BackGr/Clouds1.webp'),
+    );
+    expect(foregroundLoader).not.toHaveBeenCalled();
+    // The gallery closes itself; the picker rows stay.
+    expect(screen.queryByRole('dialog', { name: /^Bundled background/ })).toBeNull();
+  });
+
+  it('loads a bundled foreground from the gallery', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<ImageScreen />);
+
+    await user.click(screen.getByRole('button', { name: 'Bundled foreground' }));
+    const gallery = screen.getByRole('dialog', { name: 'Bundled foreground images' });
+    expect(within(gallery).getByTestId('bundled-gallery-folder-ForeGr')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await user.click(within(gallery).getByTestId('bundled-gallery-tile-ForeGr-Castle'));
+
+    await waitFor(() =>
+      expect(bundledLoader).toHaveBeenCalledWith('foreground', 'ForeGr/Castle.webp'),
+    );
+    expect(backgroundLoader).not.toHaveBeenCalled();
+  });
+
+  it('reports a bundled overlay that fails to load', async () => {
+    bundledLoader.mockRejectedValueOnce(
+      new Error('cannot read bundled texture BackGr/Clouds1.jpg'),
+    );
+    const user = userEvent.setup();
+    renderWithTheme(<ImageScreen />);
+
+    await user.click(screen.getByRole('button', { name: 'Bundled background' }));
+    const gallery = screen.getByRole('dialog', { name: 'Bundled background images' });
+    await user.click(within(gallery).getByTestId('bundled-gallery-tile-BackGr-Clouds1'));
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/cannot read/));
+  });
+
   it('shows the loaded names and clears an overlay with its flag', async () => {
     useSceneStore.getState().update((draft) => {
       draft.images.background = {
         blobId: 'bg',
         width: 4,
         height: 3,
-        name: 'Texture\\BackGr\\Sunset1.tga',
+        name: 'BackGr/Sunset1.webp',
       };
       draft.settings.background = 1;
     });
     const user = userEvent.setup();
     renderWithTheme(<ImageScreen />);
 
-    expect(screen.getByTestId('background-name')).toHaveTextContent('Texture\\BackGr\\Sunset1.tga');
+    expect(screen.getByTestId('background-name')).toHaveTextContent('BackGr/Sunset1.webp');
     expect(screen.getByTestId('foreground-name')).toHaveTextContent('(none)');
 
     await user.click(screen.getByRole('button', { name: 'Clear background' }));

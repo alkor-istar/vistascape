@@ -20,7 +20,7 @@ import {
 function ref(patch: Partial<TextureRef> = {}): TextureRef {
   return {
     slot: 0x2d,
-    name: 'Texture\\Ground\\Grass2.tga',
+    name: 'Ground/Grass2.webp',
     blobId: null,
     width: 2,
     height: 2,
@@ -109,13 +109,13 @@ describe('the texture loader', () => {
     expect(asset.mips?.widths[0]).toBe(2);
   });
 
-  it('reads the bundled file by legacy name and lets the browser decode it', async () => {
+  it('reads the bundled file by its manifest path and lets the browser decode it', async () => {
     const { sources, calls } = fakeSources();
     const loaded = await loadTextureAssets(
       [
-        ref({ slot: 0x2d, name: 'Texture\\Ground\\Grass2.tga' }),
-        ref({ slot: 0x44, name: 'Texture\\House\\H1front.tga' }),
-        ref({ slot: 0x22, name: 'Texture\\Tree\\Palm.tga' }),
+        ref({ slot: 0x2d, name: 'Ground/Grass2.webp' }),
+        ref({ slot: 0x44, name: 'House/H1front.jpg' }),
+        ref({ slot: 0x22, name: 'Tree/palm1.webp' }),
       ],
       sources,
     );
@@ -129,10 +129,7 @@ describe('the texture loader', () => {
 
   it('skips a names-only slot the bundled library does not know', async () => {
     const { sources, calls } = fakeSources();
-    const loaded = await loadTextureAssets(
-      [ref({ name: 'Texture\\Ground\\NotBundled.tga' })],
-      sources,
-    );
+    const loaded = await loadTextureAssets([ref({ name: 'Ground/NotBundled.webp' })], sources);
     expect(loaded.textures.size).toBe(0);
     expect(loaded.failures).toEqual([]);
     expect(calls.bundledFile).toBe(0);
@@ -175,8 +172,8 @@ describe('the texture loader', () => {
     });
     const loaded = await loadTextureAssets(
       [
-        ref({ slot: 0x2d, name: 'Texture\\Ground\\Grass2.tga' }),
-        ref({ slot: 0x2e, name: 'Texture\\Ground\\Stone4.tga' }),
+        ref({ slot: 0x2d, name: 'Ground/Grass2.webp' }),
+        ref({ slot: 0x2e, name: 'Ground/Stone4.webp' }),
       ],
       sources,
     );

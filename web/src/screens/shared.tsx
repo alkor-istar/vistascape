@@ -26,7 +26,7 @@ export const Group = styled.div`
 `;
 
 export const GroupTitle = styled.span`
-  font-size: 11px;
+  font-size: 16px;
   font-weight: bold;
   color: ${({ theme }) => theme.canvasText};
 `;

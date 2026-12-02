@@ -81,7 +81,6 @@ def build() -> list[dict[str, object]]:
                 {
                     "group": group,
                     "name": path.stem,
-                    "legacy": f"Texture/{group}/{path.stem}.tga",
                     "file": target.relative_to(OUT).as_posix(),
                     "width": width,
                     "height": height,

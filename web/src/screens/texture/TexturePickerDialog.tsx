@@ -5,22 +5,23 @@
  *
  * The renderer's file-name fields become two sources per row: the bundled maps
  * of the library and a file from the user's computer. `Bundled…` opens the
- * gallery modal (`TextureGalleryDialog`), which lists every bundled folder;
- * `app/ui/Dialog` stacks it over this dialog so Escape closes the gallery
- * alone.
+ * shared gallery modal (`screens/bundled/BundledGalleryDialog`), which lists
+ * every bundled folder; `app/ui/Dialog` stacks it over this dialog so Escape
+ * closes the gallery alone.
  */
+import { SquareX } from 'lucide-react';
 import { useState } from 'react';
 import styled from 'styled-components';
 
 import { Button, Dialog, NumberField } from '@/app/ui';
 import { selectDocument, useSceneStore } from '@/scene/store';
 
+import { BundledGalleryDialog } from '../bundled/BundledGalleryDialog';
 import { Note } from '../shared';
-import { TextureGalleryDialog } from './TextureGalleryDialog';
 import {
+  applyBundledTexture,
   chooseTextureFile,
   clearTexture,
-  saveTextureImage,
   setTextureDeformation,
 } from './textureFiles';
 import {
@@ -49,7 +50,7 @@ const Row = styled.div`
 `;
 
 const Label = styled.span`
-  font-size: 11px;
+  font-size: 16px;
   color: ${({ theme }) => theme.canvasText};
   overflow: hidden;
   text-overflow: ellipsis;
@@ -57,7 +58,7 @@ const Label = styled.span`
 `;
 
 const Name = styled.span`
-  font-size: 11px;
+  font-size: 16px;
   color: ${({ theme }) => theme.app.textMuted};
   overflow: hidden;
   text-overflow: ellipsis;
@@ -99,22 +100,6 @@ export function TexturePickerDialog({ open, group, onClose }: TexturePickerDialo
     }
   };
 
-  /**
-   * Save a slot's level 0. A plain click writes PNG; Shift+click writes a
-   * 24-bit Targa, the renderer's Shift+click on a texture field (F11).
-   */
-  const saveRow = async (slot: number, targa: boolean): Promise<void> => {
-    setBusy(true);
-    setError(null);
-    try {
-      await saveTextureImage(slot, targa ? 'tga' : 'png');
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const row = (entry: TextureSlot) => {
     const ref = textureRefOf(textures, entry.slot);
     return (
@@ -143,23 +128,16 @@ export function TexturePickerDialog({ open, group, onClose }: TexturePickerDialo
           >
             Bundled…
           </Button>
-          <Button
-            size="sm"
-            aria-label={`Save ${entry.label} texture image`}
-            title="Save this map's level 0 as PNG (Shift+click for Targa)"
-            disabled={busy || !ref}
-            onClick={(event) => void saveRow(entry.slot, event.shiftKey)}
-          >
-            Save image…
-          </Button>
         </div>
         <Button
           size="sm"
+          square
           aria-label={`Clear ${entry.label} texture`}
+          title="Clear this slot's map"
           disabled={busy || !ref}
           onClick={() => clearTexture(entry.slot)}
         >
-          Clear
+          <SquareX size={16} aria-hidden />
         </Button>
         {group.deformation ? (
           <NumberField
@@ -206,12 +184,14 @@ export function TexturePickerDialog({ open, group, onClose }: TexturePickerDialo
 
       {/* Keyed by slot, so the gallery opens on the group's folder every time. */}
       {choosing ? (
-        <TextureGalleryDialog
+        <BundledGalleryDialog
           key={choosing.slot}
           open
-          slot={choosing.slot}
-          label={choosing.label}
+          title={`Bundled textures — ${choosing.label}`}
           folder={group.folder}
+          current={textureRefOf(textures, choosing.slot)?.name ?? null}
+          note="The map is stored as its bundled name, so the scene file stays small; the pixels come from the bundled library. Nothing here changes the terrain — only which image the slot draws."
+          onPick={(file) => applyBundledTexture(choosing.slot, file)}
           onClose={() => setChoosing(null)}
         />
       ) : null}

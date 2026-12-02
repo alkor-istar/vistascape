@@ -13,9 +13,8 @@
  * `images.foreground`) pointing at the decoded RGBA pixels in the blob store,
  * plus the enable flags `settings.background` / `settings.foreground`. The
  * `.V4S` stores only the file *name*, so a ref also carries the name it was
- * loaded from: a missing blob is re-read from the install directory in
- * development, and in production the name is the only
- * hint the Image screen has.
+ * loaded from: a bundled-library `file` path, which resolves through the
+ * manifest even when the blob is gone.
  *
  * This module is the overlay counterpart of `textureAssets.ts`: it resolves
  * the refs into pixels, notifies the preview, and owns the loaders the Image
@@ -274,16 +273,16 @@ export async function applyImage(side: ImageSide, name: string, image: ImageAsse
 }
 
 /**
- * Load an overlay from the install directory (the `BackgroundFile` /
- * `ForegroundFile` commands and the `.V4S` name hints). `path` may be the
- * expanded dev-route URL, a Windows path or an install-relative path.
+ * Load an overlay from the bundled library (the Image screen's gallery picks).
+ * `name` is a manifest `file` path, optionally wrapped in a dev-route URL or
+ * Windows separators.
  */
 export async function loadBundledImage(side: ImageSide, name: string): Promise<void> {
   const bundled = bundledTexture(name);
   if (!bundled) throw new Error(`${name}: not in the bundled image library`);
   const imageSources = getSources();
   const bytes = await imageSources.bundledFile(bundled.file);
-  await applyImage(side, bundled.legacy, await decodeImageBytes(bytes, bundled.file, imageSources));
+  await applyImage(side, bundled.file, await decodeImageBytes(bytes, bundled.file, imageSources));
 }
 
 async function loadPickedImage(
@@ -309,10 +308,10 @@ export function loadForegroundImage(file: { name: string; bytes: Uint8Array }): 
 }
 
 /**
- * Resolve the overlay names a `.V4S` carries into blobs, in development only:
- * the file stores just the name (`Texture\BackGr\Sunset1.tga`), and the dev
- * server route is the only way to read it. A name that cannot be read stays a
- * hint (the Image screen can load the file again); production never tries.
+ * Resolve the overlay names a `.V4S` carries into blobs through the bundled
+ * library: the file stores just the name (`BackGr/Sunset1.webp`), and a name
+ * the manifest knows is read from `public/textures/`. A name that cannot be
+ * read stays a hint (the Image screen can load the file again).
  */
 export async function resolveImportedImages(document: SceneDocument): Promise<SceneDocument> {
   const imported = document.importV4s;
@@ -331,7 +330,7 @@ export async function resolveImportedImages(document: SceneDocument): Promise<Sc
         blobId,
         width: image.width,
         height: image.height,
-        name: bundled.legacy,
+        name: bundled.file,
       };
     } catch {
       // The name stays the hint; opening a scene must not fail over an image.

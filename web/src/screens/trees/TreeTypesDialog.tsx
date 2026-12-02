@@ -36,14 +36,14 @@ const Grid = styled.div`
 `;
 
 const Head = styled.span`
-  font-size: 11px;
+  font-size: 16px;
   font-weight: bold;
   color: ${({ theme }) => theme.canvasText};
   text-align: center;
 `;
 
 const Label = styled.span`
-  font-size: 11px;
+  font-size: 16px;
   color: ${({ theme }) => theme.canvasText};
   white-space: nowrap;
 `;
@@ -51,14 +51,14 @@ const Label = styled.span`
 const Section = styled.span`
   grid-column: 1 / -1;
   margin-top: 6px;
-  font-size: 11px;
+  font-size: 16px;
   font-weight: bold;
   color: ${({ theme }) => theme.canvasText};
 `;
 
 const Note = styled.p`
   margin: 6px 0 0;
-  font-size: 11px;
+  font-size: 16px;
   line-height: 1.45;
   color: ${({ theme }) => theme.app.textMuted};
 `;
@@ -153,7 +153,8 @@ function TreeTypesDialogBody({ onClose }: { onClose: () => void }) {
                 value={densities[zone - 1] ?? 0}
                 min={0}
                 step={1}
-                width={64}
+                width={72}
+                fontSize={16}
                 ariaLabel={`Zone ${zone} density`}
                 onChange={(value) =>
                   setDensities((current) => {

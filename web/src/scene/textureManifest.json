@@ -2,7 +2,6 @@
  {
   "group": "BackGr",
   "name": "5moons",
-  "legacy": "Texture/BackGr/5moons.tga",
   "file": "BackGr/5moons.webp",
   "width": 1024,
   "height": 762,
@@ -11,7 +10,6 @@
  {
   "group": "BackGr",
   "name": "Aliensky",
-  "legacy": "Texture/BackGr/Aliensky.tga",
   "file": "BackGr/Aliensky.webp",
   "width": 1024,
   "height": 762,
@@ -20,7 +18,6 @@
  {
   "group": "BackGr",
   "name": "Clouds1",
-  "legacy": "Texture/BackGr/Clouds1.tga",
   "file": "BackGr/Clouds1.webp",
   "width": 1024,
   "height": 762,
@@ -29,7 +26,6 @@
  {
   "group": "BackGr",
   "name": "Clouds2",
-  "legacy": "Texture/BackGr/Clouds2.tga",
   "file": "BackGr/Clouds2.webp",
   "width": 1024,
   "height": 697,
@@ -38,7 +34,6 @@
  {
   "group": "BackGr",
   "name": "Clouds3",
-  "legacy": "Texture/BackGr/Clouds3.tga",
   "file": "BackGr/Clouds3.webp",
   "width": 1024,
   "height": 697,
@@ -47,7 +42,6 @@
  {
   "group": "BackGr",
   "name": "Clouds4",
-  "legacy": "Texture/BackGr/Clouds4.tga",
   "file": "BackGr/Clouds4.webp",
   "width": 1024,
   "height": 697,
@@ -56,7 +50,6 @@
  {
   "group": "BackGr",
   "name": "Clouds5",
-  "legacy": "Texture/BackGr/Clouds5.tga",
   "file": "BackGr/Clouds5.webp",
   "width": 1024,
   "height": 697,
@@ -65,7 +58,6 @@
  {
   "group": "BackGr",
   "name": "Clouds6",
-  "legacy": "Texture/BackGr/Clouds6.tga",
   "file": "BackGr/Clouds6.webp",
   "width": 1024,
   "height": 697,
@@ -74,7 +66,6 @@
  {
   "group": "BackGr",
   "name": "Clouds7",
-  "legacy": "Texture/BackGr/Clouds7.tga",
   "file": "BackGr/Clouds7.webp",
   "width": 1024,
   "height": 697,
@@ -83,7 +74,6 @@
  {
   "group": "BackGr",
   "name": "Clouds8",
-  "legacy": "Texture/BackGr/Clouds8.tga",
   "file": "BackGr/Clouds8.webp",
   "width": 1024,
   "height": 697,
@@ -92,7 +82,6 @@
  {
   "group": "BackGr",
   "name": "clouds9",
-  "legacy": "Texture/BackGr/clouds9.tga",
   "file": "BackGr/clouds9.webp",
   "width": 1024,
   "height": 697,
@@ -101,7 +90,6 @@
  {
   "group": "BackGr",
   "name": "Cumulus1",
-  "legacy": "Texture/BackGr/Cumulus1.tga",
   "file": "BackGr/Cumulus1.webp",
   "width": 1024,
   "height": 697,
@@ -110,7 +98,6 @@
  {
   "group": "BackGr",
   "name": "Firesky",
-  "legacy": "Texture/BackGr/Firesky.tga",
   "file": "BackGr/Firesky.webp",
   "width": 1024,
   "height": 697,
@@ -119,7 +106,6 @@
  {
   "group": "BackGr",
   "name": "Litning",
-  "legacy": "Texture/BackGr/Litning.tga",
   "file": "BackGr/Litning.webp",
   "width": 1024,
   "height": 762,
@@ -128,7 +114,6 @@
  {
   "group": "BackGr",
   "name": "Litning1",
-  "legacy": "Texture/BackGr/Litning1.tga",
   "file": "BackGr/Litning1.webp",
   "width": 1024,
   "height": 697,
@@ -137,7 +122,6 @@
  {
   "group": "BackGr",
   "name": "Litning2",
-  "legacy": "Texture/BackGr/Litning2.tga",
   "file": "BackGr/Litning2.webp",
   "width": 1024,
   "height": 697,
@@ -146,7 +130,6 @@
  {
   "group": "BackGr",
   "name": "Rain",
-  "legacy": "Texture/BackGr/Rain.tga",
   "file": "BackGr/Rain.webp",
   "width": 1024,
   "height": 697,
@@ -155,7 +138,6 @@
  {
   "group": "BackGr",
   "name": "Rainbow",
-  "legacy": "Texture/BackGr/Rainbow.tga",
   "file": "BackGr/Rainbow.webp",
   "width": 1024,
   "height": 762,
@@ -164,7 +146,6 @@
  {
   "group": "BackGr",
   "name": "Rainbow1",
-  "legacy": "Texture/BackGr/Rainbow1.tga",
   "file": "BackGr/Rainbow1.webp",
   "width": 1024,
   "height": 697,
@@ -173,7 +154,6 @@
  {
   "group": "BackGr",
   "name": "Rainbow2",
-  "legacy": "Texture/BackGr/Rainbow2.tga",
   "file": "BackGr/Rainbow2.webp",
   "width": 1024,
   "height": 762,
@@ -182,7 +162,6 @@
  {
   "group": "BackGr",
   "name": "Rainbow3",
-  "legacy": "Texture/BackGr/Rainbow3.tga",
   "file": "BackGr/Rainbow3.webp",
   "width": 1024,
   "height": 683,
@@ -191,7 +170,6 @@
  {
   "group": "BackGr",
   "name": "Saturn",
-  "legacy": "Texture/BackGr/Saturn.tga",
   "file": "BackGr/Saturn.webp",
   "width": 1024,
   "height": 762,
@@ -200,7 +178,6 @@
  {
   "group": "BackGr",
   "name": "Sky1",
-  "legacy": "Texture/BackGr/Sky1.tga",
   "file": "BackGr/Sky1.webp",
   "width": 1024,
   "height": 762,
@@ -209,7 +186,6 @@
  {
   "group": "BackGr",
   "name": "Sky2",
-  "legacy": "Texture/BackGr/Sky2.tga",
   "file": "BackGr/Sky2.webp",
   "width": 1024,
   "height": 762,
@@ -218,7 +194,6 @@
  {
   "group": "BackGr",
   "name": "Sky3",
-  "legacy": "Texture/BackGr/Sky3.tga",
   "file": "BackGr/Sky3.webp",
   "width": 1024,
   "height": 762,
@@ -227,7 +202,6 @@
  {
   "group": "BackGr",
   "name": "Sky4",
-  "legacy": "Texture/BackGr/Sky4.tga",
   "file": "BackGr/Sky4.webp",
   "width": 1024,
   "height": 762,
@@ -236,7 +210,6 @@
  {
   "group": "BackGr",
   "name": "Sky5",
-  "legacy": "Texture/BackGr/Sky5.tga",
   "file": "BackGr/Sky5.webp",
   "width": 1024,
   "height": 762,
@@ -245,7 +218,6 @@
  {
   "group": "BackGr",
   "name": "Sky6",
-  "legacy": "Texture/BackGr/Sky6.tga",
   "file": "BackGr/Sky6.webp",
   "width": 1024,
   "height": 762,
@@ -254,7 +226,6 @@
  {
   "group": "BackGr",
   "name": "Stars",
-  "legacy": "Texture/BackGr/Stars.tga",
   "file": "BackGr/Stars.webp",
   "width": 1024,
   "height": 762,
@@ -263,7 +234,6 @@
  {
   "group": "BackGr",
   "name": "Sunrise",
-  "legacy": "Texture/BackGr/Sunrise.tga",
   "file": "BackGr/Sunrise.webp",
   "width": 1024,
   "height": 683,
@@ -272,7 +242,6 @@
  {
   "group": "BackGr",
   "name": "Sunrise2",
-  "legacy": "Texture/BackGr/Sunrise2.tga",
   "file": "BackGr/Sunrise2.webp",
   "width": 1024,
   "height": 697,
@@ -281,7 +250,6 @@
  {
   "group": "BackGr",
   "name": "Sunset1",
-  "legacy": "Texture/BackGr/Sunset1.tga",
   "file": "BackGr/Sunset1.webp",
   "width": 1024,
   "height": 683,
@@ -290,7 +258,6 @@
  {
   "group": "BackGr",
   "name": "Sunset2",
-  "legacy": "Texture/BackGr/Sunset2.tga",
   "file": "BackGr/Sunset2.webp",
   "width": 1024,
   "height": 683,
@@ -299,7 +266,6 @@
  {
   "group": "BackGr",
   "name": "Sunset3",
-  "legacy": "Texture/BackGr/Sunset3.tga",
   "file": "BackGr/Sunset3.webp",
   "width": 1024,
   "height": 762,
@@ -308,7 +274,6 @@
  {
   "group": "BackGr",
   "name": "Sunset4",
-  "legacy": "Texture/BackGr/Sunset4.tga",
   "file": "BackGr/Sunset4.webp",
   "width": 1024,
   "height": 697,
@@ -317,7 +282,6 @@
  {
   "group": "BackGr",
   "name": "Sunset5",
-  "legacy": "Texture/BackGr/Sunset5.tga",
   "file": "BackGr/Sunset5.webp",
   "width": 1024,
   "height": 697,
@@ -326,7 +290,6 @@
  {
   "group": "BackGr",
   "name": "Sunset6",
-  "legacy": "Texture/BackGr/Sunset6.tga",
   "file": "BackGr/Sunset6.webp",
   "width": 1024,
   "height": 683,
@@ -335,7 +298,6 @@
  {
   "group": "BackGr",
   "name": "Venusgas",
-  "legacy": "Texture/BackGr/Venusgas.tga",
   "file": "BackGr/Venusgas.webp",
   "width": 1024,
   "height": 762,
@@ -344,7 +306,6 @@
  {
   "group": "ForeGr",
   "name": "ball2",
-  "legacy": "Texture/ForeGr/ball2.tga",
   "file": "ForeGr/ball2.webp",
   "width": 1024,
   "height": 780,
@@ -353,7 +314,6 @@
  {
   "group": "ForeGr",
   "name": "Ballfore",
-  "legacy": "Texture/ForeGr/Ballfore.tga",
   "file": "ForeGr/Ballfore.webp",
   "width": 1024,
   "height": 762,
@@ -362,7 +322,6 @@
  {
   "group": "ForeGr",
   "name": "Castle",
-  "legacy": "Texture/ForeGr/Castle.tga",
   "file": "ForeGr/Castle.webp",
   "width": 1024,
   "height": 762,
@@ -371,7 +330,6 @@
  {
   "group": "ForeGr",
   "name": "Castle1",
-  "legacy": "Texture/ForeGr/Castle1.tga",
   "file": "ForeGr/Castle1.webp",
   "width": 1024,
   "height": 762,
@@ -380,7 +338,6 @@
  {
   "group": "ForeGr",
   "name": "Castle2",
-  "legacy": "Texture/ForeGr/Castle2.tga",
   "file": "ForeGr/Castle2.webp",
   "width": 1024,
   "height": 762,
@@ -389,7 +346,6 @@
  {
   "group": "ForeGr",
   "name": "Castle3",
-  "legacy": "Texture/ForeGr/Castle3.tga",
   "file": "ForeGr/Castle3.webp",
   "width": 1024,
   "height": 762,
@@ -398,7 +354,6 @@
  {
   "group": "ForeGr",
   "name": "Dragons",
-  "legacy": "Texture/ForeGr/Dragons.tga",
   "file": "ForeGr/Dragons.webp",
   "width": 1024,
   "height": 762,
@@ -407,7 +362,6 @@
  {
   "group": "ForeGr",
   "name": "Dragons2",
-  "legacy": "Texture/ForeGr/Dragons2.tga",
   "file": "ForeGr/Dragons2.webp",
   "width": 1024,
   "height": 762,
@@ -416,7 +370,6 @@
  {
   "group": "ForeGr",
   "name": "Drkcastl",
-  "legacy": "Texture/ForeGr/Drkcastl.tga",
   "file": "ForeGr/Drkcastl.webp",
   "width": 1024,
   "height": 762,
@@ -425,7 +378,6 @@
  {
   "group": "ForeGr",
   "name": "house3",
-  "legacy": "Texture/ForeGr/house3.tga",
   "file": "ForeGr/house3.webp",
   "width": 1024,
   "height": 512,
@@ -434,7 +386,6 @@
  {
   "group": "ForeGr",
   "name": "Ufo",
-  "legacy": "Texture/ForeGr/Ufo.tga",
   "file": "ForeGr/Ufo.webp",
   "width": 1024,
   "height": 762,
@@ -443,7 +394,6 @@
  {
   "group": "Ground",
   "name": "Alien1",
-  "legacy": "Texture/Ground/Alien1.tga",
   "file": "Ground/Alien1.webp",
   "width": 512,
   "height": 256,
@@ -452,7 +402,6 @@
  {
   "group": "Ground",
   "name": "Bluerock",
-  "legacy": "Texture/Ground/Bluerock.tga",
   "file": "Ground/Bluerock.webp",
   "width": 512,
   "height": 512,
@@ -461,7 +410,6 @@
  {
   "group": "Ground",
   "name": "Blurock2",
-  "legacy": "Texture/Ground/Blurock2.tga",
   "file": "Ground/Blurock2.webp",
   "width": 512,
   "height": 512,
@@ -470,7 +418,6 @@
  {
   "group": "Ground",
   "name": "Cliff1",
-  "legacy": "Texture/Ground/Cliff1.tga",
   "file": "Ground/Cliff1.webp",
   "width": 512,
   "height": 512,
@@ -479,7 +426,6 @@
  {
   "group": "Ground",
   "name": "Cliffgrn",
-  "legacy": "Texture/Ground/Cliffgrn.tga",
   "file": "Ground/Cliffgrn.webp",
   "width": 512,
   "height": 512,
@@ -488,7 +434,6 @@
  {
   "group": "Ground",
   "name": "Cliffgry",
-  "legacy": "Texture/Ground/Cliffgry.tga",
   "file": "Ground/Cliffgry.webp",
   "width": 512,
   "height": 512,
@@ -497,7 +442,6 @@
  {
   "group": "Ground",
   "name": "Fire",
-  "legacy": "Texture/Ground/Fire.tga",
   "file": "Ground/Fire.webp",
   "width": 512,
   "height": 512,
@@ -506,7 +450,6 @@
  {
   "group": "Ground",
   "name": "Floor",
-  "legacy": "Texture/Ground/Floor.tga",
   "file": "Ground/Floor.jpg",
   "width": 512,
   "height": 512,
@@ -515,7 +458,6 @@
  {
   "group": "Ground",
   "name": "Flowers3",
-  "legacy": "Texture/Ground/Flowers3.tga",
   "file": "Ground/Flowers3.webp",
   "width": 512,
   "height": 512,
@@ -524,7 +466,6 @@
  {
   "group": "Ground",
   "name": "Grass",
-  "legacy": "Texture/Ground/Grass.tga",
   "file": "Ground/Grass.webp",
   "width": 512,
   "height": 512,
@@ -533,7 +474,6 @@
  {
   "group": "Ground",
   "name": "Grass2",
-  "legacy": "Texture/Ground/Grass2.tga",
   "file": "Ground/Grass2.webp",
   "width": 512,
   "height": 269,
@@ -542,7 +482,6 @@
  {
   "group": "Ground",
   "name": "Green",
-  "legacy": "Texture/Ground/Green.tga",
   "file": "Ground/Green.webp",
   "width": 512,
   "height": 512,
@@ -551,7 +490,6 @@
  {
   "group": "Ground",
   "name": "GreenGrid",
-  "legacy": "Texture/Ground/GreenGrid.tga",
   "file": "Ground/GreenGrid.webp",
   "width": 512,
   "height": 512,
@@ -560,7 +498,6 @@
  {
   "group": "Ground",
   "name": "Icyrock",
-  "legacy": "Texture/Ground/Icyrock.tga",
   "file": "Ground/Icyrock.webp",
   "width": 512,
   "height": 512,
@@ -569,7 +506,6 @@
  {
   "group": "Ground",
   "name": "Ivy",
-  "legacy": "Texture/Ground/Ivy.tga",
   "file": "Ground/Ivy.webp",
   "width": 512,
   "height": 512,
@@ -578,7 +514,6 @@
  {
   "group": "Ground",
   "name": "Leaves",
-  "legacy": "Texture/Ground/Leaves.tga",
   "file": "Ground/Leaves.webp",
   "width": 512,
   "height": 512,
@@ -587,7 +522,6 @@
  {
   "group": "Ground",
   "name": "Marble",
-  "legacy": "Texture/Ground/Marble.tga",
   "file": "Ground/Marble.webp",
   "width": 512,
   "height": 512,
@@ -596,7 +530,6 @@
  {
   "group": "Ground",
   "name": "marble2",
-  "legacy": "Texture/Ground/marble2.tga",
   "file": "Ground/marble2.webp",
   "width": 512,
   "height": 512,
@@ -605,7 +538,6 @@
  {
   "group": "Ground",
   "name": "Marblepk",
-  "legacy": "Texture/Ground/Marblepk.tga",
   "file": "Ground/Marblepk.webp",
   "width": 512,
   "height": 496,
@@ -614,7 +546,6 @@
  {
   "group": "Ground",
   "name": "Mars",
-  "legacy": "Texture/Ground/Mars.tga",
   "file": "Ground/Mars.webp",
   "width": 512,
   "height": 512,
@@ -623,7 +554,6 @@
  {
   "group": "Ground",
   "name": "mars_ick",
-  "legacy": "Texture/Ground/mars_ick.tga",
   "file": "Ground/mars_ick.webp",
   "width": 512,
   "height": 512,
@@ -632,7 +562,6 @@
  {
   "group": "Ground",
   "name": "mars_ick_bk",
-  "legacy": "Texture/Ground/mars_ick_bk.tga",
   "file": "Ground/mars_ick_bk.webp",
   "width": 512,
   "height": 512,
@@ -641,7 +570,6 @@
  {
   "group": "Ground",
   "name": "mars_ick_brnt",
-  "legacy": "Texture/Ground/mars_ick_brnt.tga",
   "file": "Ground/mars_ick_brnt.webp",
   "width": 512,
   "height": 512,
@@ -650,7 +578,6 @@
  {
   "group": "Ground",
   "name": "Meadow",
-  "legacy": "Texture/Ground/Meadow.tga",
   "file": "Ground/Meadow.webp",
   "width": 512,
   "height": 512,
@@ -659,7 +586,6 @@
  {
   "group": "Ground",
   "name": "Meadow2",
-  "legacy": "Texture/Ground/Meadow2.tga",
   "file": "Ground/Meadow2.webp",
   "width": 512,
   "height": 512,
@@ -668,7 +594,6 @@
  {
   "group": "Ground",
   "name": "Mud",
-  "legacy": "Texture/Ground/Mud.tga",
   "file": "Ground/Mud.webp",
   "width": 512,
   "height": 512,
@@ -677,7 +602,6 @@
  {
   "group": "Ground",
   "name": "Plaid",
-  "legacy": "Texture/Ground/Plaid.tga",
   "file": "Ground/Plaid.webp",
   "width": 512,
   "height": 512,
@@ -686,7 +610,6 @@
  {
   "group": "Ground",
   "name": "Redsand",
-  "legacy": "Texture/Ground/Redsand.tga",
   "file": "Ground/Redsand.webp",
   "width": 512,
   "height": 512,
@@ -695,7 +618,6 @@
  {
   "group": "Ground",
   "name": "Rock",
-  "legacy": "Texture/Ground/Rock.tga",
   "file": "Ground/Rock.webp",
   "width": 512,
   "height": 512,
@@ -704,7 +626,6 @@
  {
   "group": "Ground",
   "name": "Sand",
-  "legacy": "Texture/Ground/Sand.tga",
   "file": "Ground/Sand.webp",
   "width": 512,
   "height": 512,
@@ -713,7 +634,6 @@
  {
   "group": "Ground",
   "name": "Sand2",
-  "legacy": "Texture/Ground/Sand2.tga",
   "file": "Ground/Sand2.webp",
   "width": 512,
   "height": 512,
@@ -722,7 +642,6 @@
  {
   "group": "Ground",
   "name": "Sand3",
-  "legacy": "Texture/Ground/Sand3.tga",
   "file": "Ground/Sand3.webp",
   "width": 512,
   "height": 512,
@@ -731,7 +650,6 @@
  {
   "group": "Ground",
   "name": "Steel1",
-  "legacy": "Texture/Ground/Steel1.tga",
   "file": "Ground/Steel1.webp",
   "width": 512,
   "height": 512,
@@ -740,7 +658,6 @@
  {
   "group": "Ground",
   "name": "Steel2",
-  "legacy": "Texture/Ground/Steel2.tga",
   "file": "Ground/Steel2.webp",
   "width": 512,
   "height": 512,
@@ -749,7 +666,6 @@
  {
   "group": "Ground",
   "name": "Steel3",
-  "legacy": "Texture/Ground/Steel3.tga",
   "file": "Ground/Steel3.webp",
   "width": 512,
   "height": 512,
@@ -758,7 +674,6 @@
  {
   "group": "Ground",
   "name": "Steel4",
-  "legacy": "Texture/Ground/Steel4.tga",
   "file": "Ground/Steel4.webp",
   "width": 512,
   "height": 512,
@@ -767,7 +682,6 @@
  {
   "group": "Ground",
   "name": "Steel45",
-  "legacy": "Texture/Ground/Steel45.tga",
   "file": "Ground/Steel45.webp",
   "width": 512,
   "height": 512,
@@ -776,7 +690,6 @@
  {
   "group": "Ground",
   "name": "Steel6",
-  "legacy": "Texture/Ground/Steel6.tga",
   "file": "Ground/Steel6.webp",
   "width": 512,
   "height": 512,
@@ -785,7 +698,6 @@
  {
   "group": "Ground",
   "name": "Stone1",
-  "legacy": "Texture/Ground/Stone1.tga",
   "file": "Ground/Stone1.webp",
   "width": 512,
   "height": 512,
@@ -794,7 +706,6 @@
  {
   "group": "Ground",
   "name": "Stone2",
-  "legacy": "Texture/Ground/Stone2.tga",
   "file": "Ground/Stone2.webp",
   "width": 512,
   "height": 512,
@@ -803,7 +714,6 @@
  {
   "group": "Ground",
   "name": "Stone3",
-  "legacy": "Texture/Ground/Stone3.tga",
   "file": "Ground/Stone3.webp",
   "width": 512,
   "height": 512,
@@ -812,7 +722,6 @@
  {
   "group": "Ground",
   "name": "Stone4",
-  "legacy": "Texture/Ground/Stone4.tga",
   "file": "Ground/Stone4.webp",
   "width": 512,
   "height": 410,
@@ -821,7 +730,6 @@
  {
   "group": "Ground",
   "name": "Stone5",
-  "legacy": "Texture/Ground/Stone5.tga",
   "file": "Ground/Stone5.webp",
   "width": 512,
   "height": 512,
@@ -830,7 +738,6 @@
  {
   "group": "Ground",
   "name": "Stone6",
-  "legacy": "Texture/Ground/Stone6.tga",
   "file": "Ground/Stone6.webp",
   "width": 512,
   "height": 512,
@@ -839,7 +746,6 @@
  {
   "group": "Ground",
   "name": "Stone7",
-  "legacy": "Texture/Ground/Stone7.tga",
   "file": "Ground/Stone7.webp",
   "width": 512,
   "height": 512,
@@ -848,7 +754,6 @@
  {
   "group": "Ground",
   "name": "Stone8",
-  "legacy": "Texture/Ground/Stone8.tga",
   "file": "Ground/Stone8.webp",
   "width": 512,
   "height": 512,
@@ -857,7 +762,6 @@
  {
   "group": "Ground",
   "name": "Stone9",
-  "legacy": "Texture/Ground/Stone9.tga",
   "file": "Ground/Stone9.webp",
   "width": 512,
   "height": 512,
@@ -866,7 +770,6 @@
  {
   "group": "Ground",
   "name": "Stoneblk",
-  "legacy": "Texture/Ground/Stoneblk.tga",
   "file": "Ground/Stoneblk.webp",
   "width": 512,
   "height": 512,
@@ -875,7 +778,6 @@
  {
   "group": "Ground",
   "name": "Stones",
-  "legacy": "Texture/Ground/Stones.tga",
   "file": "Ground/Stones.webp",
   "width": 512,
   "height": 512,
@@ -884,7 +786,6 @@
  {
   "group": "Ground",
   "name": "Stones1",
-  "legacy": "Texture/Ground/Stones1.tga",
   "file": "Ground/Stones1.webp",
   "width": 512,
   "height": 512,
@@ -893,7 +794,6 @@
  {
   "group": "Ground",
   "name": "stones2",
-  "legacy": "Texture/Ground/stones2.tga",
   "file": "Ground/stones2.webp",
   "width": 512,
   "height": 512,
@@ -902,7 +802,6 @@
  {
   "group": "Ground",
   "name": "Stonewht",
-  "legacy": "Texture/Ground/Stonewht.tga",
   "file": "Ground/Stonewht.webp",
   "width": 512,
   "height": 512,
@@ -911,7 +810,6 @@
  {
   "group": "Ground",
   "name": "sunburnt_crust",
-  "legacy": "Texture/Ground/sunburnt_crust.tga",
   "file": "Ground/sunburnt_crust.webp",
   "width": 512,
   "height": 512,
@@ -920,7 +818,6 @@
  {
   "group": "Ground",
   "name": "Wood1",
-  "legacy": "Texture/Ground/Wood1.tga",
   "file": "Ground/Wood1.webp",
   "width": 512,
   "height": 512,
@@ -929,7 +826,6 @@
  {
   "group": "Ground",
   "name": "Wood2",
-  "legacy": "Texture/Ground/Wood2.tga",
   "file": "Ground/Wood2.webp",
   "width": 512,
   "height": 512,
@@ -938,7 +834,6 @@
  {
   "group": "Ground",
   "name": "Wood3",
-  "legacy": "Texture/Ground/Wood3.tga",
   "file": "Ground/Wood3.webp",
   "width": 512,
   "height": 512,
@@ -947,7 +842,6 @@
  {
   "group": "Ground",
   "name": "Wood4",
-  "legacy": "Texture/Ground/Wood4.tga",
   "file": "Ground/Wood4.webp",
   "width": 512,
   "height": 512,
@@ -956,7 +850,6 @@
  {
   "group": "Ground",
   "name": "Wood5",
-  "legacy": "Texture/Ground/Wood5.tga",
   "file": "Ground/Wood5.webp",
   "width": 512,
   "height": 512,
@@ -965,7 +858,6 @@
  {
   "group": "House",
   "name": "Brick",
-  "legacy": "Texture/House/Brick.tga",
   "file": "House/Brick.webp",
   "width": 512,
   "height": 512,
@@ -974,7 +866,6 @@
  {
   "group": "House",
   "name": "H1front",
-  "legacy": "Texture/House/H1front.tga",
   "file": "House/H1front.jpg",
   "width": 512,
   "height": 341,
@@ -983,7 +874,6 @@
  {
   "group": "House",
   "name": "H1front2",
-  "legacy": "Texture/House/H1front2.tga",
   "file": "House/H1front2.webp",
   "width": 512,
   "height": 341,
@@ -992,7 +882,6 @@
  {
   "group": "House",
   "name": "H1side",
-  "legacy": "Texture/House/H1side.tga",
   "file": "House/H1side.webp",
   "width": 512,
   "height": 512,
@@ -1001,7 +890,6 @@
  {
   "group": "House",
   "name": "H1side2",
-  "legacy": "Texture/House/H1side2.tga",
   "file": "House/H1side2.webp",
   "width": 512,
   "height": 512,
@@ -1010,7 +898,6 @@
  {
   "group": "House",
   "name": "H1top",
-  "legacy": "Texture/House/H1top.tga",
   "file": "House/H1top.webp",
   "width": 512,
   "height": 410,
@@ -1019,7 +906,6 @@
  {
   "group": "House",
   "name": "O2mip",
-  "legacy": "Texture/House/O2mip.tga",
   "file": "House/O2mip.webp",
   "width": 512,
   "height": 512,
@@ -1028,7 +914,6 @@
  {
   "group": "House",
   "name": "O2ruler",
-  "legacy": "Texture/House/O2ruler.tga",
   "file": "House/O2ruler.webp",
   "width": 512,
   "height": 512,
@@ -1037,7 +922,6 @@
  {
   "group": "House",
   "name": "Road2",
-  "legacy": "Texture/House/Road2.tga",
   "file": "House/Road2.webp",
   "width": 512,
   "height": 512,
@@ -1046,7 +930,6 @@
  {
   "group": "House",
   "name": "Shingles",
-  "legacy": "Texture/House/Shingles.tga",
   "file": "House/Shingles.webp",
   "width": 512,
   "height": 349,
@@ -1055,7 +938,6 @@
  {
   "group": "Sky",
   "name": "1",
-  "legacy": "Texture/Sky/1.tga",
   "file": "Sky/1.webp",
   "width": 1024,
   "height": 910,
@@ -1064,7 +946,6 @@
  {
   "group": "Sky",
   "name": "cotton_clouds",
-  "legacy": "Texture/Sky/cotton_clouds.tga",
   "file": "Sky/cotton_clouds.webp",
   "width": 1024,
   "height": 1024,
@@ -1073,7 +954,6 @@
  {
   "group": "Sky",
   "name": "Moon",
-  "legacy": "Texture/Sky/Moon.tga",
   "file": "Sky/Moon.webp",
   "width": 1024,
   "height": 512,
@@ -1082,7 +962,6 @@
  {
   "group": "Sky",
   "name": "MoonBright",
-  "legacy": "Texture/Sky/MoonBright.tga",
   "file": "Sky/MoonBright.webp",
   "width": 1024,
   "height": 512,
@@ -1091,7 +970,6 @@
  {
   "group": "Sky",
   "name": "planet1",
-  "legacy": "Texture/Sky/planet1.tga",
   "file": "Sky/planet1.webp",
   "width": 1024,
   "height": 886,
@@ -1100,7 +978,6 @@
  {
   "group": "Sky",
   "name": "RedFlat",
-  "legacy": "Texture/Sky/RedFlat.tga",
   "file": "Sky/RedFlat.webp",
   "width": 1024,
   "height": 512,
@@ -1109,7 +986,6 @@
  {
   "group": "Sky",
   "name": "Redsun",
-  "legacy": "Texture/Sky/Redsun.tga",
   "file": "Sky/Redsun.webp",
   "width": 1024,
   "height": 512,
@@ -1118,7 +994,6 @@
  {
   "group": "Sky",
   "name": "Sun",
-  "legacy": "Texture/Sky/Sun.tga",
   "file": "Sky/Sun.webp",
   "width": 1024,
   "height": 512,
@@ -1127,79 +1002,238 @@
  {
   "group": "Tree",
   "name": "bush1",
-  "legacy": "Texture/Tree/bush1.tga",
   "file": "Tree/bush1.webp",
   "width": 512,
-  "height": 608,
+  "height": 512,
   "alpha": true
  },
  {
   "group": "Tree",
-  "name": "Cactus",
-  "legacy": "Texture/Tree/Cactus.tga",
-  "file": "Tree/Cactus.webp",
+  "name": "bush2",
+  "file": "Tree/bush2.webp",
   "width": 512,
   "height": 512,
   "alpha": true
  },
  {
   "group": "Tree",
-  "name": "Oak",
-  "legacy": "Texture/Tree/Oak.tga",
-  "file": "Tree/Oak.webp",
+  "name": "bush3",
+  "file": "Tree/bush3.webp",
   "width": 512,
   "height": 512,
   "alpha": true
  },
  {
   "group": "Tree",
-  "name": "Palm",
-  "legacy": "Texture/Tree/Palm.tga",
-  "file": "Tree/Palm.webp",
+  "name": "bush4",
+  "file": "Tree/bush4.webp",
   "width": 512,
   "height": 512,
   "alpha": true
  },
  {
   "group": "Tree",
-  "name": "Pine",
-  "legacy": "Texture/Tree/Pine.tga",
-  "file": "Tree/Pine.webp",
+  "name": "bush5",
+  "file": "Tree/bush5.webp",
   "width": 512,
   "height": 512,
   "alpha": true
  },
  {
   "group": "Tree",
-  "name": "Pines",
-  "legacy": "Texture/Tree/Pines.tga",
-  "file": "Tree/Pines.webp",
+  "name": "bush6",
+  "file": "Tree/bush6.webp",
   "width": 512,
   "height": 512,
   "alpha": true
  },
  {
   "group": "Tree",
-  "name": "plant1",
-  "legacy": "Texture/Tree/plant1.tga",
-  "file": "Tree/plant1.webp",
+  "name": "cactus1",
+  "file": "Tree/cactus1.webp",
   "width": 512,
-  "height": 349,
+  "height": 512,
   "alpha": true
  },
  {
   "group": "Tree",
-  "name": "tree1",
-  "legacy": "Texture/Tree/tree1.tga",
-  "file": "Tree/tree1.webp",
+  "name": "cactus2",
+  "file": "Tree/cactus2.webp",
   "width": 512,
-  "height": 960,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "cactus3",
+  "file": "Tree/cactus3.webp",
+  "width": 512,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "cactus4",
+  "file": "Tree/cactus4.webp",
+  "width": 512,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "dirt1",
+  "file": "Tree/dirt1.jpg",
+  "width": 512,
+  "height": 512,
+  "alpha": false
+ },
+ {
+  "group": "Tree",
+  "name": "dirt2",
+  "file": "Tree/dirt2.jpg",
+  "width": 512,
+  "height": 512,
+  "alpha": false
+ },
+ {
+  "group": "Tree",
+  "name": "dry_grass1",
+  "file": "Tree/dry_grass1.jpg",
+  "width": 512,
+  "height": 512,
+  "alpha": false
+ },
+ {
+  "group": "Tree",
+  "name": "dry_grass2",
+  "file": "Tree/dry_grass2.jpg",
+  "width": 512,
+  "height": 512,
+  "alpha": false
+ },
+ {
+  "group": "Tree",
+  "name": "forest_ground_texture",
+  "file": "Tree/forest_ground_texture.jpg",
+  "width": 512,
+  "height": 512,
+  "alpha": false
+ },
+ {
+  "group": "Tree",
+  "name": "grass2",
+  "file": "Tree/grass2.jpg",
+  "width": 512,
+  "height": 512,
+  "alpha": false
+ },
+ {
+  "group": "Tree",
+  "name": "oak1",
+  "file": "Tree/oak1.webp",
+  "width": 512,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "oak2",
+  "file": "Tree/oak2.webp",
+  "width": 512,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "oak3",
+  "file": "Tree/oak3.webp",
+  "width": 512,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "oak4",
+  "file": "Tree/oak4.webp",
+  "width": 512,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "palm1",
+  "file": "Tree/palm1.webp",
+  "width": 512,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "palm2",
+  "file": "Tree/palm2.webp",
+  "width": 512,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "palm3",
+  "file": "Tree/palm3.webp",
+  "width": 512,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "palm4",
+  "file": "Tree/palm4.webp",
+  "width": 512,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "pine1",
+  "file": "Tree/pine1.webp",
+  "width": 512,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "pine2",
+  "file": "Tree/pine2.webp",
+  "width": 512,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "pine3",
+  "file": "Tree/pine3.webp",
+  "width": 512,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "pine4",
+  "file": "Tree/pine4.webp",
+  "width": 512,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "Tree",
+  "name": "rock-grass1",
+  "file": "Tree/rock-grass1.webp",
+  "width": 512,
+  "height": 512,
   "alpha": true
  },
  {
   "group": "Water",
   "name": "52",
-  "legacy": "Texture/Water/52.tga",
   "file": "Water/52.webp",
   "width": 512,
   "height": 512,
@@ -1208,7 +1242,6 @@
  {
   "group": "Water",
   "name": "bluespec",
-  "legacy": "Texture/Water/bluespec.tga",
   "file": "Water/bluespec.jpg",
   "width": 512,
   "height": 381,
@@ -1217,7 +1250,6 @@
  {
   "group": "Water",
   "name": "Lava",
-  "legacy": "Texture/Water/Lava.tga",
   "file": "Water/Lava.webp",
   "width": 512,
   "height": 512,
@@ -1226,7 +1258,6 @@
  {
   "group": "Water",
   "name": "Lava2",
-  "legacy": "Texture/Water/Lava2.tga",
   "file": "Water/Lava2.webp",
   "width": 512,
   "height": 512,
@@ -1235,7 +1266,6 @@
  {
   "group": "Water",
   "name": "Pebbles",
-  "legacy": "Texture/Water/Pebbles.tga",
   "file": "Water/Pebbles.webp",
   "width": 512,
   "height": 420,
@@ -1244,7 +1274,6 @@
  {
   "group": "Water",
   "name": "SmallSpec",
-  "legacy": "Texture/Water/SmallSpec.tga",
   "file": "Water/SmallSpec.webp",
   "width": 512,
   "height": 381,
@@ -1253,7 +1282,6 @@
  {
   "group": "Water",
   "name": "Spiral3",
-  "legacy": "Texture/Water/Spiral3.tga",
   "file": "Water/Spiral3.webp",
   "width": 512,
   "height": 381,
@@ -1262,7 +1290,6 @@
  {
   "group": "Water",
   "name": "Water",
-  "legacy": "Texture/Water/Water.tga",
   "file": "Water/Water.webp",
   "width": 512,
   "height": 512,
@@ -1271,7 +1298,6 @@
  {
   "group": "Water",
   "name": "Water2",
-  "legacy": "Texture/Water/Water2.tga",
   "file": "Water/Water2.webp",
   "width": 512,
   "height": 512,
@@ -1280,7 +1306,6 @@
  {
   "group": "Water",
   "name": "Water3",
-  "legacy": "Texture/Water/Water3.tga",
   "file": "Water/Water3.webp",
   "width": 512,
   "height": 512,
@@ -1289,7 +1314,6 @@
  {
   "group": "Water",
   "name": "Waterbl2",
-  "legacy": "Texture/Water/Waterbl2.tga",
   "file": "Water/Waterbl2.webp",
   "width": 512,
   "height": 512,
@@ -1298,7 +1322,6 @@
  {
   "group": "Water",
   "name": "Waterblu",
-  "legacy": "Texture/Water/Waterblu.tga",
   "file": "Water/Waterblu.webp",
   "width": 512,
   "height": 528,
@@ -1307,7 +1330,6 @@
  {
   "group": "Water",
   "name": "Watergrn",
-  "legacy": "Texture/Water/Watergrn.tga",
   "file": "Water/Watergrn.webp",
   "width": 512,
   "height": 512,
@@ -1316,7 +1338,6 @@
  {
   "group": "Water",
   "name": "Waterred",
-  "legacy": "Texture/Water/Waterred.tga",
   "file": "Water/Waterred.jpg",
   "width": 512,
   "height": 256,
@@ -1325,7 +1346,6 @@
  {
   "group": "Water",
   "name": "Wateryel",
-  "legacy": "Texture/Water/Wateryel.tga",
   "file": "Water/Wateryel.jpg",
   "width": 512,
   "height": 381,
@@ -1334,7 +1354,6 @@
  {
   "group": "Water",
   "name": "WetSand",
-  "legacy": "Texture/Water/WetSand.tga",
   "file": "Water/WetSand.webp",
   "width": 512,
   "height": 512,

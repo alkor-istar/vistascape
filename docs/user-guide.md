@@ -142,6 +142,11 @@ highlights, flare, dithering and the screen-redraw policy. Background and
 foreground overlay images can be loaded here. Image size and render options
 also affect the final render, not just the preview.
 
+Each overlay takes its image from a file of your own (**Select…**) or from the
+bundled library (**Bundled…**), which opens the same gallery the texture
+pickers use: the library's folders as tabs, their images as thumbnails, opening
+on the background or foreground folder. Loading either switches the overlay on.
+
 ## Landscape screens
 
 ### Shading
@@ -183,9 +188,8 @@ Each slot takes its map from the bundled library or from your own image file.
 Tree, Sky, House and the background/foreground overlay art) and their maps as
 thumbnails. It opens on the folder the picker belongs to, and any bundled map
 can go into any slot — choosing one closes the gallery and leaves the picker
-open with the slot's new name. A `.V4S` scene may also embed its textures;
-**Save image…** writes a slot's texture back out as PNG (Shift-click writes
-Targa).
+open with the slot's new name. A `.V4S` scene may also embed its textures, and
+**Clear** drops a slot's map so the surface draws its plain colour.
 
 ## Edit screens
 

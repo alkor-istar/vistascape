@@ -76,7 +76,7 @@ function documentWithImages(): SceneDocument {
     blobId: 'bg-blob',
     width: 2,
     height: 2,
-    name: 'Texture\\BackGr\\Sunset1.tga',
+    name: 'BackGr/Sunset1.webp',
   };
   return document;
 }
@@ -115,7 +115,7 @@ describe('the overlay key', () => {
   });
 
   it('reads the extension of a Windows path', () => {
-    expect(imageExtension('Texture\\BackGr\\Sunset1.tga')).toBe('tga');
+    expect(imageExtension('BackGr\\Sunset1.webp')).toBe('webp');
     expect(imageExtension('/tmp/a.PNG')).toBe('png');
     expect(imageExtension('noextension')).toBe('');
   });
@@ -139,7 +139,7 @@ describe('loading the overlays', () => {
       blobId: '',
       width: 0,
       height: 0,
-      name: 'Texture\\BackGr\\Sunset1.tga',
+      name: 'BackGr/Sunset1.webp',
     };
     const loaded = await loadImageAssets(document, sources);
     expect(calls.bundledFile).toBe(1);
@@ -190,14 +190,14 @@ describe('the BackgroundFile / ForegroundFile hooks', () => {
     useSceneStore.getState().replaceDocument(createDefaultDocument());
     const hooks = imageScriptHooks(reader({ pick: async () => pickedFile() }));
 
-    await hooks.BackgroundFile!(['Texture\\BackGr\\Sunset1.tga'], {} as never);
+    await hooks.BackgroundFile!(['BackGr/Sunset1.webp'], {} as never);
     let document = useSceneStore.getState().document;
     expect(document.settings.background).toBe(1);
     expect(document.images.background?.name).toBe('My Sunset.tga');
     expect(document.images.background?.height).toBe(5);
     expect(document.images.background?.blobId).toMatch(/^[0-9a-f]{64}$/);
 
-    await hooks.ForegroundFile!(['Texture\\ForeGr\\Castle1.tga'], {} as never);
+    await hooks.ForegroundFile!(['ForeGr/Castle1.webp'], {} as never);
     document = useSceneStore.getState().document;
     expect(document.settings.foreground).toBe(1);
     expect(document.images.foreground?.name).toBe('My Sunset.tga');
@@ -207,13 +207,11 @@ describe('the BackgroundFile / ForegroundFile hooks', () => {
     const { sources, calls } = fakeSources();
     setImageSources(sources);
     useSceneStore.getState().replaceDocument(createDefaultDocument());
-    // The legacy expanded path and the plain Windows path both resolve to the
-    // manifest's entry.
-    await loadBundledImage('background', '/assets/textures/Texture/BackGr/Sunset1.tga');
+    // The expanded dev-route URL and the plain bundled path both resolve to
+    // the manifest's entry.
+    await loadBundledImage('background', '/assets/textures/BackGr/Sunset1.webp');
     expect(calls.bundledFile).toBe(1);
-    expect(useSceneStore.getState().document.images.background?.name).toBe(
-      'Texture/BackGr/Sunset1.tga',
-    );
+    expect(useSceneStore.getState().document.images.background?.name).toBe('BackGr/Sunset1.webp');
     expect(useSceneStore.getState().document.settings.background).toBe(1);
   });
 
@@ -262,8 +260,8 @@ describe('the script commands', () => {
     const { sources } = fakeSources();
     setImageSources(sources);
     useSceneStore.getState().replaceDocument(createDefaultDocument());
-    await loadBundledImage('background', 'Texture\\BackGr\\Sunset1.tga');
-    await loadBundledImage('foreground', 'Texture\\ForeGr\\Castle1.tga');
+    await loadBundledImage('background', 'BackGr/Sunset1.webp');
+    await loadBundledImage('foreground', 'ForeGr/Castle1.webp');
     const result = await runScript(
       ['Vista Script File', '', 'BackgroundOff', 'ForegroundOff', ''].join('\n'),
       useSceneStore,
@@ -281,7 +279,7 @@ describe('the script commands', () => {
     const { sources } = fakeSources();
     setImageSources(sources);
     useSceneStore.getState().replaceDocument(createDefaultDocument());
-    await loadBundledImage('background', 'Texture\\BackGr\\Sunset1.tga');
+    await loadBundledImage('background', 'BackGr/Sunset1.webp');
     await runScript(
       ['Vista Script File', '', 'BackgroundOff', 'BackgroundOn', ''].join('\n'),
       useSceneStore,
@@ -314,7 +312,7 @@ describe('the store', () => {
       blobId: '',
       width: 0,
       height: 0,
-      name: 'Texture\\ForeGr\\Castle1.tga',
+      name: 'ForeGr/Castle1.webp',
     };
     useSceneStore.getState().replaceDocument(document);
     await whenImageAssetsSettled();
@@ -502,8 +500,8 @@ function importedDocument(names: { background?: string; foreground?: string }): 
 describe('the .V4S image names', () => {
   it('exports the imported names without needing the image blob', () => {
     const document = importedDocument({
-      background: 'Texture\\BackGr\\Sunset1.tga',
-      foreground: 'Texture\\ForeGr\\Castle1.tga',
+      background: 'BackGr/Sunset1.webp',
+      foreground: 'ForeGr/Castle1.webp',
     });
     expect(document.images.background).toBeNull();
     const sections = exportSections(document);
@@ -520,10 +518,10 @@ describe('the .V4S image names', () => {
   it('resolves an imported name into a blob through the bundled library', async () => {
     const { sources, calls } = fakeSources();
     setImageSources(sources);
-    const document = importedDocument({ background: 'Texture\\BackGr\\Sunset1.tga' });
+    const document = importedDocument({ background: 'BackGr/Sunset1.webp' });
     await resolveImportedImages(document);
     expect(calls.bundledFile).toBe(1);
-    expect(document.images.background?.name).toBe('Texture/BackGr/Sunset1.tga');
+    expect(document.images.background?.name).toBe('BackGr/Sunset1.webp');
     expect(document.images.background?.width).toBe(4);
     expect(document.images.background?.blobId).toMatch(/^[0-9a-f]{64}$/);
     // The name is the hint only: the flag still comes from the file's header.
@@ -537,9 +535,9 @@ describe('the .V4S image names', () => {
       },
     });
     setImageSources(sources);
-    const document = importedDocument({ background: 'Texture\\BackGr\\Sunset1.tga' });
+    const document = importedDocument({ background: 'BackGr/Sunset1.webp' });
     await resolveImportedImages(document);
     expect(document.images.background).toBeNull();
-    expect(document.importV4s?.backgroundName).toBe('Texture\\BackGr\\Sunset1.tga');
+    expect(document.importV4s?.backgroundName).toBe('BackGr/Sunset1.webp');
   });
 });

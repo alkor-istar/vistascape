@@ -6,13 +6,11 @@
  * into RGBA pixels plus the kernel's nine-level mip chain, and notifies the
  * preview — the texture counterpart of `atmosphereAssets.ts`.
  *
- * Resolution order per reference (dev reads the install directory, production
- * ships no textures):
+ * Resolution order per reference:
  *
  *  1. `blobId` — pixels embedded in the imported `.V4S`, kept in the blob store;
- *  2. in development, the install-directory file the name points at
- *     (`Texture\Ground\Grass2.tga` → `Texture/Ground/Grass2.tga` under the dev
- *     route);
+ *  2. a bundled-library `file` path (`Ground/Grass2.webp`), resolved through
+ *     the manifest and read from `public/textures/`;
  *  3. otherwise the slot is skipped, and the terrain draws its plain colour.
  *
  * PNG/JPEG/WebP decode through the browser (`createImageBitmap`), BMP/TGA/PCX

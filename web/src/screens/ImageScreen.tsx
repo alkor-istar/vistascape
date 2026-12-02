@@ -13,21 +13,26 @@
  * Auto exposure is the Camera screen's `auto_exposure` flag, not a second one.
  * The overlays are `document.images` + the `background`/`foreground` enable
  * flags, loaded through `scene/imageAssets.ts` (which also owns the script
- * hooks and the install-route resolution).
+ * hooks and the bundled-image resolution). Each row takes its image either
+ * from a file of the user's or from the bundled library, through the same
+ * gallery the texture picker uses.
  */
 import { useRef, useState } from 'react';
 import styled from 'styled-components';
 
 import { Button, Field, NumberField, SelectField, Stack, Toggle } from '@/app/ui';
 import { openFile } from '@/io/fileAccess';
+import type { BundledTexture } from '@/scene/bundledAssets';
 import {
   IMAGE_FILE_ACCEPT,
   loadBackgroundImage,
+  loadBundledImage,
   loadForegroundImage,
   type ImageSide,
 } from '@/scene/imageAssets';
 import { selectSettings, useSceneStore } from '@/scene/store';
 
+import { BundledGalleryDialog } from './bundled/BundledGalleryDialog';
 import {
   FlagToggle,
   Group,
@@ -47,7 +52,8 @@ const OverlayRow = styled.div`
 
 const OverlayHead = styled.div`
   display: flex;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   align-items: center;
   min-width: 0;
 `;
@@ -131,6 +137,8 @@ export function ImageScreen() {
   const images = useSceneStore((state) => state.document.images);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The overlay whose bundled gallery is open, or null. */
+  const [choosing, setChoosing] = useState<ImageSide | null>(null);
   /**
    * Shift state of the last pointer/key press on the Antialiasing toggle: the
    * expected hidden type is a Shift+click (the implementation → GetAsyncKeyState), not
@@ -170,6 +178,22 @@ export function ImageScreen() {
     }
   };
 
+  /**
+   * Load one overlay from the bundled library; the loader also sets its enable
+   * flag, exactly as a picked file does.
+   */
+  const chooseBundledOverlay = async (side: ImageSide, file: BundledTexture): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await loadBundledImage(side, file.file);
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   /** Drop the overlay and switch it off (the renderer's BackgroundOff/ForegroundOff). */
   const clearOverlay = (side: ImageSide): void => {
     useSceneStore.getState().update((draft) => {
@@ -192,6 +216,17 @@ export function ImageScreen() {
             onClick={() => void chooseOverlay(side)}
           >
             Select…
+          </Button>
+          <Button
+            size="sm"
+            aria-label={`Bundled ${side}`}
+            disabled={busy}
+            onClick={() => {
+              setError(null);
+              setChoosing(side);
+            }}
+          >
+            Bundled…
           </Button>
           <Button
             size="sm"
@@ -293,8 +328,9 @@ export function ImageScreen() {
           <GroupTitle>Background and foreground</GroupTitle>
           <Note>
             The background is drawn before the scene and the foreground over it, both at native size
-            from the top-left; pure black in the foreground is the transparency key. Loading a file
-            switches it on.
+            from the top-left; pure black in the foreground is the transparency key. Each overlay
+            comes from a file of your own or from the bundled library; loading either switches it
+            on.
           </Note>
           {overlayRow('background', 'Background')}
           {overlayRow('foreground', 'Foreground')}
@@ -401,6 +437,20 @@ export function ImageScreen() {
           </Note>
         </Group>
       </Stack>
+
+      {/* Keyed by side, so the gallery opens on that overlay's folder every time. */}
+      {choosing ? (
+        <BundledGalleryDialog
+          key={choosing}
+          open
+          title={`Bundled ${choosing} images`}
+          folder={choosing === 'background' ? 'BackGr' : 'ForeGr'}
+          current={images[choosing]?.name ?? null}
+          note="The overlay keeps its bundled name in the scene and draws at native size from the top-left; the pixels come from the bundled library. Loading one switches the overlay on."
+          onPick={(file) => void chooseBundledOverlay(choosing, file)}
+          onClose={() => setChoosing(null)}
+        />
+      ) : null}
     </>
   );
 }

@@ -4,9 +4,10 @@
  *
  * Two kinds of reference, both `TextureRef` (scene/document.ts):
  *
- *  - **bundled** — a names-only ref (`Texture\Ground\Grass2.tga`, no blob), so
- *    `scene/textureAssets.ts` resolves it from the bundled library and the
- *    manifest at render time. The gallery writes these.
+ *  - **bundled** — a names-only ref (the manifest `file` path,
+ *    `Ground/Grass2.webp`, no blob), so `scene/textureAssets.ts` resolves it
+ *    from the bundled library and the manifest at render time. The gallery
+ *    writes these.
  *  - **user file** — decoded here (browser for PNG/JPEG/WebP, kernel for
  *    BMP/TGA/PCX), stored in the blob store, and referenced by
  *    blob id so the scene keeps its pixels.
@@ -15,10 +16,8 @@
  * undoable edit and the preview reloads the library.
  */
 import { sceneBlobStore } from '@/io/blobStore';
-import { openFile, saveFile, withExtension } from '@/io/fileAccess';
-import { encodeTga24 } from '@/io/imageEncode';
-import { dataUrlBytes, rgbaToPngDataUrl } from '@/render/final';
-import { fetchBundledTexture, bundledTexture, type BundledTexture } from '@/scene/bundledAssets';
+import { openFile } from '@/io/fileAccess';
+import type { BundledTexture } from '@/scene/bundledAssets';
 import type { TextureRef } from '@/scene/document';
 import { IMAGE_FILE_ACCEPT } from '@/scene/imageAssets';
 import { useSceneStore } from '@/scene/store';
@@ -49,93 +48,10 @@ export function setTextureFileDecoder(next: TextureFileDecoder | null): void {
   decoder = next;
 }
 
-/**
- * Encode a slot's RGBA rows as a PNG data URL. The app uses the browser's
- * canvas encoder (`render/final.ts`); a test without a canvas swaps this seam.
- */
-export type TexturePngEncoder = (pixels: Uint8Array, width: number, height: number) => string;
-
-let pngEncoder: TexturePngEncoder | null = null;
-
-/** Test seam: swap the PNG encoder (`null` restores the canvas one). */
-export function setTexturePngEncoder(next: TexturePngEncoder | null): void {
-  pngEncoder = next;
-}
-
-/** A slot's level-0 image: top-down RGBA8. */
-export interface TextureImage {
-  width: number;
-  height: number;
-  pixels: Uint8Array;
-}
-
-/**
- * Resolve a slot's level-0 pixels: the embedded blob when the `.V4S` carried
- * one, otherwise the install file the reference names. Null when the slot has
- * no texture at all; a missing source is an error (the caller reports it).
- */
-export async function textureImageOf(slot: number): Promise<TextureImage | null> {
-  const ref = textureRefOf(useSceneStore.getState().document.textures, slot);
-  if (!ref) return null;
-  if (ref.blobId) {
-    const pixels = await sceneBlobStore().get(ref.blobId);
-    if (!pixels) {
-      throw new Error(`${ref.name || `slot ${slot}`}: the embedded pixels are missing`);
-    }
-    if (ref.width <= 0 || ref.height <= 0 || pixels.length !== ref.width * ref.height * 4) {
-      throw new Error(
-        `slot ${slot}: embedded pixels are ${pixels.length} bytes, expected ${ref.width}×${ref.height} RGBA`,
-      );
-    }
-    return { width: ref.width, height: ref.height, pixels };
-  }
-  if (!ref.name) return null;
-  const bundled = bundledTexture(ref.name);
-  if (!bundled) {
-    throw new Error(`${ref.name}: not in the bundled texture library`);
-  }
-  const bytes = await fetchBundledTexture(bundled.file);
-  const image = await (decoder ?? decodeTextureFile)(bytes, bundled.file);
-  return { width: image.width, height: image.height, pixels: image.pixels };
-}
-
-/**
- * Save a slot's level 0 as an image (F11): PNG by default, or a 24-bit Targa.
- * The renderer's Shift+click on a texture field does the TGA
- * ("Save texture map", ); the picker maps that to Shift+click on
- * *Save image…*. Resolves to the saved name, or null when the user cancels.
- */
-export async function saveTextureImage(
-  slot: number,
-  format: 'png' | 'tga' = 'png',
-): Promise<string | null> {
-  const image = await textureImageOf(slot);
-  if (!image) throw new Error(`slot ${slot}: no texture map to save`);
-  const ref = textureRefOf(useSceneStore.getState().document.textures, slot);
-  const fileStem = ref?.name.split(/[\\/]/).pop() ?? '';
-  const base = fileStem.replace(/\.[^.]+$/, '') || `texture-${slot}`;
-  const extension = `.${format}`;
-  const bytes =
-    format === 'tga'
-      ? encodeTga24({ width: image.width, height: image.height, rgba: image.pixels })
-      : dataUrlBytes((pngEncoder ?? rgbaToPngDataUrl)(image.pixels, image.width, image.height));
-  return saveFile(
-    withExtension(base, extension),
-    bytes,
-    extension,
-    format === 'tga' ? 'Targa image' : 'PNG image',
-  );
-}
-
 /** Drop the listing cache (tests). */
 export function clearTextureFileListings(): void {
   // The manifest is static; kept as a no-op seam for callers that used to
   // clear an external directory cache.
-}
-
-/** The legacy name the document stores for a bundled map. */
-export function legacyTextureName(texture: BundledTexture): string {
-  return texture.legacy;
 }
 
 /** The slot's current Deformation, so a new map keeps it (default 100). */
@@ -172,7 +88,7 @@ function writeTextureRef(ref: TextureRef): void {
 export function applyBundledTexture(slot: number, texture: BundledTexture): TextureRef {
   const ref: TextureRef = {
     slot,
-    name: texture.legacy,
+    name: texture.file,
     blobId: null,
     width: texture.width,
     height: texture.height,
