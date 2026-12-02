@@ -9,6 +9,7 @@ Usage (from ``web/`` or the repo root):
 
     python3 web/scripts/optimize-textures.py
     python3 web/scripts/optimize-textures.py --check
+    python3 web/scripts/optimize-textures.py --stale
 """
 from __future__ import annotations
 
@@ -119,10 +120,73 @@ def check_outputs() -> int:
     return 0
 
 
+def generated_files() -> set[str]:
+    """The bundle files the current source artwork would produce (no encoding)."""
+    files: set[str] = set()
+    for group in GROUPS:
+        directory = SOURCE / group
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.iterdir()):
+            if path.suffix.lower() != ".png":
+                continue
+            with Image.open(path) as image:
+                ext = "webp" if has_alpha(image) else "jpg"
+            files.add(f"{group}/{path.stem}.{ext}")
+    return files
+
+
+def stale_report() -> int:
+    """Print manifest entries and bundle files whose source artwork is gone."""
+    if not SOURCE.is_dir():
+        print(f"missing source library: {SOURCE}", file=sys.stderr)
+        return 1
+    entries = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else []
+    sources = {
+        group: {path.stem for path in (SOURCE / group).iterdir() if path.suffix.lower() == ".png"}
+        for group in GROUPS
+        if (SOURCE / group).is_dir()
+    }
+    issues = 0
+
+    stale_entries = [entry for entry in entries if entry["name"] not in sources.get(entry["group"], set())]
+    if stale_entries:
+        print("manifest entries with no source artwork (drop from the manifest and the bundle):")
+        for entry in stale_entries:
+            print(f"  {entry['file']}")
+        issues += len(stale_entries)
+
+    generated = generated_files()
+    orphans = sorted(
+        path.relative_to(OUT).as_posix()
+        for path in OUT.rglob("*")
+        if path.is_file()
+        and path.name != "LICENSE"
+        and path.relative_to(OUT).as_posix() not in generated
+    )
+    if orphans:
+        print("bundle files the source no longer generates (delete from web/public/textures):")
+        for name in orphans:
+            print(f"  {name}")
+        issues += len(orphans)
+
+    if issues == 0:
+        print("no stale bundled textures")
+    return 1 if issues else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="verify the outputs are current")
+    parser.add_argument(
+        "--stale",
+        action="store_true",
+        help="print bundled files and manifest entries whose source artwork is gone",
+    )
     args = parser.parse_args()
+
+    if args.stale:
+        return stale_report()
 
     if args.check:
         if not SOURCE.is_dir():

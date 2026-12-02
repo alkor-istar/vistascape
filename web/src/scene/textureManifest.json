@@ -392,6 +392,14 @@
   "alpha": true
  },
  {
+  "group": "ForeGr",
+  "name": "vignette",
+  "file": "ForeGr/vignette.webp",
+  "width": 960,
+  "height": 600,
+  "alpha": true
+ },
+ {
   "group": "Ground",
   "name": "Alien1",
   "file": "Ground/Alien1.webp",
@@ -441,6 +449,38 @@
  },
  {
   "group": "Ground",
+  "name": "dirt1",
+  "file": "Ground/dirt1.jpg",
+  "width": 512,
+  "height": 512,
+  "alpha": false
+ },
+ {
+  "group": "Ground",
+  "name": "dirt2",
+  "file": "Ground/dirt2.jpg",
+  "width": 512,
+  "height": 512,
+  "alpha": false
+ },
+ {
+  "group": "Ground",
+  "name": "dry_grass1",
+  "file": "Ground/dry_grass1.jpg",
+  "width": 512,
+  "height": 512,
+  "alpha": false
+ },
+ {
+  "group": "Ground",
+  "name": "dry_grass2",
+  "file": "Ground/dry_grass2.jpg",
+  "width": 512,
+  "height": 512,
+  "alpha": false
+ },
+ {
+  "group": "Ground",
   "name": "Fire",
   "file": "Ground/Fire.webp",
   "width": 512,
@@ -465,6 +505,14 @@
  },
  {
   "group": "Ground",
+  "name": "forest_ground_texture",
+  "file": "Ground/forest_ground_texture.jpg",
+  "width": 512,
+  "height": 512,
+  "alpha": false
+ },
+ {
+  "group": "Ground",
   "name": "Grass",
   "file": "Ground/Grass.webp",
   "width": 512,
@@ -478,6 +526,14 @@
   "width": 512,
   "height": 269,
   "alpha": true
+ },
+ {
+  "group": "Ground",
+  "name": "grass2",
+  "file": "Ground/grass2.jpg",
+  "width": 512,
+  "height": 512,
+  "alpha": false
  },
  {
   "group": "Ground",
@@ -1078,54 +1134,6 @@
   "width": 512,
   "height": 512,
   "alpha": true
- },
- {
-  "group": "Tree",
-  "name": "dirt1",
-  "file": "Tree/dirt1.jpg",
-  "width": 512,
-  "height": 512,
-  "alpha": false
- },
- {
-  "group": "Tree",
-  "name": "dirt2",
-  "file": "Tree/dirt2.jpg",
-  "width": 512,
-  "height": 512,
-  "alpha": false
- },
- {
-  "group": "Tree",
-  "name": "dry_grass1",
-  "file": "Tree/dry_grass1.jpg",
-  "width": 512,
-  "height": 512,
-  "alpha": false
- },
- {
-  "group": "Tree",
-  "name": "dry_grass2",
-  "file": "Tree/dry_grass2.jpg",
-  "width": 512,
-  "height": 512,
-  "alpha": false
- },
- {
-  "group": "Tree",
-  "name": "forest_ground_texture",
-  "file": "Tree/forest_ground_texture.jpg",
-  "width": 512,
-  "height": 512,
-  "alpha": false
- },
- {
-  "group": "Tree",
-  "name": "grass2",
-  "file": "Tree/grass2.jpg",
-  "width": 512,
-  "height": 512,
-  "alpha": false
  },
  {
   "group": "Tree",
