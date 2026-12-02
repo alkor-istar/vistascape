@@ -7,7 +7,8 @@
  *  - **background** — tiled at native size from the frame's top-left, opaque,
  *    so it only shows where the sky/terrain do not cover it;
  *  - **foreground** — overlaid at native size from the frame's top-left after
- *    the sweep, with pure black as its transparency key.
+ *    the sweep, transparent where its alpha channel says so (PNG/WebP with
+ *    real transparency) or where it is pure black (legacy keyed art).
  *
  * The document keeps one `SceneImageRef` per side (`images.background` /
  * `images.foreground`) pointing at the decoded RGBA pixels in the blob store,

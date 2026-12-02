@@ -67,7 +67,13 @@ import {
   type CloudInputs,
 } from './clouds';
 import { HeightTexture, diffGridRect } from './heightTexture';
-import { FOREGROUND_BLACK_KEY, ImageQuad, compositeForeground, imagePassFrame } from './imageQuad';
+import {
+  FOREGROUND_BLACK_KEY,
+  ImageQuad,
+  compositeForeground,
+  hasAlphaTransparency,
+  imagePassFrame,
+} from './imageQuad';
 import {
   exposureGain,
   hazeLit,
@@ -2157,7 +2163,10 @@ export class Renderer {
     this.drawImagePass(gpu, gpu.background, scene.background, request, width, height, false);
   }
 
-  /** The foreground overlay: native size from the frame's top-left, black keyed. */
+  /**
+   * The foreground overlay: native size from the frame's top-left, keyed on
+   * its alpha channel when it has one, pure black otherwise.
+   */
   private drawForeground(
     gpu: GpuResources,
     scene: SceneSnapshot,
@@ -2206,6 +2215,12 @@ export class Renderer {
     gl.uniform2f(program.uniform('uImageSize'), asset.width, asset.height);
     gl.uniform1f(program.uniform('uImageScale'), scale);
     gl.uniform1f(program.uniform('uImageKey'), keyed ? FOREGROUND_BLACK_KEY : -1);
+    // A foreground that carries real transparency is keyed on its alpha
+    // channel, not on pure black (vignette.webp is black in every RGB texel).
+    gl.uniform1f(
+      program.uniform('uImageUseAlpha'),
+      keyed && hasAlphaTransparency(asset.pixels) ? 1 : 0,
+    );
     // A final render's background writes alpha 0: the coverage mask the dither
     // skips (`ditherRow`). The renderer composites the background before the
     // sweep, so its pixels never reach the span writer (docs/architecture.md rule 6b;

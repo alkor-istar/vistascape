@@ -19,6 +19,7 @@
  */
 import { useRef, useState } from 'react';
 import styled from 'styled-components';
+import { SquareX } from 'lucide-react';
 
 import { Button, Field, NumberField, SelectField, Stack, Toggle } from '@/app/ui';
 import { openFile } from '@/io/fileAccess';
@@ -234,7 +235,7 @@ export function ImageScreen() {
             disabled={busy || !ref}
             onClick={() => clearOverlay(side)}
           >
-            Clear
+            <SquareX size={16} aria-hidden />
           </Button>
         </OverlayHead>
         <OverlayName data-testid={`${side}-name`} title={ref?.name ?? undefined}>
@@ -328,9 +329,9 @@ export function ImageScreen() {
           <GroupTitle>Background and foreground</GroupTitle>
           <Note>
             The background is drawn before the scene and the foreground over it, both at native size
-            from the top-left; pure black in the foreground is the transparency key. Each overlay
-            comes from a file of your own or from the bundled library; loading either switches it
-            on.
+            from the top-left; the foreground is transparent where its alpha channel says so, or
+            where it is pure black when it has no alpha channel. Each overlay comes from a file of
+            your own or from the bundled library; loading either switches it on.
           </Note>
           {overlayRow('background', 'Background')}
           {overlayRow('foreground', 'Foreground')}

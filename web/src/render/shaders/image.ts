@@ -24,8 +24,13 @@
  * coordinate, and was measured one texel up-left of the renderer's copy).
  * A pixel outside the image is discarded: the image covers exactly its own
  * `width × height` pixels, the rest of the frame keeps what was drawn before
- * it. `uImageKey` is the transparency key — pure black for the foreground
- * (`FOREGROUND_BLACK_KEY`), and negative for the background, which is opaque.
+ * it. `uImageKey` is the transparency key — pure black for a black-keyed
+ * foreground (`FOREGROUND_BLACK_KEY`), and negative for the background,
+ * which is opaque. `uImageUseAlpha` switches a foreground to its **alpha
+ * channel** instead: PNG/WebP art that carries real transparency (e.g.
+ * `vignette.webp`, black in every RGB texel) is keyed and blended by
+ * `texel.a`, never by the black key; the pass already runs with SRC_ALPHA
+ * blending, so semi-transparent texels blend over the frame.
  *
  * `uImageAlpha` is the alpha the pass writes. A final render's background
  * writes **0**, which is the renderer's coverage mask for the pixel dither:
@@ -61,6 +66,8 @@ uniform vec2 uImageSize;
 uniform float uImageScale;
 // Pixels whose largest channel is at or below this are transparent (0 = black).
 uniform float uImageKey;
+// 1 when the alpha channel — not the black key — is the transparency gate.
+uniform float uImageUseAlpha;
 // Alpha to write: 0 tags a final render's background as "background only"
 // (no pixel dither there); 1 everywhere else, so the frame stays opaque.
 uniform float uImageAlpha;
@@ -85,10 +92,19 @@ void main() {
   vec2 uv = (topDown + 0.5) / uImageSize;
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0) discard;
   vec4 texel = texture(uImage, uv);
-  if (max(max(texel.r, texel.g), texel.b) <= uImageKey) discard;
-  // Overlays are display-referred bitmaps: never tone-mapped, so the preview
-  // matches the final composite.
-  fragColor = vec4(texel.rgb, uImageAlpha);
+  if (uImageUseAlpha > 0.5) {
+    // Alpha-keyed foreground: blend by texel.a (the pass runs with SRC_ALPHA,
+    // ONE_MINUS_SRC_ALPHA); fully transparent texels leave the frame alone.
+    if (texel.a <= 0.0) discard;
+    // Overlays are display-referred bitmaps: never tone-mapped, so the preview
+    // matches the final composite.
+    fragColor = vec4(texel.rgb, texel.a);
+  } else {
+    if (max(max(texel.r, texel.g), texel.b) <= uImageKey) discard;
+    // Overlays are display-referred bitmaps: never tone-mapped, so the preview
+    // matches the final composite.
+    fragColor = vec4(texel.rgb, uImageAlpha);
+  }
   // The background overlay is index 0 (no material); the foreground is drawn
   // after the flare pass, on the reduced image.
   fragSlot = vec4(0.0, 0.0, 0.0, 1.0);

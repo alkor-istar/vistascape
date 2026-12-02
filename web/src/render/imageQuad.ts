@@ -16,18 +16,55 @@ const ATTRIB_CORNER = 0;
 
 /**
  * The largest channel value (0..1) a foreground pixel may have and still be
- * the transparency key.
+ * the transparency key when the image has **no** alpha channel.
  *
- * The renderer keys the foreground on **pure black**: `Castle1.tga` has
+ * The renderer keys such foregrounds on **pure black**: `Castle1.tga` has
  * 302 878 of 307 200 pixels at exactly 0 and 4 322 above it, and `fg-castle`
  * changes exactly those 4 322 pixels — a threshold of 5/255 would draw 3 775
  * and miss 547 anti-aliased edge pixels. So the key is 0, not a tolerance.
+ * Images that do carry transparency use their alpha channel instead (see
+ * `FOREGROUND_ALPHA_KEY` / `hasAlphaTransparency`).
  */
 export const FOREGROUND_BLACK_KEY = 0;
 
 /** True when an RGB pixel is the foreground's transparency key. */
 export function isForegroundKey(r: number, g: number, b: number): boolean {
   return Math.max(r, g, b) / 255 <= FOREGROUND_BLACK_KEY;
+}
+
+/**
+ * The largest alpha value (0..255) that still marks an image as carrying a
+ * real alpha channel: any texel with `alpha < FOREGROUND_ALPHA_KEY` means the
+ * alpha channel is the transparency gate, not the black key.
+ *
+ * The bundled foregrounds split cleanly on this: the black-keyed art
+ * (`Castle1.webp`, `Ufo.webp`, …) keeps every texel at alpha ≥ 247 (lossy
+ * WebP noise at anti-aliased edges only), while the alpha-keyed art
+ * (`vignette.webp`, `ball2.webp`, `house3.webp`) has hundreds of thousands
+ * of texels at alpha 0 — `vignette.webp` is black in **every** RGB texel, so
+ * the black key alone renders it completely invisible.
+ */
+export const FOREGROUND_ALPHA_KEY = 16;
+
+const alphaScanCache = new WeakMap<Uint8Array, boolean>();
+
+/**
+ * True when the RGBA pixels contain real transparency, i.e. the image's
+ * alpha channel — not pure black — is its transparency gate. Scanned once per
+ * pixel buffer (the scan of a 1024×762 image is a few ms, once per load).
+ */
+export function hasAlphaTransparency(pixels: Uint8Array): boolean {
+  const cached = alphaScanCache.get(pixels);
+  if (cached !== undefined) return cached;
+  let found = false;
+  for (let index = 3; index < pixels.length; index += 4) {
+    if (pixels[index]! < FOREGROUND_ALPHA_KEY) {
+      found = true;
+      break;
+    }
+  }
+  alphaScanCache.set(pixels, found);
+  return found;
 }
 
 /** A full-frame size in pixels. */
@@ -106,9 +143,14 @@ export function imagePassFrame(
  *
  * The renderer calls the foreground pass **after** `render_frame`
  * ( → ), so it lands on the final W×H image, not on the
- * 2× buffer: the image covers its own native pixels from the top-left, pure
- * black is transparent, and nothing is dithered. This mirrors the overlay
- * shader (`imageUv`) at scale 1.
+ * 2× buffer: the image covers its own native pixels from the top-left and
+ * nothing is dithered. This mirrors the overlay shader (`imageUv`) at
+ * scale 1.
+ *
+ * The transparency gate is per image: the **alpha channel** when the pixels
+ * carry real transparency (`hasAlphaTransparency` — semi-transparent texels
+ * blend over the frame), **pure black** otherwise (the legacy key, exact
+ * for the black-keyed TGA-era art).
  */
 export function compositeForeground(
   rgba: Uint8Array,
@@ -119,17 +161,34 @@ export function compositeForeground(
   const out = new Uint8Array(rgba);
   const columns = Math.min(width, image.width);
   const rows = Math.min(height, image.height);
+  const useAlpha = hasAlphaTransparency(image.pixels);
   for (let y = 0; y < rows; y += 1) {
     for (let x = 0; x < columns; x += 1) {
       const source = (y * image.width + x) * 4;
       const r = image.pixels[source]!;
       const g = image.pixels[source + 1]!;
       const b = image.pixels[source + 2]!;
-      if (isForegroundKey(r, g, b)) continue;
+      const a = image.pixels[source + 3]!;
+      let alpha: number;
+      if (useAlpha) {
+        if (a === 0) continue;
+        alpha = a;
+      } else {
+        if (isForegroundKey(r, g, b)) continue;
+        alpha = 255;
+      }
       const target = (y * width + x) * 4;
-      out[target] = r;
-      out[target + 1] = g;
-      out[target + 2] = b;
+      if (alpha === 255) {
+        out[target] = r;
+        out[target + 1] = g;
+        out[target + 2] = b;
+      } else {
+        const fraction = alpha / 255;
+        const rest = 1 - fraction;
+        out[target] = Math.round(r * fraction + out[target]! * rest);
+        out[target + 1] = Math.round(g * fraction + out[target + 1]! * rest);
+        out[target + 2] = Math.round(b * fraction + out[target + 2]! * rest);
+      }
       out[target + 3] = 255;
     }
   }

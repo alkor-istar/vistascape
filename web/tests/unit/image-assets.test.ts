@@ -27,7 +27,13 @@ import {
   IMAGE_FILE_ACCEPT,
   type ImageSources,
 } from '@/scene/imageAssets';
-import { isForegroundKey, imageUv, type FrameSize } from '@/render/imageQuad';
+import {
+  compositeForeground,
+  hasAlphaTransparency,
+  isForegroundKey,
+  imageUv,
+  type FrameSize,
+} from '@/render/imageQuad';
 import { IMAGE_FRAGMENT } from '@/render/shaders/image';
 import { createScriptFileReader } from '@/scene/script/files';
 import { exportSections } from '@/scene/v4s';
@@ -454,6 +460,42 @@ describe('the foreground key', () => {
     expect(isForegroundKey(1, 0, 0)).toBe(false);
     expect(isForegroundKey(0, 0, 1)).toBe(false);
     expect(isForegroundKey(255, 255, 255)).toBe(false);
+  });
+
+  it('detects a real alpha channel', () => {
+    // vignette.webp is black in every RGB texel; only its alpha carries the art.
+    const vignette = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 128, 10, 20, 30, 255]);
+    expect(hasAlphaTransparency(vignette)).toBe(true);
+    // Castle1.webp: opaque black texels and lossy-WebP edge noise (alpha ≥ 247).
+    const castle = new Uint8Array([0, 0, 0, 255, 200, 10, 10, 247, 1, 2, 3, 255]);
+    expect(hasAlphaTransparency(castle)).toBe(false);
+  });
+
+  it('composites a black-keyed foreground over the frame', () => {
+    const frame = new Uint8Array([100, 100, 100, 255, 100, 100, 100, 255]);
+    const image = {
+      width: 2,
+      height: 1,
+      pixels: new Uint8Array([0, 0, 0, 255, 50, 60, 70, 255]),
+    };
+    const out = compositeForeground(frame, 2, 1, image);
+    expect(Array.from(out)).toEqual([100, 100, 100, 255, 50, 60, 70, 255]);
+  });
+
+  it('composites an alpha-keyed foreground by its alpha channel', () => {
+    // vignette-like: black RGB everywhere, the alpha channel carries the art.
+    const frame = new Uint8Array([200, 200, 200, 255, 200, 200, 200, 255, 200, 200, 200, 255]);
+    const image = {
+      width: 3,
+      height: 1,
+      pixels: new Uint8Array([
+        0, 0, 0, 0, // fully transparent: the frame shows through
+        0, 0, 0, 128, // half-transparent black: a 50% blend towards black
+        255, 255, 255, 255, // opaque white
+      ]),
+    };
+    const out = compositeForeground(frame, 3, 1, image);
+    expect(Array.from(out)).toEqual([200, 200, 200, 255, 100, 100, 100, 255, 255, 255, 255, 255]);
   });
 });
 
