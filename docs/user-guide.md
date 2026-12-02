@@ -28,17 +28,17 @@ progress bar and can be stopped with **Escape**.
 
 ## Files
 
-| Command | What it does |
-| --- | --- |
-| File ▸ New Landscape | Replace the scene with the default generated landscape. |
-| File ▸ Open Landscape… | Open a native `.vscape` scene, a legacy `.V4S` landscape or `.SCM` colour scheme, or a legacy `.DEM` landscape. |
-| File ▸ Open Region… | Pick several legacy `.DEM` tiles at once and assemble them into one landscape (overlapping edges are merged). |
-| File ▸ Save Landscape… | Save the native `.vscape` scene archive. This is lossless; use it for work in progress. |
-| File ▸ Save Elevations Only… | Write the grid and header without colours, maps, clouds, textures or path. |
-| File ▸ Load/Save Color Scheme… | Read or write a legacy `.SCM` colour and attribute table. |
-| File ▸ Run Script… | Run a legacy `.SCR` command script. |
-| File ▸ Settings… | Enable experimental and enhanced feature switches. |
-| File ▸ Exit | Close the session and return to the gallery. |
+| Command                        | What it does                                                                                                    |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| File ▸ New Landscape           | Replace the scene with the default generated landscape.                                                         |
+| File ▸ Open Landscape…         | Open a native `.vscape` scene, a legacy `.V4S` landscape or `.SCM` colour scheme, or a legacy `.DEM` landscape. |
+| File ▸ Open Region…            | Pick several legacy `.DEM` tiles at once and assemble them into one landscape (overlapping edges are merged).   |
+| File ▸ Save Landscape…         | Save the native `.vscape` scene archive. This is lossless; use it for work in progress.                         |
+| File ▸ Save Elevations Only…   | Write the grid and header without colours, maps, clouds, textures or path.                                      |
+| File ▸ Load/Save Color Scheme… | Read or write a legacy `.SCM` colour and attribute table.                                                       |
+| File ▸ Run Script…             | Run a legacy `.SCR` command script.                                                                             |
+| File ▸ Settings…               | Enable experimental and enhanced feature switches.                                                              |
+| File ▸ Exit                    | Close the session and return to the gallery.                                                                    |
 
 ### Settings
 
@@ -178,9 +178,14 @@ Controls colour blending and Gouraud shading, and opens the texture-map pickers
 for ground, water, tree, house and sky/sun/moon maps. Each ground and water
 texture has a **Deformation** value (the UV jitter amplitude).
 
-The bundled texture library is available from the pickers. A `.V4S` scene may
-also embed its textures; **Save image…** writes a slot's texture back out as
-PNG (Shift-click writes Targa).
+Each slot takes its map from the bundled library or from your own image file.
+**Bundled…** opens the gallery: the library's folders as tabs (Ground, Water,
+Tree, Sky, House and the background/foreground overlay art) and their maps as
+thumbnails. It opens on the folder the picker belongs to, and any bundled map
+can go into any slot — choosing one closes the gallery and leaves the picker
+open with the slot's new name. A `.V4S` scene may also embed its textures;
+**Save image…** writes a slot's texture back out as PNG (Shift-click writes
+Targa).
 
 ## Edit screens
 
@@ -247,24 +252,24 @@ syntax and the command groups.
 
 **Global**
 
-| Shortcut | Action |
-| --- | --- |
-| `Escape` | Stop the running generation or final render. |
-| `Ctrl+Z` / `Cmd+Z` | Undo the last scene edit. |
-| `Ctrl+Shift+Z` or `Ctrl+Y` | Redo. |
-| `Alt+X` | Exit the session. |
+| Shortcut                   | Action                                       |
+| -------------------------- | -------------------------------------------- |
+| `Escape`                   | Stop the running generation or final render. |
+| `Ctrl+Z` / `Cmd+Z`         | Undo the last scene edit.                    |
+| `Ctrl+Shift+Z` or `Ctrl+Y` | Redo.                                        |
+| `Alt+X`                    | Exit the session.                            |
 
 **Local**
 
-| Shortcut | Where | Action |
-| --- | --- | --- |
-| `W` `A` `S` `D` `Q` `E` | 3D view | Fly the camera; hold `Shift` to go faster. |
-| Arrow keys | Number field | Step the value; `Shift` ×10, `Alt` ×0.1. |
-| `Enter` | Number field | Commit and leave the field. |
-| `Escape` | Number field | Revert the draft. |
-| `Escape` | Dialog / menu | Close, or cancel a running render. |
-| Right-click / `Escape` | Topo map | Finish node placement or end the active map tool. |
-| `Shift`+click | Save Targa | Ask whether to use run-length compression. |
+| Shortcut                | Where         | Action                                            |
+| ----------------------- | ------------- | ------------------------------------------------- |
+| `W` `A` `S` `D` `Q` `E` | 3D view       | Fly the camera; hold `Shift` to go faster.        |
+| Arrow keys              | Number field  | Step the value; `Shift` ×10, `Alt` ×0.1.          |
+| `Enter`                 | Number field  | Commit and leave the field.                       |
+| `Escape`                | Number field  | Revert the draft.                                 |
+| `Escape`                | Dialog / menu | Close, or cancel a running render.                |
+| Right-click / `Escape`  | Topo map      | Finish node placement or end the active map tool. |
+| `Shift`+click           | Save Targa    | Ask whether to use run-length compression.        |
 
 Over a number field, the mouse wheel steps the value while the pointer is over
 it (`Shift` ×10, `Alt` ×0.1). The field's ▲/▼ buttons do the same, and both

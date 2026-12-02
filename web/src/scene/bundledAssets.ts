@@ -51,6 +51,36 @@ export function bundledTexturesIn(group: string): readonly BundledTexture[] {
   );
 }
 
+/**
+ * The library's folders in the order the gallery lists them: the map folders
+ * the slots use first, then the legacy background/foreground overlay art.
+ */
+const GROUP_ORDER: readonly { group: BundledGroup; label: string }[] = [
+  { group: 'Ground', label: 'Ground' },
+  { group: 'Water', label: 'Water' },
+  { group: 'Tree', label: 'Tree' },
+  { group: 'Sky', label: 'Sky' },
+  { group: 'House', label: 'House' },
+  { group: 'BackGr', label: 'Background' },
+  { group: 'ForeGr', label: 'Foreground' },
+];
+
+export interface BundledGroupListing {
+  group: BundledGroup;
+  /** Display name of the folder (`Ground`, `Background`, …). */
+  label: string;
+  /** How many maps the build ships in it. */
+  count: number;
+}
+
+/** The bundled folders that carry at least one map, in gallery order. */
+export function bundledGroupListings(): readonly BundledGroupListing[] {
+  return GROUP_ORDER.map((entry) => ({
+    ...entry,
+    count: BUNDLED_TEXTURES.filter((texture) => texture.group === entry.group).length,
+  })).filter((entry) => entry.count > 0);
+}
+
 /** The URL of one bundled texture, respecting the configured Vite base path. */
 export function bundledTextureUrl(file: string): string {
   const base = import.meta.env.BASE_URL ?? './';

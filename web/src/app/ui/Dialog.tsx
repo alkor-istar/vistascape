@@ -4,10 +4,25 @@ import styled from 'styled-components';
 
 import { stackCss } from './Stack';
 
+/**
+ * The open dialogs, bottom to top. A dialog nested in another one (the texture
+ * gallery over the texture picker) must not let one Escape keypress or one
+ * outside click reach both, so only the top layer reacts to them.
+ */
+const layers: string[] = [];
+
+/** The z-index of the bottom layer; each further layer sits `LAYER_STEP` above. */
+const BASE_LAYER_Z = 900;
+const LAYER_STEP = 20;
+
+function isTopLayer(id: string): boolean {
+  return layers[layers.length - 1] === id;
+}
+
 const Overlay = styled.div`
   position: fixed;
   inset: 0;
-  z-index: 900;
+  z-index: ${BASE_LAYER_Z};
   display: flex;
   align-items: center;
   justify-content: center;
@@ -61,10 +76,29 @@ export interface DialogProps {
 /**
  * Modal dialog built on react95's `Window` (port-plan §6). Closes on Escape and
  * on a click outside the window; the renderer's screen dialogs map onto this.
+ * Dialogs stack, and only the topmost one closes on Escape.
  */
 export function Dialog({ open, title, onClose, children, footer, width, className }: DialogProps) {
   const titleId = useId();
   const shellRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+
+  // Take the top layer for as long as the dialog is open, and lift this
+  // overlay above the ones already open. The layer's identity is this
+  // instance's id, so a re-render keeps its place in the stack; the z-index is
+  // written to the node because the stack is not React state.
+  const layerId = useId();
+  useLayoutEffect(() => {
+    if (!open) return;
+    layers.push(layerId);
+    if (overlayRef.current) {
+      overlayRef.current.style.zIndex = String(BASE_LAYER_Z + (layers.length - 1) * LAYER_STEP);
+    }
+    return () => {
+      const index = layers.indexOf(layerId);
+      if (index >= 0) layers.splice(index, 1);
+    };
+  }, [open, layerId]);
 
   // A layout effect, not a passive one: the render progress dialog's close is
   // Cancel, and an Escape pressed in the first task after the dialog opens (the
@@ -74,19 +108,20 @@ export function Dialog({ open, title, onClose, children, footer, width, classNam
   useLayoutEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && isTopLayer(layerId)) {
         event.stopPropagation();
         onClose();
       }
     };
     globalThis.document.addEventListener('keydown', onKeyDown);
     return () => globalThis.document.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, layerId]);
 
   if (!open) return null;
 
   return (
     <Overlay
+      ref={overlayRef}
       data-testid="dialog-overlay"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();

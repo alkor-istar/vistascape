@@ -1,14 +1,12 @@
 /**
- * Where a texture slot's map comes from (docs/user-guide.md):
- * the bundled maps in the install directory, or the user's own image file.
+ * Where a texture slot's map comes from (docs/user-guide.md): a map of the
+ * bundled library, or the user's own image file.
  *
  * Two kinds of reference, both `TextureRef` (scene/document.ts):
  *
- *  - **install** — a names-only ref (`Texture\Ground\Grass2.tga`, no blob), so
- *    `scene/textureAssets.ts` resolves it from the dev install route at render
- *    time. Only development has that route; in a
- *    production build the listing is empty and the picker offers the file path
- *    alone.
+ *  - **bundled** — a names-only ref (`Texture\Ground\Grass2.tga`, no blob), so
+ *    `scene/textureAssets.ts` resolves it from the bundled library and the
+ *    manifest at render time. The gallery writes these.
  *  - **user file** — decoded here (browser for PNG/JPEG/WebP, kernel for
  *    BMP/TGA/PCX), stored in the blob store, and referenced by
  *    blob id so the scene keeps its pixels.
@@ -20,12 +18,7 @@ import { sceneBlobStore } from '@/io/blobStore';
 import { openFile, saveFile, withExtension } from '@/io/fileAccess';
 import { encodeTga24 } from '@/io/imageEncode';
 import { dataUrlBytes, rgbaToPngDataUrl } from '@/render/final';
-import {
-  fetchBundledTexture,
-  bundledTexture,
-  bundledTexturesIn,
-  type BundledTexture,
-} from '@/scene/bundledAssets';
+import { fetchBundledTexture, bundledTexture, type BundledTexture } from '@/scene/bundledAssets';
 import type { TextureRef } from '@/scene/document';
 import { IMAGE_FILE_ACCEPT } from '@/scene/imageAssets';
 import { useSceneStore } from '@/scene/store';
@@ -132,13 +125,6 @@ export async function saveTextureImage(
     extension,
     format === 'tga' ? 'Targa image' : 'PNG image',
   );
-}
-
-/**
- * The bundled maps of one legacy `Texture/` subfolder, sorted by display name.
- */
-export function bundledTextureFiles(folder: string): readonly BundledTexture[] {
-  return bundledTexturesIn(folder);
 }
 
 /** Drop the listing cache (tests). */

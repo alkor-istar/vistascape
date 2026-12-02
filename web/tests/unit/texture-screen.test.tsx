@@ -68,6 +68,11 @@ function ref(slot: number, name = `slot-${slot}.tga`, deformation = 100): Textur
   return { slot, name, blobId: null, width: 0, height: 0, deformation };
 }
 
+/** The bundled gallery modal that a row's `Bundled…` button opens. */
+function gallery(): HTMLElement {
+  return screen.getByRole('dialog', { name: /^Bundled textures/ });
+}
+
 /** The bundled texture listing, as the picker reads it. */
 /** The File System Access picker, as `openFile` calls it. */
 function stubFilePicker(name: string, bytes = new Uint8Array([1, 2, 3, 4])): void {
@@ -195,7 +200,7 @@ describe('Texture screen controls (features/texture.md)', () => {
 });
 
 describe('texture picker (features/texture.md dialogs)', () => {
-  it('lists the bundled maps of the group folder and writes a names-only reference', async () => {
+  it('opens the bundled gallery on the group folder and writes a names-only reference', async () => {
     resetTextures();
     const user = userEvent.setup();
     renderWithTheme(<TextureScreen />);
@@ -204,11 +209,16 @@ describe('texture picker (features/texture.md dialogs)', () => {
     const dialog = screen.getByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Bundled Snow 4 texture' }));
 
-    // The manifest's display names, not a directory listing.
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Grass2' })));
-    expect(within(dialog).getByRole('button', { name: 'Sand2' })).toBeInTheDocument();
+    // A modal over the picker, opened on the ground group's own folder.
+    const tiles = gallery();
+    expect(within(tiles).getByTestId('texture-gallery-folder-Ground')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    // The tiles are the manifest's maps, not a directory listing.
+    expect(within(tiles).getByTestId('texture-gallery-tile-Ground-Sand2')).toBeInTheDocument();
 
-    await user.click(within(dialog).getByRole('button', { name: 'Grass2' }));
+    await user.click(within(tiles).getByTestId('texture-gallery-tile-Ground-Grass2'));
 
     const grass = bundledTexture('Texture\\Ground\\Grass2.tga')!;
     expect(textures()).toEqual([
@@ -221,6 +231,8 @@ describe('texture picker (features/texture.md dialogs)', () => {
         deformation: 100,
       },
     ]);
+    // The gallery closes alone; the picker shows the chosen name behind it.
+    expect(screen.queryByRole('dialog', { name: /^Bundled textures/ })).toBeNull();
     expect(within(dialog).getByTestId('texture-name-45')).toHaveTextContent(
       'Texture/Ground/Grass2.tga',
     );
@@ -235,8 +247,7 @@ describe('texture picker (features/texture.md dialogs)', () => {
     await user.click(screen.getByRole('button', { name: 'Tree texture maps' }));
     const dialog = screen.getByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Bundled Oak texture' }));
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Oak' })));
-    await user.click(within(dialog).getByRole('button', { name: 'Oak' }));
+    await user.click(within(gallery()).getByTestId('texture-gallery-tile-Tree-Oak'));
 
     // Choosing a tree map is the expected TreeTextureOn (trees.md rule 6).
     expect(textureRefOf(textures(), 0x23)?.name).toBe('Texture/Tree/Oak.tga');
@@ -263,8 +274,7 @@ describe('texture picker (features/texture.md dialogs)', () => {
     await user.click(screen.getByRole('button', { name: 'Ground texture maps' }));
     const dialog = screen.getByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Bundled Snow 4 texture' }));
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Grass2' })));
-    await user.click(within(dialog).getByRole('button', { name: 'Grass2' }));
+    await user.click(within(gallery()).getByTestId('texture-gallery-tile-Ground-Grass2'));
     expect(textures()).toHaveLength(1);
 
     useSceneStore.getState().undo();
@@ -286,9 +296,8 @@ describe('texture picker (features/texture.md dialogs)', () => {
     renderWithTheme(<TextureScreen />);
     await user.click(screen.getByRole('button', { name: 'Water texture maps' }));
     const dialog = screen.getByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Bundled Water 5 texture' }));
 
-    await user.click(within(dialog).getByRole('button', { name: 'Choose a file…' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Choose Water 5 texture' }));
 
     await waitFor(() => expect(textures()).toHaveLength(1));
     const [entry] = textures();

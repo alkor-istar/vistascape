@@ -4,24 +4,22 @@
  * ground and water groups — its Deformation field.
  *
  * The renderer's file-name fields become two sources per row: the bundled maps
- * of the group's `Texture/` subfolder (development only, Global user input 3)
- * and a file from the user's computer. The chooser is inline rather than a
- * second modal, because `Dialog` closes on Escape and a nested overlay would
- * close both at once.
+ * of the library and a file from the user's computer. `Bundled…` opens the
+ * gallery modal (`TextureGalleryDialog`), which lists every bundled folder;
+ * `app/ui/Dialog` stacks it over this dialog so Escape closes the gallery
+ * alone.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import styled from 'styled-components';
 
 import { Button, Dialog, NumberField } from '@/app/ui';
-import type { BundledTexture } from '@/scene/bundledAssets';
 import { selectDocument, useSceneStore } from '@/scene/store';
 
 import { Note } from '../shared';
+import { TextureGalleryDialog } from './TextureGalleryDialog';
 import {
-  applyBundledTexture,
   chooseTextureFile,
   clearTexture,
-  bundledTextureFiles,
   saveTextureImage,
   setTextureDeformation,
 } from './textureFiles';
@@ -32,11 +30,11 @@ import {
   type TextureSlot,
 } from './textureSlots';
 
-const List = styled.div<{ $compact: boolean }>`
+const List = styled.div`
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: ${({ $compact }) => ($compact ? '22vh' : '52vh')};
+  max-height: 52vh;
   overflow: auto;
   padding-right: 4px;
 `;
@@ -68,30 +66,6 @@ const Name = styled.span`
   text-align: left;
 `;
 
-const Chooser = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
-  padding: 6px;
-  border: 1px solid ${({ theme }) => theme.borderDark};
-  background: ${({ theme }) => theme.material};
-`;
-
-const ChooserTitle = styled.span`
-  font-size: 11px;
-  font-weight: bold;
-  color: ${({ theme }) => theme.canvasText};
-`;
-
-const FileList = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  max-height: 30vh;
-  overflow: auto;
-`;
-
 export interface TexturePickerDialogProps {
   open: boolean;
   group: TextureGroup;
@@ -100,27 +74,10 @@ export interface TexturePickerDialogProps {
 
 export function TexturePickerDialog({ open, group, onClose }: TexturePickerDialogProps) {
   const textures = useSceneStore(selectDocument).textures;
-  /** The slot whose chooser is open, or null. */
-  const [choosing, setChoosing] = useState<number | null>(null);
-  const [files, setFiles] = useState<readonly BundledTexture[]>([]);
-  const [listing, setListing] = useState<'idle' | 'loading' | 'ready'>('idle');
+  /** The slot whose bundled gallery is open, or null. */
+  const [choosing, setChoosing] = useState<TextureSlot | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // The bundled maps of this group's folder, loaded when a chooser opens (the
-  // chooser's own click sets the loading state, so the effect only reports).
-  useEffect(() => {
-    if (choosing === null) return;
-    let live = true;
-    void Promise.resolve(bundledTextureFiles(group.folder)).then((names) => {
-      if (!live) return;
-      setFiles(names);
-      setListing('ready');
-    });
-    return () => {
-      live = false;
-    };
-  }, [choosing, group.folder]);
 
   /** Close the dialog, forgetting the row it was choosing for. */
   const close = (): void => {
@@ -129,21 +86,12 @@ export function TexturePickerDialog({ open, group, onClose }: TexturePickerDialo
     onClose();
   };
 
-  /** Open the chooser for one row. */
-  const startChoosing = (slot: number): void => {
-    setError(null);
-    setFiles([]);
-    setListing('loading');
-    setChoosing(slot);
-  };
-
   /** Run one picker action, reporting failure instead of throwing. */
   const run = async (action: () => Promise<unknown>): Promise<void> => {
     setBusy(true);
     setError(null);
     try {
       await action();
-      setChoosing(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
@@ -188,7 +136,10 @@ export function TexturePickerDialog({ open, group, onClose }: TexturePickerDialo
             size="sm"
             aria-label={`Bundled ${entry.label} texture`}
             disabled={busy}
-            onClick={() => startChoosing(entry.slot)}
+            onClick={() => {
+              setError(null);
+              setChoosing(entry);
+            }}
           >
             Bundled…
           </Button>
@@ -226,72 +177,44 @@ export function TexturePickerDialog({ open, group, onClose }: TexturePickerDialo
     );
   };
 
-  const chosenRow = group.slots.find((entry) => entry.slot === choosing) ?? null;
-
   return (
-    <Dialog
-      open={open}
-      title={group.title}
-      onClose={close}
-      width={640}
-      footer={
-        <Button aria-label="OK" onClick={close}>
-          OK
-        </Button>
-      }
-    >
-      {/* The chooser sits under the list, so the list shrinks while one is open. */}
-      <List $compact={chosenRow !== null} role="group" aria-label={`${group.title} slots`}>
-        {group.slots.map(row)}
-      </List>
+    <>
+      <Dialog
+        open={open}
+        title={group.title}
+        onClose={close}
+        width={640}
+        footer={
+          <Button aria-label="OK" onClick={close}>
+            OK
+          </Button>
+        }
+      >
+        <List role="group" aria-label={`${group.title} slots`}>
+          {group.slots.map(row)}
+        </List>
 
-      {chosenRow ? (
-        <Chooser role="group" aria-label={`Choose a texture for ${chosenRow.label}`}>
-          <ChooserTitle>{chosenRow.label}</ChooserTitle>
-          {listing === 'loading' ? <Note>Reading the bundled textures…</Note> : null}
-          {listing === 'ready' && files.length > 0 ? (
-            <FileList>
-              {files.map((file) => (
-                <Button
-                  key={file.legacy}
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => void run(async () => applyBundledTexture(chosenRow.slot, file))}
-                >
-                  {file.name}
-                </Button>
-              ))}
-            </FileList>
-          ) : null}
-          {listing === 'ready' && files.length === 0 ? (
-            <Note data-testid="texture-install-note">
-              No bundled {group.folder.toLowerCase()} textures are available in this build — the
-              install directory is only read by the dev server. Choose a file from your computer
-              instead.
-            </Note>
-          ) : null}
-          <div>
-            <Button
-              size="sm"
-              disabled={busy}
-              onClick={() => void run(async () => chooseTextureFile(chosenRow.slot))}
-            >
-              Choose a file…
-            </Button>{' '}
-            <Button size="sm" disabled={busy} onClick={() => setChoosing(null)}>
-              Cancel
-            </Button>
-          </div>
-          {error ? <Note role="alert">{error}</Note> : null}
-        </Chooser>
+        {error ? <Note role="alert">{error}</Note> : null}
+
+        <Note>
+          {group.note ??
+            (group.deformation
+              ? 'Deformation is the UV jitter amplitude of the map: 0–3 none, 100 (the default) about ±12.5 texels. It moves no geometry.'
+              : 'A slot is textured as soon as it has a file; Clear removes it and the surface draws its plain colour.')}
+        </Note>
+      </Dialog>
+
+      {/* Keyed by slot, so the gallery opens on the group's folder every time. */}
+      {choosing ? (
+        <TextureGalleryDialog
+          key={choosing.slot}
+          open
+          slot={choosing.slot}
+          label={choosing.label}
+          folder={group.folder}
+          onClose={() => setChoosing(null)}
+        />
       ) : null}
-
-      <Note>
-        {group.note ??
-          (group.deformation
-            ? 'Deformation is the UV jitter amplitude of the map: 0–3 none, 100 (the default) about ±12.5 texels. It moves no geometry.'
-            : 'A slot is textured as soon as it has a file; Clear removes it and the surface draws its plain colour.')}
-      </Note>
-    </Dialog>
+    </>
   );
 }
