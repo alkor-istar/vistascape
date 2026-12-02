@@ -320,11 +320,16 @@ function cameraElevationAt(
  * the click (camera.md: neither place mode releases itself; only the water
  * tools do). Returns the cell the click acted on, or null when the mode writes
  * no cell (or the click was off the grid).
+ *
+ * `options.coalesce` is the Move tool's drag key: every pointer event of one
+ * drag passes the same key, so the whole drag is one undoable step (the same
+ * contract as the path-node drag).
  */
 export function applyPlacement(
   mode: MapClickTarget,
   point: { x: number; y: number },
   elevation: number,
+  options?: { coalesce?: string },
 ): [number, number] | null {
   const store = useSceneStore.getState();
   const settings = store.document.settings;
@@ -361,11 +366,14 @@ export function applyPlacement(
       settings.camera_height,
     ),
   );
-  store.update((document) => {
-    document.settings.camera_position = patch.camera_position;
-    document.settings.target_position = patch.target_position;
-    document.settings.heading = patch.heading;
-    document.settings.pitch = patch.pitch;
-  });
+  store.update(
+    (document) => {
+      document.settings.camera_position = patch.camera_position;
+      document.settings.target_position = patch.target_position;
+      document.settings.heading = patch.heading;
+      document.settings.pitch = patch.pitch;
+    },
+    { coalesce: options?.coalesce },
+  );
   return null;
 }

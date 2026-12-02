@@ -12,7 +12,6 @@ export {
   type MapImage,
   type MapShading,
 } from './hypsometric';
-export { MapButton } from './MapButton';
 export {
   MAX_ZOOM,
   MIN_ZOOM,
@@ -23,6 +22,7 @@ export {
   fitView,
   fovSegments,
   imageRectFor,
+  nearestMapMarker,
   panBy,
   pixelToWorld,
   pixelsPerMetre,

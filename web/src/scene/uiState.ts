@@ -33,6 +33,8 @@ export type ObjectTool = SceneObject['type'] | 'road' | 'water' | 'beach';
  * lake / Set sea level", features/placement.md for the object tools): arming
  * one disarms the others, and a placement does *not* disarm it — only the water
  * tools release themselves after a click.
+ * tools release themselves after a click. `'move'` is the drag tool: it has no
+ * click placement, so the topo map takes its pointer itself.
  */
 export type PlacementMode =
   | 'none'
@@ -44,7 +46,16 @@ export type PlacementMode =
   | 'lake'
   | 'river'
   | ObjectTool
-  | 'select';
+  | 'select'
+  | 'move';
+
+/**
+ * The map marker the Move tool acts on (docs/user-guide.md "Place camera /
+ * Place target"): a click selects the marker under it, a drag moves the
+ * selected marker. The topo map owns the hit test; this state is transient
+ * like the armed mode — not saved, not undoable.
+ */
+export type MapMarker = 'camera' | 'target';
 
 /**
  * What a Select-tool click found: one grid cell and which list it came from.
@@ -91,6 +102,13 @@ export interface UiState {
   /** Arm/disarm a placement mode (arming one disarms the other). */
   togglePlacement: (mode: Exclude<PlacementMode, 'none'>) => void;
   setPlacement: (mode: PlacementMode) => void;
+  /**
+   * The map marker the Move tool selected (the marker a drag moves), or
+   * null. Cleared whenever a mode other than `'move'` is armed. Transient:
+   * not saved, not undoable.
+   */
+  markerSelection: MapMarker | null;
+  setMarkerSelection: (marker: MapMarker | null) => void;
   /**
    * The Placement screen's current selection (the Select tool's click), shown
    * on the topo map and removed by Delete. Transient: not saved, not undoable.
@@ -166,26 +184,42 @@ export interface UiState {
 
 export const useUiStore = create<UiState>()((set, get) => ({
   placement: 'none',
-  togglePlacement: (mode) =>
+  togglePlacement: (mode) => {
+    const placement = get().placement === mode ? 'none' : mode;
     set({
-      placement: get().placement === mode ? 'none' : mode,
+      placement,
       brush: 'none',
+      // Only the Move tool keeps a selected marker; arming anything else
+      // (or disarming) drops it.
+      ...(placement === 'move' ? {} : { markerSelection: null }),
+    });
+  },
+  setPlacement: (mode) =>
+    set({
+      placement: mode,
+      ...(mode === 'none' ? {} : { brush: 'none' }),
+      ...(mode === 'move' ? {} : { markerSelection: null }),
     }),
-  setPlacement: (mode) => set({ placement: mode, ...(mode === 'none' ? {} : { brush: 'none' }) }),
+  markerSelection: null,
+  setMarkerSelection: (markerSelection) => set({ markerSelection }),
   selection: null,
   setSelection: (selection) => set({ selection }),
   clearSelection: () => set({ selection: null }),
   topoCursor: null,
   setTopoCursor: (cursor) => set({ topoCursor: cursor }),
   pathTool: 'none',
-  setPathTool: (pathTool) => set({ pathTool, ...(pathTool === 'none' ? {} : { brush: 'none' }) }),
+  setPathTool: (pathTool) =>
+    set({
+      pathTool,
+      ...(pathTool === 'none' ? {} : { brush: 'none', markerSelection: null }),
+    }),
   brush: 'none',
   setBrush: (brush) =>
     set(
       brush === 'none'
         ? { brush }
         : // A brush owns the map click: no placement or path tool stays armed.
-          { brush, placement: 'none', pathTool: 'none' },
+          { brush, placement: 'none', pathTool: 'none', markerSelection: null },
     ),
   selectedPathNode: null,
   setSelectedPathNode: (selectedPathNode) => set({ selectedPathNode }),

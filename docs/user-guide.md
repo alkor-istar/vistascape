@@ -101,6 +101,8 @@ The **BB** button sets a render bounding box. **Render** produces a full image.
 
 Many screens are edited directly on the map: placing the camera and target,
 painting colour or water, planting trees and houses, and editing path nodes.
+The map's **M** button arms the Move tool: click a marker to select it, then
+drag it to a new spot.
 
 ## View screens
 

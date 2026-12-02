@@ -1,7 +1,7 @@
 /**
  * The Topo screen (docs/user-guide.md): the topographic map at
  * workspace size plus the controls the renderer puts around it — the zoom
- * buttons live on the map itself, this screen adds the two placement modes and
+ * buttons live on the map itself, this screen adds the placement modes and
  * the render bounding box.
  *
  * The map is also a persistent panel (`app/layout/TopoMap.tsx`); both hosts
@@ -9,10 +9,10 @@
  */
 import styled from 'styled-components';
 
-import { Field, Panel, Stack } from '@/app/ui';
+import { Button, Field, Panel, Stack } from '@/app/ui';
 import { useUiStore } from '@/scene/uiState';
 
-import { BoundingBoxFields, MapButton, TopoMapView } from './topo';
+import { BoundingBoxFields, TopoMapView } from './topo';
 
 const MapPanel = styled(Panel)`
   flex: 1 1 auto;
@@ -46,22 +46,29 @@ export function TopoScreen() {
           help="Arm a mode, then click the map. The mode stays armed until you press it again."
         >
           <Row>
-            <MapButton
-              type="button"
+            <Button
+              active={placement === 'camera'}
               aria-pressed={placement === 'camera'}
-              $active={placement === 'camera'}
               onClick={() => togglePlacement('camera')}
             >
               Place camera
-            </MapButton>
-            <MapButton
-              type="button"
+            </Button>
+            <Button
+              active={placement === 'target'}
               aria-pressed={placement === 'target'}
-              $active={placement === 'target'}
               onClick={() => togglePlacement('target')}
             >
               Place target
-            </MapButton>
+            </Button>
+            <Button
+              active={placement === 'move'}
+              aria-pressed={placement === 'move'}
+              data-testid="move-camera-target"
+              title="Click a marker to select it, then drag it across the map."
+              onClick={() => togglePlacement('move')}
+            >
+              Move camera / target
+            </Button>
           </Row>
         </Field>
 

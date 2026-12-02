@@ -36,6 +36,8 @@ const MARKER_OUTLINE = 'rgba(16, 20, 15, 0.9)';
 
 const CAMERA_SQUARE = 9;
 const TARGET_ARM = 6;
+/** The Move tool's selected-marker ring (the path nodes use the same radius). */
+const MARKER_SELECTED_RADIUS = 9;
 
 /**
  * The animation path overlay: the expanded line, the control
@@ -100,6 +102,12 @@ export interface TopoDrawState {
   pathNodes: readonly PathNode[];
   /** The selected control node (`useUiStore.selectedPathNode`), or null. */
   selectedPathNode: number | null;
+  /**
+   * The map marker the Move tool selected (`useUiStore.markerSelection`),
+   * ringed so the click's choice is visible; null when the tool is not armed
+   * or nothing is selected.
+   */
+  markerSelection?: 'camera' | 'target' | null;
   /**
    * The tile the next placement click would take (T2): a world rect and its
    * caption, or null when no file is waiting for a corner.
@@ -373,6 +381,20 @@ function drawMarkers(context: CanvasRenderingContext2D, state: TopoDrawState): v
     context.stroke();
   }
   context.restore();
+
+  // The Move tool's selection: a ring around the clicked marker, drawn after
+  // the marker so the yellow square or cross stays readable inside it.
+  const selected = state.markerSelection;
+  if (selected) {
+    const pixel = selected === 'camera' ? cameraPixel : targetPixel;
+    context.save();
+    context.strokeStyle = SELECTION_COLOUR;
+    context.lineWidth = 2;
+    context.beginPath();
+    context.arc(pixel.x, pixel.y, MARKER_SELECTED_RADIUS, 0, 2 * Math.PI);
+    context.stroke();
+    context.restore();
+  }
 }
 
 /**

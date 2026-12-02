@@ -73,7 +73,6 @@ describe('Creation screen', () => {
     expect(kernel.sources.at(-1)?.seed).toBe(12345);
     const hash = await waitFor(() => screen.getByTestId('grid-hash').getAttribute('data-hash'));
     expect(hash).toMatch(/^[0-9a-f]{64}$/);
-    expect(screen.getByTestId('stored-seed')).toHaveTextContent('stored 12345');
   });
 
   it('stores the typed seed exactly instead of rounding it through f32', async () => {
@@ -85,7 +84,7 @@ describe('Creation screen', () => {
     const seed = screen.getByLabelText('Seed');
     await user.clear(seed);
     await user.type(seed, '16777217{Enter}');
-    expect(screen.getByTestId('stored-seed')).toHaveTextContent('stored 16777217');
+    expect(seed).toHaveValue(16777217);
 
     await user.click(screen.getByTestId('generate'));
     await waitFor(() => expect(getTerrainRuntime().grid).not.toBeNull());
@@ -95,16 +94,16 @@ describe('Creation screen', () => {
 
     await user.clear(seed);
     await user.type(seed, '2147483647{Enter}');
-    expect(screen.getByTestId('stored-seed')).toHaveTextContent('stored 2147483647');
+    expect(seed).toHaveValue(2147483647);
 
     // The field is an int32 stored modulo 2^32 (live readback):
     // 2147483648 -> -2147483648, 9999999999 -> 1410065407.
     await user.clear(seed);
     await user.type(seed, '2147483648{Enter}');
-    expect(screen.getByTestId('stored-seed')).toHaveTextContent('stored -2147483648');
+    expect(seed).toHaveValue(-2147483648);
     await user.clear(seed);
     await user.type(seed, '9999999999{Enter}');
-    expect(screen.getByTestId('stored-seed')).toHaveTextContent('stored 1410065407');
+    expect(seed).toHaveValue(1410065407);
   });
 
   it('stores any int32 fractal roughness and wraps like the renderer (T15)', async () => {

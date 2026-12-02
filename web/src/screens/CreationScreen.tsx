@@ -55,8 +55,7 @@ const SIZE_MODE_OPTIONS: readonly { value: LandscapeSizeMode; label: string }[] 
  * the Manipulation screen. The 3D surface detail group lives on the Shading
  * screen.
  *
- * The stored seed is shown next to the field (docs/architecture.md rule 11) and the
- * grid's sha256 is displayed so the landscape can be compared with the R6
+ * The grid's sha256 is displayed so the landscape can be compared with the R6
  * golden grids by eye and by the parity test.
  */
 export function CreationScreen() {

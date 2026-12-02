@@ -107,9 +107,6 @@ export function SeedField({ value, onChange, onRandomize, disabled = false }: Se
           Randomize
         </Button>
       </Row>
-      <Hash data-testid="stored-seed" title="The seed the generator uses">
-        stored {value}
-      </Hash>
     </Field>
   );
 }

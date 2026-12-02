@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import styled from 'styled-components';
 
+import { Button } from '@/app/ui';
 import { fovDegreesFromFactor } from '@/render/camera';
 import {
   getPreviewCameraOverride,
@@ -29,12 +30,12 @@ import { useUiStore } from '@/scene/uiState';
 import { isTypingTarget } from '../shared';
 import { MAP_BACKGROUND, drawTopoMap } from './drawMap';
 import { buildMapImage } from './hypsometric';
-import { MapButton } from './MapButton';
 import {
   ZOOM_STEP,
   centreView,
   fitView,
   imageRectFor,
+  nearestMapMarker,
   panBy,
   pixelsPerMetre,
   worldAtPixel,
@@ -168,8 +169,11 @@ export function TopoMapView({ className }: TopoMapViewProps) {
   const spacing = session.spacing;
 
   const placement = useUiStore((state) => state.placement);
+  const togglePlacement = useUiStore((state) => state.togglePlacement);
   const setTopoCursor = useUiStore((state) => state.setTopoCursor);
   const selection = useUiStore((state) => state.selection);
+  const markerSelection = useUiStore((state) => state.markerSelection);
+  const setMarkerSelection = useUiStore((state) => state.setMarkerSelection);
   const pathTool = useUiStore((state) => state.pathTool);
   const brush = useUiStore((state) => state.brush);
   const selectedPathNode = useUiStore((state) => state.selectedPathNode);
@@ -233,6 +237,12 @@ export function TopoMapView({ className }: TopoMapViewProps) {
   const paintRef = useRef<{ pointerId: number; cell: [number, number] } | null>(null);
   /** The path-node drag: the pointer it belongs to and the node it moves. */
   const pathDragRef = useRef<{ pointerId: number; index: number } | null>(null);
+  /**
+   * The Move tool's drag: the pointer it belongs to and the marker it moves.
+   * The click that starts it also selects the marker (`markerSelection`), so
+   * a click without a move is a selection only.
+   */
+  const markerDragRef = useRef<{ pointerId: number; marker: 'camera' | 'target' } | null>(null);
   /** The brush stroke's pointer (T10); the stroke itself lives in the helper. */
   const brushDragRef = useRef<number | null>(null);
   /** Where the brush footprint ring sits while the brush hovers the map. */
@@ -414,6 +424,8 @@ export function TopoMapView({ className }: TopoMapViewProps) {
       path: path.points,
       pathNodes,
       selectedPathNode,
+      // The ring is only drawn while the Move tool is armed.
+      markerSelection: placement === 'move' ? markerSelection : null,
       placement: placementOverlay,
       placedRegion,
     });
@@ -434,6 +446,8 @@ export function TopoMapView({ className }: TopoMapViewProps) {
     path.points,
     pathNodes,
     selectedPathNode,
+    placement,
+    markerSelection,
     placementOverlay,
     placedRegion,
   ]);
@@ -529,6 +543,28 @@ export function TopoMapView({ className }: TopoMapViewProps) {
 
   const armed =
     placement !== 'none' || pathTool !== 'none' || brush !== 'none' || landscapePlacement !== null;
+
+  /**
+   * The map marker under a pointer point (the Move tool's click-select): the
+   * nearer of the camera square and the target cross, within the same ~8 px
+   * radius the path nodes use.
+   */
+  const markerAt = useCallback(
+    (point: { x: number; y: number }): 'camera' | 'target' | null => {
+      if (!rect) return null;
+      return nearestMapMarker(
+        activeView,
+        size,
+        rect,
+        { x: camera[0], y: camera[1] },
+        { x: target[0], y: target[1] },
+        point.x,
+        point.y,
+        PATH_HIT_RADIUS_PX,
+      );
+    },
+    [rect, activeView, size, camera, target],
+  );
 
   /** The grid cell a pointer is over: the brush's contact point (T10). */
   const brushCellAt = useCallback(
@@ -640,6 +676,23 @@ export function TopoMapView({ className }: TopoMapViewProps) {
             startPan(event, point);
             return;
           }
+          if (placement === 'move') {
+            // The Move tool: a click on a marker selects it (and a drag moves
+            // it); a click elsewhere drops the selection and pans. The drag
+            // goes through `applyPlacement`, so the lock semantics and the
+            // re-derived heading/pitch are the placement's, and the coalesce
+            // key keeps the whole drag one undo step.
+            const hit = markerAt(point);
+            if (hit) {
+              setMarkerSelection(hit);
+              markerDragRef.current = { pointerId: event.pointerId, marker: hit };
+              event.currentTarget.setPointerCapture(event.pointerId);
+            } else {
+              setMarkerSelection(null);
+              startPan(event, point);
+            }
+            return;
+          }
           if (placement !== 'none') {
             // A placement click never disarms the mode (camera.md); the water
             // tools disarm themselves (applyWaterClick).
@@ -686,6 +739,18 @@ export function TopoMapView({ className }: TopoMapViewProps) {
             }
             return;
           }
+          const markerDrag = markerDragRef.current;
+          if (markerDrag && markerDrag.pointerId === event.pointerId) {
+            // The Move tool's drag: re-place the marker exactly as a placement
+            // click would (the elevation samplers and the axis locks apply),
+            // coalesced so the whole drag is one undo step.
+            if (world) {
+              applyPlacement(markerDrag.marker, world, elevationUnder(world), {
+                coalesce: `map-marker:${markerDrag.marker}`,
+              });
+            }
+            return;
+          }
           const pathDrag = pathDragRef.current;
           if (pathDrag && pathDrag.pointerId === event.pointerId) {
             // The move re-places z from the terrain; a hand-set
@@ -716,6 +781,8 @@ export function TopoMapView({ className }: TopoMapViewProps) {
           if (brushDragRef.current === event.pointerId) {
             brushDragRef.current = null;
             endBrushStroke();
+          } else if (markerDragRef.current?.pointerId === event.pointerId) {
+            markerDragRef.current = null;
           } else if (pathDragRef.current?.pointerId === event.pointerId) {
             pathDragRef.current = null;
           } else if (paintRef.current?.pointerId === event.pointerId) {
@@ -732,6 +799,7 @@ export function TopoMapView({ className }: TopoMapViewProps) {
           dragRef.current = null;
           paintRef.current = null;
           pathDragRef.current = null;
+          markerDragRef.current = null;
           brushDragRef.current = null;
           endBrushStroke();
           setBrushPoint(null);
@@ -740,7 +808,9 @@ export function TopoMapView({ className }: TopoMapViewProps) {
         onPointerLeave={() => {
           // A captured drag keeps reporting outside the canvas; only a plain
           // hover leaving the map clears the readout.
-          if (!dragRef.current && !pathDragRef.current) setTopoCursor(null);
+          if (!dragRef.current && !pathDragRef.current && !markerDragRef.current) {
+            setTopoCursor(null);
+          }
           setBrushPoint(null);
           setHovered(null);
         }}
@@ -755,48 +825,71 @@ export function TopoMapView({ className }: TopoMapViewProps) {
       )}
 
       <ZoomRow role="group" aria-label="Map view">
-        <MapButton
+        <Button
           type="button"
+          size="sm"
+          square
           aria-label="Zoom in"
           disabled={!rect}
           onClick={() => zoomFromCentre(ZOOM_STEP)}
         >
           +
-        </MapButton>
-        <MapButton
+        </Button>
+        <Button
           type="button"
+          size="sm"
+          square
           aria-label="Zoom out"
           disabled={!rect}
           onClick={() => zoomFromCentre(1 / ZOOM_STEP)}
         >
           −
-        </MapButton>
-        <MapButton
+        </Button>
+        <Button
           type="button"
+          size="sm"
+          square
           aria-label="Reset zoom"
           disabled={!rect}
           onClick={() => setView(null)}
         >
           ⟲
-        </MapButton>
-        <MapButton
+        </Button>
+        <Button
           type="button"
+          size="sm"
+          square
           aria-label="Centre on camera"
           title="Centre on camera (C)"
           disabled={!rect}
           onClick={centreOnCamera}
         >
           C
-        </MapButton>
-        <MapButton
+        </Button>
+        <Button
           type="button"
+          size="sm"
+          square
           aria-label="Centre on target"
           title="Centre on target (T)"
           disabled={!rect}
           onClick={centreOnTarget}
         >
           T
-        </MapButton>
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          square
+          aria-label="Move camera and target"
+          title="Move camera and target: click a marker to select it, then drag it"
+          active={placement === 'move'}
+          aria-pressed={placement === 'move'}
+          disabled={!rect}
+          onClick={() => togglePlacement('move')}
+        >
+          ✥
+        </Button>
       </ZoomRow>
       {brush !== 'none' && brushPoint && brushRadius > 0 ? (
         <BrushRing
@@ -814,6 +907,11 @@ export function TopoMapView({ className }: TopoMapViewProps) {
           {`${brush[0]?.toUpperCase()}${brush.slice(1)} brush: click or drag the map. Esc disarms.`}
         </PathNote>
       ) : null}
+      {placement === 'move' ? (
+        <PathNote data-testid="topo-move-note">
+          Move tool: click a marker to select it, drag to move it. M disarms.
+        </PathNote>
+      ) : null}
       {pathTool !== 'none' && pathNodes.length < 4 ? (
         <PathNote data-testid="topo-path-note">
           {pathNodes.length === 0
@@ -827,13 +925,14 @@ export function TopoMapView({ className }: TopoMapViewProps) {
             Place {landscapePlacement.fileName} ({landscapePlacement.tile.join(' × ')}): click a
             tile — its south-west corner is the click. Esc cancels.
           </span>
-          <MapButton
+          <Button
             type="button"
+            size="sm"
             data-testid="topo-placement-cancel"
             onClick={() => cancelLandscapePlacement()}
           >
             Cancel
-          </MapButton>
+          </Button>
         </PlacementNote>
       ) : null}
       <WaterToolPrompts />

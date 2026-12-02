@@ -275,7 +275,10 @@ export function Viewport({ onSizeChange }: ViewportProps) {
     }
     if (event.button !== 0) return;
     // Left click with a placement mode armed: move the target along the ray.
-    if (useUiStore.getState().placement === 'none') return;
+    // The Move tool is a topo-map drag (there is nothing to select in the 3D
+    // view), so it leaves the viewport to navigation.
+    const placement = useUiStore.getState().placement;
+    if (placement === 'none' || placement === 'move') return;
     const canvas = event.currentTarget;
     const rect = canvas.getBoundingClientRect();
     const dpr = Math.min(globalThis.devicePixelRatio || 1, 3);
@@ -461,7 +464,7 @@ export function Viewport({ onSizeChange }: ViewportProps) {
         {stats ? <span>{Math.round(stats.triangles / 1000)}k tris</span> : null}
       </Overlay>
       <Hint aria-hidden>
-        {placement === 'none'
+        {placement === 'none' || placement === 'move'
           ? 'right-drag look · WASD/QE fly · wheel move · shift fast'
           : `click to place ${placement}`}
       </Hint>

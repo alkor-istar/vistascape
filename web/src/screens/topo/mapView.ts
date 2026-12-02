@@ -131,6 +131,36 @@ export function clampView(view: MapView, rect: WorldRect): MapView {
 }
 
 /**
+ * The map marker (the camera square or the target cross) nearest to a canvas
+ * point, or null when neither is within `maxDistancePx` CSS pixels. The Move
+ * tool's click-select hit test: the same ~8 px radius the path nodes use, so
+ * the tool feels the same at every magnification.
+ */
+export function nearestMapMarker(
+  view: MapView,
+  size: CanvasSize,
+  rect: WorldRect,
+  camera: Point,
+  target: Point,
+  px: number,
+  py: number,
+  maxDistancePx: number,
+): 'camera' | 'target' | null {
+  let best: 'camera' | 'target' | null = null;
+  let bestDistance = maxDistancePx;
+  for (const marker of ['camera', 'target'] as const) {
+    const world = marker === 'camera' ? camera : target;
+    const pixel = worldToPixel(view, size, rect, world.x, world.y);
+    const distance = Math.hypot(pixel.x - px, pixel.y - py);
+    if (distance <= bestDistance) {
+      best = marker;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+/**
  * The current zoom, centred on a world point — the C / T buttons (manual
  * 1009): the camera or the target sits at the map centre at the zoom the user
  * chose. `clampView` keeps a marker outside the grid from scrolling the map
