@@ -29,10 +29,28 @@ import {
 
 const Grid = styled.div`
   display: grid;
-  grid-template-columns: 96px repeat(4, minmax(0, 1fr)) 84px;
+  grid-template-columns: 72px repeat(4, minmax(80px, 1fr)) 100px;
   gap: 4px;
   align-items: center;
   min-width: 0;
+`;
+
+/**
+ * Centers the density field in its column so it sits directly under the
+ * Density header. A plain wrapper div, not `styled(NumberField)`: the app's
+ * StyleSheetManager strips non-HTML props (ariaLabel, unitWidth, …) from
+ * styled wrappers, and those props must reach NumberField itself.
+ */
+const CenteredCell = styled.div`
+  display: flex;
+  justify-content: center;
+`;
+
+const MeansRow = styled.div`
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 `;
 
 const Head = styled.span`
@@ -115,7 +133,7 @@ function TreeTypesDialogBody({ onClose }: { onClose: () => void }) {
       open
       title="Tree Control Panel"
       onClose={onClose}
-      width={470}
+      width={560}
       footer={
         <Button aria-label="OK" onClick={commit}>
           OK
@@ -149,21 +167,24 @@ function TreeTypesDialogBody({ onClose }: { onClose: () => void }) {
                   </Button>
                 );
               })}
-              <NumberField
-                value={densities[zone - 1] ?? 0}
-                min={0}
-                step={1}
-                width={72}
-                fontSize={16}
-                ariaLabel={`Zone ${zone} density`}
-                onChange={(value) =>
-                  setDensities((current) => {
-                    const next = copyFour(current);
-                    next[zone - 1] = Math.max(0, Math.round(value));
-                    return next;
-                  })
-                }
-              />
+              <CenteredCell>
+                <NumberField
+                  value={densities[zone - 1] ?? 0}
+                  min={0}
+                  step={1}
+                  width={48}
+                  fontSize={16}
+                  unitWidth={0}
+                  ariaLabel={`Zone ${zone} density`}
+                  onChange={(value) =>
+                    setDensities((current) => {
+                      const next = copyFour(current);
+                      next[zone - 1] = Math.max(0, Math.round(value));
+                      return next;
+                    })
+                  }
+                />
+              </CenteredCell>
             </Fragment>
           );
         })}
@@ -176,7 +197,8 @@ function TreeTypesDialogBody({ onClose }: { onClose: () => void }) {
             value={sizes[index] ?? 0}
             min={1}
             step={1}
-            width={64}
+            width={60}
+            fontSize={16}
             ariaLabel={`${species.label} size`}
             onChange={(value) =>
               setSizes((current) => {
@@ -207,32 +229,31 @@ function TreeTypesDialogBody({ onClose }: { onClose: () => void }) {
         <span />
 
         <Section>Means</Section>
-        <Label>Mean size</Label>
-        <NumberField
-          value={meanSize}
-          min={1}
-          step={1}
-          width={64}
-          ariaLabel="Mean size"
-          onChange={(value) => setSizes(rescaleToMean(sizes, Math.max(1, Math.round(value))))}
-        />
-        <Label>Mean density</Label>
-        <NumberField
-          value={meanDensity}
-          min={0}
-          step={1}
-          width={64}
-          ariaLabel="Mean density"
-          onChange={(value) =>
-            setDensities(rescaleToMean(densities, Math.max(0, Math.round(value))))
-          }
-        />
+        <MeansRow>
+          <Label>Mean size</Label>
+          <NumberField
+            value={meanSize}
+            min={1}
+            step={1}
+            width={72}
+            fontSize={16}
+            ariaLabel="Mean size"
+            onChange={(value) => setSizes(rescaleToMean(sizes, Math.max(1, Math.round(value))))}
+          />
+          <Label>Mean density</Label>
+          <NumberField
+            value={meanDensity}
+            min={0}
+            step={1}
+            fontSize={16}
+            width={72}
+            ariaLabel="Mean density"
+            onChange={(value) =>
+              setDensities(rescaleToMean(densities, Math.max(0, Math.round(value))))
+            }
+          />
+        </MeansRow>
       </Grid>
-      <Note>
-        A zone&apos;s type list is rebuilt from its mask when a species is toggled here. The
-        original&apos;s <code>TreeNone</code> clears the masks without rebuilding the lists, so the
-        previous types come back when trees are switched on again — VistaScape keeps that quirk.
-      </Note>
     </Dialog>
   );
 }
