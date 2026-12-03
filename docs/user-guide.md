@@ -149,13 +149,15 @@ pickers use: the library's folders as tabs, their images as thumbnails, opening
 on the background or foreground folder. Loading either switches the overlay on.
 
 Each overlay row also has **X**, **Y**, **Scale X** and **Scale Y** fields. X
-and Y move the image's top-left corner in output pixels (0, 0 is the render's
-top-left corner); Scale X and Scale Y size the image relative to the output,
-where 1.00 spans the full width or height — the preview's viewport for the live
-view, the image size for the final render. The default 0, 0, 1.00, 1.00 fits
-the image to the entire output. The image is sampled pixel-exact
-(nearest-neighbour), never tiled: pixels outside the placed image keep what
-the scene drew.
+and Y move the image's top-left corner in output pixels of the image size (0, 0
+is the render's top-left corner); Scale X and Scale Y size the image relative
+to the image size, where 1.00 spans its full width or height. The live preview
+is letterboxed to the image size's aspect ratio and places the overlay against
+the image-size frame too, so the placement in the preview is exactly the
+final render's placement, at any window size or preview resolution. The
+default 0, 0, 1.00, 1.00 fits the image to the entire output. The image is
+sampled pixel-exact (nearest-neighbour), never tiled: pixels outside the
+placed image keep what the scene drew.
 
 ## Landscape screens
 

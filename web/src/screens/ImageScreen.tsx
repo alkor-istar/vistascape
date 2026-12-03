@@ -206,8 +206,10 @@ export function ImageScreen() {
 
   /**
    * One overlay's placement fields: X/Y in output pixels from the render's
-   * top-left, Scale X/Y where 1.00 spans the full output width/height (the
-   * preview's viewport or the final render's image size). Stored as the
+   * top-left, Scale X/Y where 1.00 spans the full output width/height. The
+   * preview is letterboxed to the image size's aspect and frames the overlay
+   * against the image size too, so preview placement matches the render.
+   * Stored as the
    * `[x, y, scaleX, scaleY]` tuple `background_placement` /
    * `foreground_placement`; the scale fields step 0.05 at 2 digits.
    */
@@ -254,7 +256,7 @@ export function ImageScreen() {
         </Field>
         <Field
           label="Scale X"
-          help={`${label} image width: 1.00 spans the full render/viewport width.`}
+          help={`${label} image width: 1.00 spans the full output-frame width.`}
         >
           <NumberField
             value={scaleX}
@@ -268,7 +270,7 @@ export function ImageScreen() {
         </Field>
         <Field
           label="Scale Y"
-          help={`${label} image height: 1.00 spans the full render/viewport height.`}
+          help={`${label} image height: 1.00 spans the full output-frame height.`}
         >
           <NumberField
             value={scaleY}
@@ -410,12 +412,14 @@ export function ImageScreen() {
           <GroupTitle>Background and foreground</GroupTitle>
           <Note>
             The background is drawn before the scene and the foreground over it. Each is placed by
-            its X/Y (output pixels from the render's top-left, 0 = the top-left corner) and scaled
-            by Scale X/Y, where 1.00 spans the full output — the preview's viewport size or the
-            final render's image size. At the default 0, 0, 1.00, 1.00 the image fits the entire
-            output. The foreground is transparent where its alpha channel says so, or where it is
-            pure black when it has no alpha channel. Each overlay comes from a file of your own or
-            from the bundled library; loading either switches it on.
+            its X/Y (output pixels of the image size from the render's top-left, 0 = the top-left
+            corner) and scaled by Scale X/Y, where 1.00 spans the full image-size width/height. The
+            preview is letterboxed to the image size's aspect ratio and frames the overlay against
+            the image size too, so the preview shows exactly where the final render puts it. At the
+            default 0, 0, 1.00, 1.00 the image fits the entire output. The foreground is transparent
+            where its alpha channel says so, or where it is pure black when it has no alpha channel.
+            Each overlay comes from a file of your own or from the bundled library; loading either
+            switches it on.
           </Note>
           {overlayRow('background', 'Background')}
           {overlayRow('foreground', 'Foreground')}

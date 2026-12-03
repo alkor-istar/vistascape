@@ -30,6 +30,8 @@ import {
 import {
   compositeForeground,
   hasAlphaTransparency,
+  imagePassFrame,
+  imagePassScale,
   isForegroundKey,
   imageUv,
   type FrameSize,
@@ -421,6 +423,60 @@ describe('the compositor UV', () => {
   it('treats a non-positive scale as covering nothing', () => {
     const zero = { x: 0, y: 0, scaleX: 0, scaleY: 1 };
     expect(imageUv(0.5, 599.5, frame, image, undefined, 1, zero).inside).toBe(false);
+  });
+
+  it('picks the drawing→output factor per target: supersample for final, canvas-per-image pixels for preview', () => {
+    expect(imagePassScale({ target: 'final' }, 1600, 800)).toBe(1);
+    expect(imagePassScale({ target: 'final', supersample: 2 }, 1600, 800)).toBe(2);
+    expect(imagePassScale({ target: 'final', supersample: 4 }, 3200, 800)).toBe(4);
+    // Preview: the output frame is the image size (800 wide), so a 1600-px
+    // canvas draws at 2 output px per image px, a half-resolution 400-px
+    // buffer at 0.5 — placement stays in image-size pixels either way.
+    expect(imagePassScale({ target: 'preview' }, 1600, 800)).toBe(2);
+    expect(imagePassScale({ target: 'preview', scale: 0.5 }, 400, 800)).toBe(0.5);
+  });
+
+  it('frames a half-resolution preview against the image size, so placement does not move', () => {
+    // Image size (output) 800×600; the preview draws at 50% → buffer 400×300.
+    const scale = imagePassScale({ target: 'preview', scale: 0.5 }, 400, 800);
+    const { frame: outFrame } = imagePassFrame(null, 400, 300, scale);
+    expect(outFrame).toEqual({ width: 800, height: 600 });
+    // Placement (0, 0, 0.5, 0.5) covers output pixels x 0..399, y 0..299
+    // (top-down). The boundary must be the same in *output* pixels at either
+    // resolution: drawing pixel 199.5 → output 399 (inside), 200.5 → 400
+    // (outside) at scale 0.5; at full resolution 399.5/400.5 directly.
+    const half = { x: 0, y: 0, scaleX: 0.5, scaleY: 0.5 };
+    expect(imageUv(199.5, 299.5, outFrame, image, undefined, 0.5, half).inside).toBe(true);
+    expect(imageUv(200.5, 299.5, outFrame, image, undefined, 0.5, half).inside).toBe(false);
+    expect(imageUv(399.5, 599.5, frame, image, undefined, 1, half).inside).toBe(true);
+    expect(imageUv(400.5, 599.5, frame, image, undefined, 1, half).inside).toBe(false);
+    // Vertically: bottom-up fragmentY 299.5 in the 300-row buffer is output
+    // row 599 → top-down row 0, the image's first row (inside); fragmentY
+    // 149.5 is output row 299 → top-down row 300, just past the image.
+    expect(imageUv(0.5, 299.5, outFrame, image, undefined, 0.5, half).inside).toBe(true);
+    expect(imageUv(0.5, 149.5, outFrame, image, undefined, 0.5, half).inside).toBe(false);
+  });
+
+  it('lands an X/Y offset at the same image-size pixel in a preview-sized and a final render', () => {
+    // Placement (100, 50, 1, 1) against an 800×600 image frame. Final render:
+    // 800×600 drawing at scale 1 — output pixel (100, 50) top-down is the
+    // image's top-left texel, bottom-up fragment (100.5, 549.5).
+    const shifted = { x: 100, y: 50, scaleX: 1, scaleY: 1 };
+    const outFrame: FrameSize = { width: 800, height: 600 };
+    const fin = imageUv(100.5, 549.5, outFrame, image, undefined, 1, shifted);
+    expect(fin.inside).toBe(true);
+    expect(fin.u * image.width).toBeCloseTo(0.5, 10);
+    // Preview: 400×300 drawing at scale 0.5 — the same output pixel (100, 50)
+    // is drawing pixels 50.5 × 274.5 (floor(50.5/0.5) = 100, floor(274.5/0.5)
+    // = 549 → top-down row 50), so it samples the identical texel.
+    const prev = imageUv(50.5, 274.5, outFrame, image, undefined, 0.5, shifted);
+    expect(prev.inside).toBe(true);
+    expect(prev.u).toBeCloseTo(fin.u, 10);
+    expect(prev.v).toBeCloseTo(fin.v, 10);
+    // The boundary moves with the output grid, not the drawing buffer: one
+    // output pixel left of the offset is outside at both scales.
+    expect(imageUv(99.5, 549.5, outFrame, image, undefined, 1, shifted).inside).toBe(false);
+    expect(imageUv(49.5, 274.5, outFrame, image, undefined, 0.5, shifted).inside).toBe(false);
   });
 
   it('mirrors the shader, which samples the same texel centre (R14)', () => {

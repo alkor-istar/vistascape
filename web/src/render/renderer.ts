@@ -73,6 +73,7 @@ import {
   compositeForeground,
   hasAlphaTransparency,
   imagePassFrame,
+  imagePassScale,
   placementOf,
   type ImagePlacement,
 } from './imageQuad';
@@ -2176,6 +2177,7 @@ export class Renderer {
       height,
       false,
       placementOf(scene.document.settings.background_placement),
+      scene.document.settings.image_size[0],
     );
   }
 
@@ -2205,6 +2207,7 @@ export class Renderer {
       height,
       true,
       placementOf(scene.document.settings.foreground_placement),
+      scene.document.settings.image_size[0],
     );
   }
 
@@ -2225,6 +2228,7 @@ export class Renderer {
     height: number,
     keyed: boolean,
     placement: ImagePlacement,
+    imageFrameWidth: number,
   ): void {
     const gl = this.gl;
     const program = gpu.programs.get(
@@ -2234,7 +2238,12 @@ export class Renderer {
       programDefines(request),
     );
     program.use();
-    const scale = request.supersample ?? 1;
+    // The drawing→output factor: supersampling for a final render; for the
+    // preview, canvas pixels per image-size pixel (the letterboxed canvas has
+    // the image's aspect). Placement is in output pixels of the image-size
+    // frame in both cases, so the overlay sits exactly where the final render
+    // puts it — at any window size, dpr or dynamic-resolution scale.
+    const scale = imagePassScale(request, width, imageFrameWidth);
     const { frame, origin } = imagePassFrame(request.tile ?? null, width, height, scale);
     gl.uniform2f(program.uniform('uImageOrigin'), origin.x, origin.y);
     gl.uniform2f(program.uniform('uImageFrame'), frame.width, frame.height);

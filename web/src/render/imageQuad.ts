@@ -143,16 +143,48 @@ export function imageUv(
   return { u, v, inside };
 }
 
+/** The request fields the overlay pass's drawing→output factor depends on. */
+export interface ImagePassRequest {
+  target: 'preview' | 'final';
+  /** Final render only: the supersampling factor. */
+  supersample?: number;
+  /** Preview only: the dynamic-resolution scale. */
+  scale?: number;
+}
+
+/**
+ * The drawing→output pixel factor of one render: the supersampling factor for
+ * a final render, `drawingWidth / imageFrameWidth` for the live preview.
+ *
+ * Placement X/Y and Scale are in **output** pixels, and for the preview the
+ * output frame is the image size, not the canvas: the letterboxed canvas has
+ * the same aspect, so the ratio is the exact drawing→output factor (dpr and
+ * the dynamic-resolution scale included). Anchoring the preview to the image
+ * size puts the overlay exactly where the final render puts it, at any window
+ * size or resolution scale; a half-resolution buffer just replicates each
+ * output pixel, like the background's 2×2 replication in a supersampled final
+ * render.
+ */
+export function imagePassScale(
+  request: ImagePassRequest,
+  drawingWidth: number,
+  imageFrameWidth: number,
+): number {
+  if (request.target === 'final') return request.supersample ?? 1;
+  return drawingWidth / Math.max(1, imageFrameWidth);
+}
+
 /**
  * The frame size and tile origin an overlay pass uses for one render.
  *
- * `width`/`height` are the drawing size (the supersampled frame; the output
- * size for a preview). `scale` is the supersampling factor: the background is
- * painted at output resolution before the sweep and replicated into the
- * supersampled buffer, so at 2× each image texel fills a 2×2
- * block of drawing pixels. `frame` is therefore the **output** frame (in
- * output pixels) and `origin` stays in drawing pixels, which `imageUv` divides
- * by when it takes `scale`.
+ * `width`/`height` are the drawing size (the supersampled frame; the reduced
+ * buffer for a preview). `scale` is the drawing→output factor from
+ * `imagePassScale`: the background is painted at output resolution before the
+ * sweep and replicated into the supersampled buffer, so at 2× each image texel
+ * fills a 2×2 block of drawing pixels. `frame` is therefore the **output**
+ * frame in output pixels — the image size for both a final render and the
+ * letterboxed preview — and `origin` stays in drawing pixels, which
+ * `imageUv` divides by when it takes `scale`.
  */
 export function imagePassFrame(
   tile: RenderTile | null,

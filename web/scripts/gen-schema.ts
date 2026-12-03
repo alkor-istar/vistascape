@@ -112,7 +112,7 @@ export const PORT_SETTINGS: readonly CatalogParameter[] = [
     effect:
       'Background overlay placement [x, y, scaleX, scaleY]: x/y are the image top-left corner in output pixels (0, 0 = the render top-left), scaleX/scaleY scale the image so 1.00 spans the full output width/height. The image is sampled nearest-neighbour, never tiled.',
     notes:
-      'Port addition: the renderer copies the image 1:1 from the top-left; the port scales it to the output (preview viewport or render size).',
+      'Port addition: the renderer copies the image 1:1 from the top-left; the port scales it to the image size. The letterboxed preview frames the overlay against the image size too, so preview placement matches the render.',
     script: [],
     v4s: null,
     default: [0, 0, 1, 1],
@@ -127,7 +127,7 @@ export const PORT_SETTINGS: readonly CatalogParameter[] = [
     effect:
       'Foreground overlay placement [x, y, scaleX, scaleY]: x/y are the image top-left corner in output pixels (0, 0 = the render top-left), scaleX/scaleY scale the image so 1.00 spans the full output width/height. The image is sampled nearest-neighbour, never tiled.',
     notes:
-      'Port addition: the renderer copies the image 1:1 from the top-left; the port scales it to the output (preview viewport or render size).',
+      'Port addition: the renderer copies the image 1:1 from the top-left; the port scales it to the image size. The letterboxed preview frames the overlay against the image size too, so preview placement matches the render.',
     script: [],
     v4s: null,
     default: [0, 0, 1, 1],

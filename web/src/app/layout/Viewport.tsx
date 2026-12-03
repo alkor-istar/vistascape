@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 
+import { letterboxedFrame } from '@/app/layout/viewportFrame';
 import { cancelFinalRender, setRenderHook } from '@/app/renderHook';
 import { isTestMode } from '@/app/testMode';
 import { advanceWavePhase } from '@/scene/waterField';
@@ -21,23 +22,35 @@ import { applyTargetPosition, viewDistance } from '@/scene/derived';
 import type { SceneSettings } from '@/scene/schema.gen';
 import { elevationAt } from '@/scene/terrainSampling';
 import { getTerrainRuntime } from '@/scene/terrainRuntime';
-import { useSceneStore } from '@/scene/store';
+import { selectSettings, useSceneStore } from '@/scene/store';
 import { useUiStore } from '@/scene/uiState';
 
+/**
+ * The viewport's outer box. The canvas inside it is *letterboxed* to the final
+ * render's aspect ratio (see `viewportFrame.ts`), so the wrap shows the
+ * surround colour in the letterbox bars and centers the render frame.
+ */
 const Wrap = styled.div`
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: ${({ theme }) => theme.app.viewportSurround};
   border: 1px solid ${({ theme }) => theme.app.viewportBorder};
   overflow: hidden;
 `;
 
+/**
+ * The render canvas. Its CSS size is set inline to the letterboxed frame, so
+ * the drawing buffer (canvas size × dpr × adaptive scale, read from this
+ * element's rect in `render/preview.ts`) is exactly the final render's frame,
+ * up to scale.
+ */
 const Canvas = styled.canvas`
   display: block;
-  width: 100%;
-  height: 100%;
   touch-action: none;
   outline: none;
 `;
@@ -135,6 +148,10 @@ export function viewportShown(canvas: HTMLCanvasElement | null): boolean {
 /**
  * The 3D viewport: the live preview.
  *
+ * The canvas is letterboxed to the image size's aspect ratio (the wrap's
+ * surround shows in the bars), so the preview shows exactly the frame the
+ * final render will produce and overlay placement lines up with it.
+ *
  * Navigation: right-drag looks, WASD/QE fly, wheel moves
  * along the view, Shift is faster. Every move goes through the store, so the
  * Camera screen's fields follow live and undo works. With a placement mode
@@ -142,10 +159,13 @@ export function viewportShown(canvas: HTMLCanvasElement | null): boolean {
  * at the stored distance (camera.md "Place camera / Place target").
  */
 export function Viewport({ onSizeChange }: ViewportProps) {
+  const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [stats, setStats] = useState<PreviewStats | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [size, setSize] = useState<ViewportSize>({ width: 0, height: 0, dpr: 1 });
+  /** The wrap's CSS size and dpr; the render frame is derived from these. */
+  const [wrap, setWrap] = useState({ width: 0, height: 0, dpr: 1 });
+  const [imageWidth, imageHeight] = useSceneStore(selectSettings).image_size;
 
   const setFps = useUiStore((state) => state.setFps);
   const setReduced = useUiStore((state) => state.setReducedResolution);
@@ -227,37 +247,58 @@ export function Viewport({ onSizeChange }: ViewportProps) {
   }, [setFps, setReduced]);
 
   // --- size reporting -------------------------------------------------------
+  // The wrap is measured (not the canvas): the canvas's own CSS size is the
+  // letterboxed frame derived from the wrap and the image size, so measuring
+  // it would feed the frame back into itself.
+  const measure = useCallback(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const dpr = Math.min(globalThis.devicePixelRatio || 1, 3);
+    setWrap((current) => {
+      const next = {
+        width: Math.max(1, Math.round(rect.width)),
+        height: Math.max(1, Math.round(rect.height)),
+        dpr,
+      };
+      return current.width === next.width &&
+        current.height === next.height &&
+        current.dpr === next.dpr
+        ? current
+        : next;
+    });
+  }, []);
+
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const measure = () => {
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(globalThis.devicePixelRatio || 1, 3);
-      setSize((current) => {
-        const next = {
-          width: Math.max(1, Math.round(rect.width)),
-          height: Math.max(1, Math.round(rect.height)),
-          dpr,
-        };
-        return current.width === next.width &&
-          current.height === next.height &&
-          current.dpr === next.dpr
-          ? current
-          : next;
-      });
-    };
     measure();
+    const el = wrapRef.current;
     const observer =
       typeof globalThis.ResizeObserver === 'function'
         ? new globalThis.ResizeObserver(measure)
         : null;
-    observer?.observe(canvas);
+    if (el) observer?.observe(el);
     globalThis.addEventListener('resize', measure);
     return () => {
       observer?.disconnect();
       globalThis.removeEventListener('resize', measure);
     };
-  }, []);
+  }, [measure]);
+
+  // The frame follows the image size as well: re-measure when it changes.
+  useEffect(() => {
+    measure();
+  }, [measure, imageWidth, imageHeight]);
+
+  /** The render frame: the largest image-aspect rect fitting the wrap. */
+  const frame = useMemo(
+    () => letterboxedFrame(wrap.width, wrap.height, imageWidth, imageHeight),
+    [wrap.width, wrap.height, imageWidth, imageHeight],
+  );
+  /** What the preview actually draws and what the status bar reports. */
+  const size = useMemo<ViewportSize>(
+    () => ({ width: frame.width, height: frame.height, dpr: wrap.dpr }),
+    [frame, wrap.dpr],
+  );
 
   useEffect(() => {
     onSizeChange?.(size);
@@ -438,9 +479,10 @@ export function Viewport({ onSizeChange }: ViewportProps) {
   const placement = useUiStore((state) => state.placement);
 
   return (
-    <Wrap data-testid="viewport">
+    <Wrap ref={wrapRef} data-testid="viewport">
       <Canvas
         ref={canvasRef}
+        style={{ width: frame.width, height: frame.height }}
         aria-label="3D preview"
         role="img"
         tabIndex={0}
@@ -460,6 +502,9 @@ export function Viewport({ onSizeChange }: ViewportProps) {
         <span>
           {size.width}×{size.height}
           {stats && stats.scale < 1 ? ` @ ${Math.round(stats.scale * 100)}%` : ''}
+        </span>
+        <span>
+          render {imageWidth}×{imageHeight}
         </span>
         {stats ? <span>{Math.round(stats.triangles / 1000)}k tris</span> : null}
       </Overlay>

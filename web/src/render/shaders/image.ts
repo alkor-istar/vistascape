@@ -10,13 +10,17 @@
  * origin in full-frame pixels and `uImageFrame` flips the bottom-up
  * framebuffer row into the top-down row the image is indexed by.
  *
- * `uImageScale` is the supersampling factor. The background is painted at
- * output resolution before the sweep, then replicated 2×2 into the
- * supersampled buffer: dividing the drawing pixel by the scale
- * (floor) makes one output pixel fill the whole block, which is why the
- * overlay is not resampled or softened by the AA pass. The foreground is
- * composited after the reduce (`compositeForeground`) instead, so it never
- * sees a scale above 1.
+ * `uImageScale` is the drawing→output factor (`imagePassScale`): the
+ * supersampling factor for a final render, the dynamic-resolution scale for
+ * the preview. The background is painted at output resolution before the
+ * sweep, then replicated 2×2 into the supersampled buffer: dividing the
+ * drawing pixel by the scale (floor) makes one output pixel fill the whole
+ * block, which is why the overlay is not resampled or softened by the AA
+ * pass. The preview frames the overlay against the image-size frame (the
+ * letterboxed canvas has the same aspect), so placement lands exactly where
+ * the final render puts it at any window size or resolution scale. The
+ * foreground of a final render is composited after the reduce
+ * (`compositeForeground`) instead, so it never sees a scale above 1.
  *
  * `uImageOffset`/`uImageZoom` are the placement: the image is drawn at
  * `(x, y)` output pixels from the frame's top-left with size
