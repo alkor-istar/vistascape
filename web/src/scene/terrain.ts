@@ -143,6 +143,8 @@ export type TerrainEdit =
   | { kind: 'brush'; brush: 'raise' | 'lower'; col: number; row: number }
   | { kind: 'smudge'; cells: readonly Cell[] }
   | { kind: 'verticalScale'; factor: number }
+  /** Add `metres` to every height (negative lowers the whole terrain). */
+  | { kind: 'offset'; metres: number }
   /**
    * Refine (Enhanced, `kernel/src/terrain/refine.rs`): smooth ×2 / ×4
    * subdivision that keeps every coarse height, plus level- and slope-aware
@@ -466,6 +468,8 @@ export function editLabel(edit: TerrainEdit): string {
       return `Smudge (${edit.cells.length} cells)`;
     case 'verticalScale':
       return `Vertical scale ×${edit.factor}`;
+    case 'offset':
+      return `Offset heights ${edit.metres > 0 ? '+' : ''}${edit.metres} m`;
     case 'refine':
       return `Refine ×${edit.factor} (detail ${edit.detail} m)`;
     case 'thermalErosion':
@@ -575,6 +579,8 @@ function editKey(edit: TerrainEdit): string {
       return `smudge:${edit.cells.map((cell) => `${cell.col},${cell.row}`).join(';')}`;
     case 'verticalScale':
       return `verticalScale:${edit.factor}`;
+    case 'offset':
+      return `offset:${edit.metres}`;
     case 'refine':
       return [
         'refine',

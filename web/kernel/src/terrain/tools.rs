@@ -444,6 +444,29 @@ pub fn vertical_scale(g: &Grid, factor: f64) -> Grid {
     out
 }
 
+/// Add `offset` metres to every height (negative lowers the whole terrain).
+///
+/// Results saturate at the `i16` range, and the `-0x8000` "unset" sentinel is
+/// skipped like [`vertical_scale`] does.
+pub fn offset_heights(g: &Grid, offset: i32) -> Grid {
+    let mut out = g.clone();
+    for r in 0..g.full_height() {
+        for c in 0..g.full_width() {
+            let value = g.get(r, c);
+            if value == i16::MIN {
+                continue;
+            }
+            let shifted = (value as i32).saturating_add(offset);
+            out.set(
+                r,
+                c,
+                shifted.clamp(i16::MIN as i32 + 1, i16::MAX as i32) as i16,
+            );
+        }
+    }
+    out
+}
+
 /// Set explicit elevations: `cells` is a flat `[col, row, height, …]` list.
 ///
 /// The water tools (`scene/waterTools.ts`) use this to record the channel a
@@ -686,6 +709,23 @@ mod tests {
         // Factors that would wrap the sentinel leave it alone: -1 · -32768 is
         // 32768, which stores back as -32768, but the guard skips it first.
         assert_eq!(vertical_scale(&g, -1.0).get(1, 1), -0x8000);
+    }
+
+    #[test]
+    fn offset_heights_shifts_saturates_and_keeps_the_sentinel() {
+        let mut g = Grid::new(4, 4);
+        g.set(1, 1, -0x8000);
+        g.set(1, 2, 10);
+        g.set(1, 3, -10);
+        g.set(2, 1, 32000);
+        let out = offset_heights(&g, -25);
+        assert_eq!(out.get(1, 1), -0x8000);
+        assert_eq!(out.get(1, 2), -15);
+        assert_eq!(out.get(1, 3), -35);
+        let up = offset_heights(&g, 2000);
+        assert_eq!(up.get(2, 1), i16::MAX);
+        let down = offset_heights(&g, -100_000);
+        assert_eq!(down.get(1, 3), -0x7fff);
     }
 
     #[test]

@@ -77,6 +77,7 @@ export function ManipulationScreen() {
   const [erodeIterations, setErodeIterations] = useState(1);
   const [sectionX, setSectionX] = useState(0);
   const [sectionY, setSectionY] = useState(0);
+  const [heightOffset, setHeightOffset] = useState(-10);
   const [interpolate, setInterpolate] = useState(true);
   const [autoSize, setAutoSize] = useState(true);
   // The field shows and sets the *total* scale, like the renderer's `0x4c1`
@@ -131,6 +132,28 @@ export function ManipulationScreen() {
         </Field>
 
         <Field
+          label="Height offset"
+          inline
+          help="Adds this many metres to every height; use a negative value to lower the whole terrain. One edit-log entry."
+        >
+          <NumberField
+            value={heightOffset}
+            onChange={(value) => setHeightOffset(Math.trunc(value))}
+            onApply={(metres) => apply({ kind: 'offset', metres: Math.trunc(metres) })}
+            applyLabel="Apply offset"
+            applyDisabled={noGrid || heightOffset === 0}
+            min={-10000}
+            max={10000}
+            step={1}
+            precision={0}
+            unit="m"
+            disabled={busy}
+            ariaLabel="Height offset"
+            width={72}
+          />
+        </Field>
+
+        <Field
           label="Sample spacing"
           inline
           help="Metres per sample; Enlarge halves it, Shrink doubles it."
@@ -148,7 +171,6 @@ export function ManipulationScreen() {
               ariaLabel="Sample spacing"
               width={72}
             />
-            <Note data-testid="current-spacing">current {session.spacing} m</Note>
           </Row>
         </Field>
 
@@ -170,17 +192,17 @@ export function ManipulationScreen() {
           <Button disabled={noGrid} onClick={() => apply({ kind: 'smooth' })}>
             Smooth
           </Button>
-          <Button
-            disabled={noGrid}
-            onClick={() =>
-              apply({ kind: 'erode', iterations: Math.max(1, Math.trunc(erodeIterations)) })
-            }
-          >
-            Erode
-          </Button>
+        </Row>
+
+        <Field label="Erode" inline help="Erosion passes to run on the whole landscape.">
           <NumberField
             value={erodeIterations}
             onChange={setErodeIterations}
+            onApply={(iterations) =>
+              apply({ kind: 'erode', iterations: Math.max(1, Math.trunc(iterations)) })
+            }
+            applyLabel="Erode"
+            applyDisabled={noGrid}
             min={1}
             max={100}
             step={1}
@@ -189,7 +211,7 @@ export function ManipulationScreen() {
             ariaLabel="Erode iterations"
             width={48}
           />
-        </Row>
+        </Field>
 
         <Row>
           <Button

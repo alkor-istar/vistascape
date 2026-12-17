@@ -62,6 +62,7 @@ import init, {
   texture_mips,
   tree_templates,
   vertical_scale,
+  offset_heights,
   version,
   wave_heights,
   write_cld,
@@ -350,6 +351,8 @@ function applyEditToWasm(
       return smudge(data, width, height, toCellPairs(edit.cells));
     case 'verticalScale':
       return vertical_scale(data, width, height, edit.factor);
+    case 'offset':
+      return offset_heights(data, width, height, edit.metres);
     case 'refine':
       return refine_terrain(
         data,

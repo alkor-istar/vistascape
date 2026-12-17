@@ -9,11 +9,12 @@ import {
 } from 'react';
 import { NumberInput } from 'react95';
 import styled from 'styled-components';
+import { Button } from './Button';
 
 const Wrap = styled.div`
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
 `;
 
@@ -22,10 +23,12 @@ const Wrap = styled.div`
  * the control without passing extra props through `NumberInput`'s wrapper.
  */
 const DEFAULT_HEIGHT = 26;
-const DEFAULT_FONT_SIZE = 12;
+const DEFAULT_FONT_SIZE = 16;
 const DEFAULT_STEPPER_WIDTH = 18;
 const DEFAULT_INPUT_PADDING = 4;
-const DEFAULT_UNIT_WIDTH = '2em';
+/** Pixels reserved inside the text area per unit character, plus a margin. */
+const UNIT_CHAR_PX = 12;
+const UNIT_MARGIN_PX = 6;
 const STEPPER_GAP = 2;
 const WHEEL_STEP_PX = 100;
 
@@ -34,6 +37,7 @@ const StyledNumberInput = styled(NumberInput)`
     font-size: var(--nf-font-size, 1rem);
     min-height: calc(var(--nf-height, 36px) - 9px);
     padding: 0 var(--nf-padding-x, 8px);
+    padding-right: calc(var(--nf-padding-x, 8px) + var(--nf-unit-width, 0px));
   }
 
   > div:first-child {
@@ -49,12 +53,24 @@ const StyledNumberInput = styled(NumberInput)`
   }
 `;
 
+/** Positioning context for the unit, which sits inside the text area. */
+const InputBox = styled.div`
+  position: relative;
+  display: flex;
+  min-width: 0;
+`;
+
 const Unit = styled.span`
+  position: absolute;
+  top: 50%;
+  /* Just left of the step buttons (their width plus the field's border). */
+  right: calc(var(--nf-stepper-width, 30px) + 8px);
+  transform: translateY(-50%);
   color: ${({ theme }) => theme.app.textMuted};
-  font-size: 11px;
+  font-family: 'Web IBM Model3x Alt2', 'WebPlus IBM VGA 8x16', monospace;
+  font-size: 16px;
   white-space: nowrap;
-  flex: none;
-  min-width: var(--nf-unit-width, 2em);
+  pointer-events: none;
 `;
 
 /** Decimals implied by a step: 1 → 0, 0.5 → 1, 0.01 → 2. */
@@ -110,17 +126,28 @@ export interface NumberFieldProps {
   width?: number | string;
   /** Overall control height in pixels; defaults to react95's 36. */
   height?: number;
-  /** Text font size in pixels; defaults to react95's 16. */
+  /** Text font size in pixels; defaults to 16. */
   fontSize?: number;
   /** Width of each ▼/▲ step button in pixels; defaults to react95's 30. */
   stepperWidth?: number;
   /** Horizontal padding inside the text area in pixels; defaults to 8. */
   inputPadding?: number;
-  /** Minimum width reserved for the unit suffix; defaults to `2em`. */
+  /** Width reserved inside the text area for the unit; defaults to its length. */
   unitWidth?: number | string;
   /** Setting id the command palette focuses (`data-param`). */
   dataParam?: string;
   className?: string;
+  /**
+   * Adds an apply button (a play icon) after the field. The field then acts
+   * as a parameter for an action rather than a setting: `onApply` receives the
+   * value as currently typed (clamped), also when it has not been committed
+   * with Enter yet. Pressing Enter in the field does not apply.
+   */
+  onApply?: (value: number) => void;
+  /** Tooltip and accessible name of the apply button; defaults to `Apply`. */
+  applyLabel?: string;
+  /** Disables only the apply button (e.g. when applying would be a no-op). */
+  applyDisabled?: boolean;
 }
 
 /**
@@ -156,9 +183,12 @@ export function NumberField({
   fontSize = DEFAULT_FONT_SIZE,
   stepperWidth = DEFAULT_STEPPER_WIDTH,
   inputPadding = DEFAULT_INPUT_PADDING,
-  unitWidth = DEFAULT_UNIT_WIDTH,
+  unitWidth,
   dataParam,
   className,
+  onApply,
+  applyLabel = 'Apply',
+  applyDisabled = false,
 }: NumberFieldProps) {
   const autoId = useId();
   const inputId = id ?? autoId;
@@ -171,6 +201,15 @@ export function NumberField({
   const cancelBlurRef = useRef(false);
   /** Set by Enter so the blur commit that follows is not a second commit. */
   const skipBlurCommitRef = useRef(false);
+
+  // The unit is drawn inside the text area, over the right end of the input;
+  // the input is widened by the same amount so the digits keep their room.
+  const unitPx =
+    unit === undefined || unit === ''
+      ? 0
+      : typeof unitWidth === 'number'
+        ? unitWidth
+        : unit.length * UNIT_CHAR_PX + UNIT_MARGIN_PX;
 
   const shown = editing ? draft : formatNumber(value, digits);
 
@@ -220,6 +259,16 @@ export function NumberField({
     increment?.setAttribute('aria-label', `${prefix}Increase`);
     decrement?.setAttribute('aria-label', `${prefix}Decrease`);
   }, [ariaLabel, dataParam, inputId, max, min, step, value]);
+
+  const applyValue = (): void => {
+    if (!onApply) return;
+    const parsed = Number.parseFloat(draft.replace(',', '.'));
+    const typed =
+      editing && Number.isFinite(parsed)
+        ? clamp(roundToPrecision(parsed, digits), min, max)
+        : value;
+    onApply(typed);
+  };
 
   const nudge = useCallback(
     (direction: 1 | -1, multiplier: number) => {
@@ -307,7 +356,7 @@ export function NumberField({
           '--nf-font-size': `${fontSize}px`,
           '--nf-stepper-width': `${stepperWidth}px`,
           '--nf-padding-x': `${inputPadding}px`,
-          '--nf-unit-width': typeof unitWidth === 'number' ? `${unitWidth}px` : unitWidth,
+          '--nf-unit-width': `${unitPx}px`,
         } as CSSProperties
       }
       onFocus={(event) => {
@@ -345,23 +394,40 @@ export function NumberField({
       }}
       onClickCapture={handleStepperClick}
     >
-      <StyledNumberInput
-        ref={inputRef}
-        /* react95 types this as a number, but the formatted text keeps drafts
+      <InputBox style={typeof width === 'string' ? { flex: '1 1 auto' } : undefined}>
+        <StyledNumberInput
+          ref={inputRef}
+          /* react95 types this as a number, but the formatted text keeps drafts
            such as "2." intact while typing. It is only ever read back as text. */
-        value={shown as unknown as number}
-        onChange={(next) => {
-          if (cancelBlurRef.current || skipBlurCommitRef.current) return;
-          commit(String(next));
-        }}
-        min={min}
-        max={max}
-        step={step}
-        disabled={disabled}
-        width={typeof width === 'number' ? width + stepperWidth + STEPPER_GAP : width}
-        style={{ fontVariantNumeric: 'tabular-nums' }}
-      />
-      <Unit aria-hidden>{unit ?? ''}</Unit>
+          value={shown as unknown as number}
+          onChange={(next) => {
+            if (cancelBlurRef.current || skipBlurCommitRef.current) return;
+            commit(String(next));
+          }}
+          min={min}
+          max={max}
+          step={step}
+          disabled={disabled}
+          width={typeof width === 'number' ? width + unitPx + stepperWidth + STEPPER_GAP : width}
+          style={{ fontVariantNumeric: 'tabular-nums' }}
+        />
+        {unitPx > 0 ? <Unit aria-hidden>{unit}</Unit> : null}
+      </InputBox>
+      {onApply ? (
+        <Button
+          square
+          size="sm"
+          disabled={disabled || applyDisabled}
+          onClick={applyValue}
+          title={applyLabel}
+          aria-label={ariaLabel ? `${applyLabel}: ${ariaLabel}` : applyLabel}
+          data-testid="number-apply"
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden focusable="false">
+            <path d="M3 1.5v9l7-4.5z" fill="currentColor" />
+          </svg>
+        </Button>
+      ) : null}
     </Wrap>
   );
 }

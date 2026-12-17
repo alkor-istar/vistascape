@@ -1,0 +1,19 @@
+Web IBM Model3x Alt2 web font
+=============================
+
+File: WebIBM_Model3x_Alt2.woff
+SHA-256: 057fa71caf1389e77ffe0013a815c19607fff3b3d284368917d63928b561d611
+
+Part of "The Ultimate Oldschool PC Font Pack" by VileR.
+Project: https://int10h.org/oldschool-pc-fonts/
+Licence: Creative Commons Attribution-ShareAlike 4.0 International
+         https://creativecommons.org/licenses/by-sa/4.0/
+
+The raster glyph designs are credited to their original designers. The WOFF
+file is used unmodified. See the project's readme for the full attribution
+guidance and licence text:
+
+  https://int10h.org/oldschool-pc-fonts/readme/
+
+The font is distributed alongside VistaScape without modification. It remains
+under CC BY-SA 4.0; the rest of VistaScape is GPL-3.0-only.

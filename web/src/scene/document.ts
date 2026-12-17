@@ -1037,6 +1037,7 @@ const EDIT_KINDS: ReadonlySet<string> = new Set([
   'brush',
   'smudge',
   'verticalScale',
+  'offset',
   'refine',
   'thermalErosion',
   'hydraulicErosion',

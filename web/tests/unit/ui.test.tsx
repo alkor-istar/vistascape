@@ -229,27 +229,47 @@ describe('NumberField', () => {
     const input = screen.getByRole('spinbutton');
     const numberInput = input.parentElement?.parentElement as HTMLElement;
     expect(numberInput.style.width).toBe('76px'); // 50 text + 24 steppers + 2 gutter
-    const wrap = numberInput.parentElement as HTMLElement;
+    const wrap = numberInput.parentElement?.parentElement as HTMLElement;
     expect(wrap.style.getPropertyValue('--nf-height')).toBe('28px');
     expect(wrap.style.getPropertyValue('--nf-font-size')).toBe('12px');
     expect(wrap.style.getPropertyValue('--nf-stepper-width')).toBe('24px');
     expect(wrap.style.getPropertyValue('--nf-padding-x')).toBe('4px');
   });
 
-  it('always reserves a fixed unit slot, even with no unit', () => {
+  it('renders no unit slot and reserves nothing without a unit', () => {
     const { container } = renderWithTheme(<NumberField value={5} onChange={() => undefined} />);
     const wrap = container.firstElementChild as HTMLElement;
-    expect(wrap.style.getPropertyValue('--nf-unit-width')).toBe('2em');
-    const slot = wrap.lastElementChild as HTMLElement;
-    expect(slot.tagName).toBe('SPAN');
-    expect(slot).toBeEmptyDOMElement();
-    expect(slot).toHaveAttribute('aria-hidden', 'true');
+    expect(wrap.style.getPropertyValue('--nf-unit-width')).toBe('0px');
+    expect(wrap.querySelector('span[aria-hidden="true"]')).toBeNull();
+  });
+
+  it('draws the unit inside the text area and widens the input to fit it', () => {
+    renderWithTheme(
+      <NumberField value={5} onChange={() => undefined} unit="mm" width={50} stepperWidth={24} />,
+    );
+    const unit = screen.getByText('mm');
+    expect(unit).toHaveAttribute('aria-hidden', 'true');
+    const wrap = unit.parentElement?.parentElement as HTMLElement;
+    expect(wrap.style.getPropertyValue('--nf-unit-width')).toBe('22px'); // 2 × 8 + 6
+    const numberInput = screen.getByRole('spinbutton').parentElement?.parentElement as HTMLElement;
+    expect(numberInput.style.width).toBe('98px'); // 50 + 22 unit + 24 steppers + 2 gutter
   });
 
   it('lets a field override the reserved unit width', () => {
     renderWithTheme(<NumberField value={5} onChange={() => undefined} unit="mm" unitWidth={28} />);
     const slot = screen.getByText('mm');
-    expect(slot.parentElement?.style.getPropertyValue('--nf-unit-width')).toBe('28px');
+    expect(slot.parentElement?.parentElement?.style.getPropertyValue('--nf-unit-width')).toBe(
+      '28px',
+    );
+  });
+
+  it('applies the typed value from the apply button, beside the step buttons', async () => {
+    const onApply = vi.fn();
+    renderWithTheme(
+      <NumberField value={5} onChange={() => undefined} onApply={onApply} applyLabel="Go" />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Go' }));
+    expect(onApply).toHaveBeenCalledWith(5);
   });
 
   it('shows the unit and formats to the step precision', () => {

@@ -131,6 +131,7 @@ describe('edit classes', () => {
       brush: 'addressed',
       smudge: 'addressed',
       verticalScale: 'global',
+      offset: 'global',
       refine: 'barrier',
       thermalErosion: 'addressed',
       hydraulicErosion: 'addressed',
@@ -148,6 +149,7 @@ describe('edit classes', () => {
       brush(1),
       { kind: 'smudge', cells: [] },
       { kind: 'verticalScale', factor: 1 },
+      { kind: 'offset', metres: -10 },
       {
         kind: 'refine',
         factor: 2,

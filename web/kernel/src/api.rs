@@ -402,6 +402,18 @@ pub fn vertical_scale(
     Ok(tools::vertical_scale(&grid, factor).into())
 }
 
+/// Add `offset` metres to every height (negative lowers the terrain).
+#[wasm_bindgen]
+pub fn offset_heights(
+    data: Vec<i16>,
+    width: u32,
+    height: u32,
+    offset: i32,
+) -> Result<TerrainGrid, JsValue> {
+    let grid = grid_from(data, width, height)?;
+    Ok(tools::offset_heights(&grid, offset).into())
+}
+
 /// Refine (Enhanced): smooth ×2 / ×4 subdivision with shaped detail
 /// (`terrain/refine.rs`). A long edit on the generation lane: `token` 0
 /// disables cancellation; `progress` is an optional `(fraction) => void`.

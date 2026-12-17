@@ -44,6 +44,7 @@ export function editClass(edit: TerrainEdit): EditClass {
     case 'smooth':
     case 'erode':
     case 'verticalScale':
+    case 'offset':
       return 'global';
     case 'stretch':
     case 'brush':
@@ -317,6 +318,8 @@ export function tunableParams(edit: TerrainEdit): TuneParam[] {
       return [{ key: 'iterations', label: 'Iterations', min: 1, step: 1, integer: true }];
     case 'verticalScale':
       return [{ key: 'factor', label: 'Factor', step: 0.1 }];
+    case 'offset':
+      return [{ key: 'metres', label: 'Offset (m)', step: 1, integer: true }];
     case 'stretch':
       return [
         { key: 'divisor', label: 'Feature size', min: 1, max: 8, step: 1, integer: true },

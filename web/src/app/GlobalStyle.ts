@@ -2,6 +2,7 @@ import { styleReset } from 'react95';
 import { createGlobalStyle } from 'styled-components';
 
 import vgaFontUrl from '../../assets/WebPlus_IBM_VGA_8x16.woff';
+import unitFontUrl from '../../assets/WebIBM_Model3x_Alt2.woff';
 
 /**
  * react95's reset plus the app's own base rules: IBM VGA 8x16, compact
@@ -11,6 +12,14 @@ export const GlobalStyle = createGlobalStyle`
   @font-face {
     font-family: 'WebPlus IBM VGA 8x16';
     src: url('${vgaFontUrl}') format('woff');
+    font-weight: normal;
+    font-style: normal;
+    font-display: swap;
+  }
+
+  @font-face {
+    font-family: 'Web IBM Model3x Alt2';
+    src: url('${unitFontUrl}') format('woff');
     font-weight: normal;
     font-style: normal;
     font-display: swap;
