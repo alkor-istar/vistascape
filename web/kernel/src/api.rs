@@ -27,6 +27,9 @@ pub struct TerrainGrid {
     width: u32,
     height: u32,
     data: Vec<i16>,
+    /// An edit's deposition map (`terrain::EditAux`), empty for every other
+    /// result.
+    deposition: Vec<u8>,
 }
 
 #[wasm_bindgen]
@@ -55,6 +58,13 @@ impl TerrainGrid {
     pub fn take_data(&mut self) -> Vec<i16> {
         std::mem::take(&mut self.data)
     }
+
+    /// The hydraulic erosion's deposition map, one `u8` per buffer sample
+    /// (`(h+2)*(w+2)`, `terrain/erosion.rs`) — **moved out** like
+    /// [`TerrainGrid::take_data`]. Empty for any other result.
+    pub fn take_deposition(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.deposition)
+    }
 }
 
 impl From<Grid> for TerrainGrid {
@@ -63,6 +73,16 @@ impl From<Grid> for TerrainGrid {
             width: grid.width() as u32,
             height: grid.height() as u32,
             data: grid.into_data(),
+            deposition: Vec::new(),
+        }
+    }
+}
+
+impl From<(Grid, terrain::EditAux)> for TerrainGrid {
+    fn from((grid, aux): (Grid, terrain::EditAux)) -> Self {
+        Self {
+            deposition: aux.deposition.unwrap_or_default(),
+            ..Self::from(grid)
         }
     }
 }
@@ -158,6 +178,33 @@ fn progress_sink(token: u32, callback: Option<js_sys::Function>) -> JsProgress {
     }
 }
 
+/// Run one **generation-lane job**: `run` receives a sink that forwards
+/// progress to `progress` (throttled) and makes the next `Progress::tick`
+/// return `Err(CANCELLED)` once `cancel(token)` was called; the token is
+/// released afterwards, whatever the outcome. `token` 0 disables cancellation.
+///
+/// `generate` and every long-running terrain edit use it. A long edit's export
+/// takes `token: u32, progress: Option<js_sys::Function>` as its last two
+/// arguments and is a one-liner over `terrain::apply`:
+///
+/// ```text
+/// let grid = grid_from(data, width, height)?;
+/// finish(run_job(token, progress, |sink| terrain::apply(&grid, seed, &edit, sink)))
+/// ```
+///
+/// The worker routes the call (`src/kernel/editLanes.ts`); in practice a cancel
+/// terminates the lane's worker, and the token check is the in-kernel backstop.
+fn run_job<T>(
+    token: u32,
+    progress: Option<js_sys::Function>,
+    run: impl FnOnce(&mut dyn ProgressSink) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut sink = progress_sink(token, progress);
+    let result = run(&mut sink);
+    release_cancel_token(token);
+    result
+}
+
 /// Rule 11, script path: the seed `.SCR` `GenerateFractal`/`RandomSeed` store
 /// for a typed argument (32-bit-float round-trip). The Creation screen's seed
 /// field stores its integer exactly and does not need this.
@@ -185,10 +232,9 @@ pub fn generate(
         divisor,
         island,
     };
-    let mut sink = progress_sink(token, progress);
-    let result = generation::generate_with(&params, &mut sink);
-    release_cancel_token(token);
-    finish(result)
+    finish(run_job(token, progress, |sink| {
+        generation::generate_with(&params, sink)
+    }))
 }
 
 /// Roughen / `.SCR` `Fractalize` (rules 8–9) at the given feature size.
@@ -354,6 +400,159 @@ pub fn vertical_scale(
 ) -> Result<TerrainGrid, JsValue> {
     let grid = grid_from(data, width, height)?;
     Ok(tools::vertical_scale(&grid, factor).into())
+}
+
+/// Refine (Enhanced): smooth ×2 / ×4 subdivision with shaped detail
+/// (`terrain/refine.rs`). A long edit on the generation lane: `token` 0
+/// disables cancellation; `progress` is an optional `(fraction) => void`.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn refine_terrain(
+    data: Vec<i16>,
+    width: u32,
+    height: u32,
+    factor: u32,
+    smoothness: f32,
+    peak_sharpness: f32,
+    detail: f32,
+    decay: f32,
+    steep: f32,
+    ridged: f32,
+    spacing: f32,
+    seed: i32,
+    token: u32,
+    progress: Option<js_sys::Function>,
+) -> Result<TerrainGrid, JsValue> {
+    let grid = grid_from(data, width, height)?;
+    let edit = Edit::Refine(terrain::refine::RefineParams {
+        factor,
+        smoothness,
+        peak_sharpness,
+        detail,
+        decay,
+        steep,
+        ridged,
+        spacing,
+    });
+    finish(run_job(token, progress, |sink| {
+        terrain::apply(&grid, seed, &edit, sink)
+    }))
+}
+
+/// Thermal (talus) erosion (Enhanced, `terrain/erosion.rs`): `iterations`
+/// Jacobi relaxation passes towards `talus_deg`. A long edit on the generation
+/// lane: `token` 0 disables cancellation; `progress` is an optional
+/// `(fraction) => void`.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn thermal_erode(
+    data: Vec<i16>,
+    width: u32,
+    height: u32,
+    iterations: u32,
+    talus_deg: f32,
+    rate: f32,
+    spacing: f32,
+    token: u32,
+    progress: Option<js_sys::Function>,
+) -> Result<TerrainGrid, JsValue> {
+    let grid = grid_from(data, width, height)?;
+    let edit = Edit::ThermalErosion(terrain::erosion::ThermalParams {
+        iterations,
+        talus_deg,
+        rate,
+        spacing,
+    });
+    finish(run_job(token, progress, |sink| {
+        terrain::apply(&grid, 0, &edit, sink)
+    }))
+}
+
+/// Hydraulic (droplet) erosion (Enhanced, `terrain/erosion.rs`), seeded by the
+/// scene `seed`: `droplets` per working cell, each walking with `inertia`,
+/// sediment `capacity`, erosion `strength`, `deposition` and `evaporation`
+/// rates and an erosion brush of `radius` cells. The result also carries the
+/// deposition map (`take_deposition`). A long edit on the generation lane:
+/// `token` 0 disables cancellation; `progress` is an optional
+/// `(fraction) => void`.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn hydraulic_erode(
+    data: Vec<i16>,
+    width: u32,
+    height: u32,
+    droplets: f32,
+    inertia: f32,
+    capacity: f32,
+    strength: f32,
+    deposition: f32,
+    evaporation: f32,
+    radius: f32,
+    spacing: f32,
+    seed: i32,
+    token: u32,
+    progress: Option<js_sys::Function>,
+) -> Result<TerrainGrid, JsValue> {
+    let grid = grid_from(data, width, height)?;
+    let edit = Edit::HydraulicErosion(terrain::erosion::HydraulicParams {
+        droplets,
+        inertia,
+        capacity,
+        strength,
+        deposition,
+        evaporation,
+        radius,
+        spacing,
+    });
+    run_job(token, progress, |sink| {
+        terrain::apply_with_aux(&grid, seed, &edit, sink)
+    })
+    .map(TerrainGrid::from)
+    .map_err(js_error)
+}
+
+/// The terrain analysis (Enhanced derived data, `terrain/analysis.rs`): flow
+/// accumulation, wetness, slope and curvature packed into the
+/// `analysis::AUX_LAYERS` RGBA8 layers of `uTerrainAux`, each `(h+2)*(w+2)`
+/// texels, layer-major. `water` is the sea level's water-slot map (outlets)
+/// and `deposition` the hydraulic erosion's map; either may be empty.
+/// `horizon` adds the terrain AO (0.A) and the eight horizon angles (layers
+/// 2–3, `terrain/horizon.rs`): `analysis::AUX_LAYERS_WITH_HORIZON` layers. A long
+/// job on the generation lane: `token` 0 disables cancellation; `progress` is
+/// an optional `(fraction) => void`.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn terrain_analysis(
+    data: Vec<i16>,
+    width: u32,
+    height: u32,
+    spacing_x: f32,
+    spacing_y: f32,
+    vertical_scale: f32,
+    water: &[u8],
+    deposition: &[u8],
+    horizon: bool,
+    token: u32,
+    progress: Option<js_sys::Function>,
+) -> Result<Vec<u8>, JsValue> {
+    let grid = grid_from(data, width, height)?;
+    let params = terrain::analysis::AnalysisParams {
+        spacing_x,
+        spacing_y,
+        vertical_scale,
+    };
+    let total = terrain::analysis::progress_units_with(grid.width(), grid.height(), horizon);
+    run_job(token, progress, |sink| {
+        terrain::analysis::terrain_aux_with(
+            &grid,
+            &params,
+            water,
+            deposition,
+            horizon,
+            &mut Progress::new(sink, total),
+        )
+    })
+    .map_err(js_error)
 }
 
 /// Set explicit elevations: `cells` is a flat `[col, row, height, …]` list
@@ -524,20 +723,28 @@ pub fn tree_placement(
     color_params: &str,
     overlay: &[u8],
     stored_codes: &[u8],
+    wetness: &[u8],
 ) -> Result<Vec<u8>, JsValue> {
     let grid = grid_from(data, width, height)?;
     let params: crate::trees::TreeParams = from_json(params)?;
     check_sample_bytes(&grid, overlay, "tree overlay").map_err(js_error)?;
+    // The ecological pass's wetness layer (`uTerrainAux` 0.G); empty = none.
+    check_sample_bytes(&grid, wetness, "tree wetness").map_err(js_error)?;
+    let wetness = (!wetness.is_empty()).then_some(wetness);
     if !stored_codes.is_empty() {
         check_tree_codes(&grid, stored_codes)?;
         return Ok(crate::trees::placement_stored(&grid, stored_codes, &params));
     }
     if color_params.is_empty() {
-        return Ok(crate::trees::placement(&grid, color_map, &params));
+        return Ok(crate::trees::placement_with_wetness(
+            &grid, color_map, &params, wetness,
+        ));
     }
     let color: crate::coloring::ColorParams = from_json(color_params)?;
     let zone = crate::coloring::zone_map_with_overlay(&grid, &color, overlay);
-    Ok(crate::trees::placement(&grid, &zone, &params))
+    Ok(crate::trees::placement_with_wetness(
+        &grid, &zone, &params, wetness,
+    ))
 }
 
 /// An error unless `bytes` is empty (the "none" sentinel) or one byte per grid
@@ -802,6 +1009,39 @@ pub fn star_map(seed: u32) -> Vec<u8> {
     crate::atmosphere::star_map(seed)
 }
 
+/// The physical sky's precomputed tables (`crate::sky`): the transmittance
+/// table (`transmittance_width × transmittance_height`) then the
+/// multi-scattering table (`multi_scatter_size²`), RGBA binary16 texels.
+/// `atmosphere` is the scene's `atmosphere` setting `[Rayleigh scale, Mie
+/// density, Mie g, ozone scale, ground albedo]`. Sizes are clamped to
+/// 2..=1024 so a hostile caller cannot allocate without bound.
+#[wasm_bindgen]
+pub fn sky_luts(
+    atmosphere: &[f32],
+    transmittance_width: u32,
+    transmittance_height: u32,
+    multi_scatter_size: u32,
+) -> Vec<u16> {
+    let size = |v: u32| (v as usize).clamp(2, 1024);
+    crate::sky::sky_luts(
+        &crate::sky::AtmosphereParams::from_slice(atmosphere),
+        size(transmittance_width),
+        size(transmittance_height),
+        size(multi_scatter_size).min(128),
+    )
+}
+
+/// One FFT ocean tile (`crate::ocean`, Enhanced `fftWaves`): `params` is
+/// `[size, tile_m, wind_speed, fetch_km, direction_deg, amplitude,
+/// choppiness, time_s]` (clamped; the size is a power of two, 8..=512). The
+/// result is three interleaved two-channel planes of `size²` texels:
+/// `(slope_x, slope_y)`, `(height, jacobian)`, `(disp_x, disp_y)`.
+#[wasm_bindgen]
+pub fn ocean_tile(params: &[f64], seed: u32) -> Vec<f32> {
+    let params = crate::ocean::OceanParams::from_slice(params, seed);
+    crate::ocean::pack_tile(&crate::ocean::ocean_tile(&params))
+}
+
 /// The 256-entry cloud density → colour table (rule 7.1), as `R, G, B, A`.
 #[wasm_bindgen]
 pub fn cloud_table(
@@ -813,6 +1053,13 @@ pub fn cloud_table(
     b: u8,
 ) -> Vec<u8> {
     crate::atmosphere::cloud_table(coverage, sharpness, edge_brightness, [r, g, b])
+}
+
+/// The volumetric clouds' tileable 3D noise (`crate::cloud_noise`, Enhanced
+/// `volumetricClouds`): `size³` RGBA8 voxels, x fastest.
+#[wasm_bindgen]
+pub fn cloud_noise(size: u32, seed: u32) -> Vec<u8> {
+    crate::cloud_noise::cloud_noise(size as usize, seed)
 }
 
 /// A generated cloud density bitmap (rule 7.7), 256 × 256 bytes row-major.
@@ -1168,6 +1415,33 @@ mod tests {
     /// linear memory) instead of twice (a Rust `clone()` plus that copy). A
     /// second take on the same handle is empty — the worker reads each field
     /// once, then frees the handle.
+    /// The generation-lane job wrapper: a cancelled token stops the job at its
+    /// next tick with `CANCELLED`, and the token is released afterwards, so
+    /// the next job under the same token runs.
+    #[test]
+    fn run_job_cancels_at_the_next_tick_and_releases_the_token() {
+        let ticks = |sink: &mut dyn ProgressSink| -> Result<u32, String> {
+            let mut progress = Progress::new(sink, 3);
+            for _ in 0..3 {
+                progress.tick()?;
+            }
+            Ok(3)
+        };
+        assert_eq!(run_job(41, None, ticks), Ok(3));
+
+        cancel(41);
+        assert_eq!(
+            run_job(41, None, ticks),
+            Err(crate::progress::CANCELLED.to_string())
+        );
+        assert!(CANCELLED_TOKENS.with(|tokens| tokens.borrow().is_empty()));
+        assert_eq!(run_job(41, None, ticks), Ok(3));
+
+        // Token 0 is never cancelled.
+        cancel(0);
+        assert_eq!(run_job(0, None, ticks), Ok(3));
+    }
+
     #[test]
     fn take_data_moves_the_samples_out_once() {
         let samples: Vec<i16> = (0..16).collect();

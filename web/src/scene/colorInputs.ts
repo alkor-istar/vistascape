@@ -12,6 +12,7 @@
  */
 import type { SceneDocument } from './document';
 import type { SceneSettings } from './schema.gen';
+import { activeEdits } from './terrain';
 import { rawSeaLevel } from './verticalScale';
 
 export function colorInputsKey(settings: SceneSettings): string {
@@ -87,7 +88,7 @@ export function storedElevationRange(
   if (!loader) return null;
   if (stretched) return null;
   if (document.terrain.source.kind !== 'imported') return null;
-  if (document.terrain.edits.length > 0) return null;
+  if (activeEdits(document.terrain.edits).length > 0) return null;
   // A sea level rescans only when its raw sink is non-zero (W10); a non-1 scale
   // returns null below anyway, but keep the gate in the same units as the
   // runtime's pass.

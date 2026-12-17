@@ -34,6 +34,8 @@ export interface PreviewCameraOverride {
    * animation frame loop uses 1). Omitted: the document's own value.
    */
   polygonSize?: number;
+  /** Focal length for this draw (a saved view in the render queue); omitted: the document's. */
+  focalLength?: number;
 }
 
 let override: PreviewCameraOverride | null = null;
@@ -80,6 +82,7 @@ export function withPreviewCameraOverride(
   };
   // Rule 11: the animation frame loop forces polygon size 1 for its frames.
   if (camera.polygonSize !== undefined) settings.polygon_size = camera.polygonSize;
+  if (camera.focalLength !== undefined) settings.focal_length = camera.focalLength;
   const aimed = applyHeadingPitch(settings, { heading: camera.heading, pitch: camera.pitch });
   settings.target_position = aimed.target_position;
   settings.heading = aimed.heading;

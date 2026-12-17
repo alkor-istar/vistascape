@@ -118,6 +118,8 @@ export interface NumberFieldProps {
   inputPadding?: number;
   /** Minimum width reserved for the unit suffix; defaults to `2em`. */
   unitWidth?: number | string;
+  /** Setting id the command palette focuses (`data-param`). */
+  dataParam?: string;
   className?: string;
 }
 
@@ -155,6 +157,7 @@ export function NumberField({
   stepperWidth = DEFAULT_STEPPER_WIDTH,
   inputPadding = DEFAULT_INPUT_PADDING,
   unitWidth = DEFAULT_UNIT_WIDTH,
+  dataParam,
   className,
 }: NumberFieldProps) {
   const autoId = useId();
@@ -201,6 +204,8 @@ export function NumberField({
     if (max !== undefined) input.setAttribute('max', String(max));
     else input.removeAttribute('max');
     input.setAttribute('step', String(step ?? 1));
+    if (dataParam) input.setAttribute('data-param', dataParam);
+    else input.removeAttribute('data-param');
 
     // react95's two step buttons are unnamed, and the accessibility audit
     // treats every button as a control. Name them from the field's label.
@@ -214,7 +219,7 @@ export function NumberField({
     const decrement = wrapRef.current?.querySelector('button[data-testid="decrement"]');
     increment?.setAttribute('aria-label', `${prefix}Increase`);
     decrement?.setAttribute('aria-label', `${prefix}Decrease`);
-  }, [ariaLabel, inputId, max, min, step, value]);
+  }, [ariaLabel, dataParam, inputId, max, min, step, value]);
 
   const nudge = useCallback(
     (direction: 1 | -1, multiplier: number) => {

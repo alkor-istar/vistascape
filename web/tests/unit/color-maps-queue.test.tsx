@@ -18,6 +18,7 @@ import {
   type ColorMapsKernel,
 } from '@/scene/colorMaps';
 import { createDefaultDocument } from '@/scene/document';
+import { resetMaterialUi, useMaterialUi } from '@/scene/materialUiState';
 import { useSceneStore } from '@/scene/store';
 import type { TerrainGrid, TerrainKernel } from '@/scene/terrain';
 import {
@@ -27,6 +28,7 @@ import {
   whenTerrainSettled,
 } from '@/scene/terrainRuntime';
 import { TerrainScreen } from '@/screens/TerrainScreen';
+import { MaterialsPanel } from '@/screens/materials/MaterialEditor';
 
 import { renderWithTheme } from './helpers';
 
@@ -234,18 +236,26 @@ describe('integer parameters (review C4)', () => {
 });
 
 describe('colour editor page (review C6)', () => {
-  it('opens on the page of the button that opened it, every time', async () => {
-    renderWithTheme(<TerrainScreen />);
+  it('opens the Materials panel on the role of the button that opened it, every time', async () => {
+    resetMaterialUi();
+    renderWithTheme(
+      <>
+        <TerrainScreen />
+        <MaterialsPanel />
+      </>,
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Colors…' }));
-    expect(await screen.findByLabelText('Colour bare1')).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: /^bare1 \(/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /^cliff1 \(/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cliff colors…' }));
-    expect(screen.getByLabelText('Colour cliff1')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Colour bare1')).toBeNull();
-    // A page picked by hand does not stick across a reopen.
-    fireEvent.click(screen.getByRole('button', { name: 'Water' }));
+    expect(await screen.findByRole('option', { name: /^cliff1 \(/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /^bare1 \(/ })).toBeNull();
+    // A role picked by hand does not stick across a reopen.
+    useMaterialUi.getState().setRoleFilter('water');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cliff colors…' }));
-    expect(screen.getByLabelText('Colour cliff1')).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: /^cliff1 \(/ })).toBeInTheDocument();
+    resetMaterialUi();
   });
 });

@@ -4,6 +4,11 @@
  */
 import styled from 'styled-components';
 
+import {
+  setEnhancedToggle,
+  useFeatureSettings,
+  type EnhancedToggleId,
+} from '@/app/featureSettings';
 import { NumberField, SliderField, Toggle } from '@/app/ui';
 import type { SceneSettings } from '@/scene/schema.gen';
 import { useSceneStore } from '@/scene/store';
@@ -87,16 +92,20 @@ export function FlagToggle({
   value,
   onChange,
   ariaLabel,
+  dataParam,
 }: {
   value: number;
   onChange: (value: 0 | 1) => void;
   ariaLabel?: string;
+  /** Setting id the command palette focuses. */
+  dataParam?: string;
 }) {
   return (
     <Toggle
       label={value ? 'On' : 'Off'}
       checked={value !== 0}
       ariaLabel={ariaLabel}
+      dataParam={dataParam}
       onChange={(checked) => onChange(checked ? 1 : 0)}
     />
   );
@@ -119,6 +128,8 @@ export interface SliderNumberProps {
   onChange: (value: number) => void;
   /** The number field's commit, when it normalises differently from the slider. */
   onNumberChange?: (value: number) => void;
+  /** Setting id the command palette focuses. */
+  dataParam?: string;
 }
 
 /** A slider with a number field beside it, both editing the same value. */
@@ -135,6 +146,7 @@ export function SliderNumber({
   unbounded = false,
   onChange,
   onNumberChange = onChange,
+  dataParam,
 }: SliderNumberProps) {
   return (
     <SliderRow>
@@ -154,8 +166,27 @@ export function SliderNumber({
         width={width}
         unit={unit}
         ariaLabel={ariaLabel}
+        dataParam={dataParam}
         onChange={onNumberChange}
       />
     </SliderRow>
+  );
+}
+
+/**
+ * One Enhanced feature's own on/off switch, placed in the panel the feature
+ * affects. Rendered only while File ▸ Settings ▸ Enhanced is on; the feature's
+ * settings stay hidden until this switch is on too (see `useEnhancedToggle`).
+ */
+export function EnhancedSwitch({ id, label }: { id: EnhancedToggleId; label: string }) {
+  const settings = useFeatureSettings();
+  if (!settings.enhanced) return null;
+  return (
+    <Toggle
+      checked={settings.toggles[id] === true}
+      onChange={(on) => setEnhancedToggle(id, on)}
+      label={label}
+      ariaLabel={`${label} (Enhanced)`}
+    />
   );
 }

@@ -7,6 +7,8 @@
  * test bridge's `RenderedFrame` carries (and, in the app, into a download).
  */
 
+import type { FloatFrame } from './floatFrame';
+
 /** One rendered still, as the test bridge and the download path consume it. */
 export interface RenderedFrame {
   width: number;
@@ -20,6 +22,12 @@ export interface RenderedFrame {
    * reference, not a copy: the frame is consumed before the next render.
    */
   rgba?: Uint8Array;
+  /**
+   * The linear HDR frame behind `rgba`, when the render took the float path
+   * and the caller asked to keep it (`keepFloat`), for the 16-bit PNG and EXR
+   * exports. Large (8 B per pixel): only a still that offers those saves asks.
+   */
+  float?: FloatFrame;
 }
 
 /**

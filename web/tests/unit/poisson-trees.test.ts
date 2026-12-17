@@ -6,6 +6,7 @@
  * The flag is on by default in Enhanced, and the tests can force it either way
  * with `resolveFeatures(true, { poissonTrees: ... })`.
  */
+import { allEnhancedToggles } from '@/render/features';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { DEFAULT_FEATURE_SETTINGS, setFeatureSettings } from '@/app/featureSettings';
@@ -26,7 +27,7 @@ describe('Poisson tree parameter wiring', () => {
     const document = createDefaultDocument();
     // Enhanced off (the default setting).
     expect(treeParams(document, GRID).poisson).toBe(false);
-    setFeatureSettings({ enhanced: true });
+    setFeatureSettings({ enhanced: true, toggles: allEnhancedToggles() });
     expect(DEFAULT_ENHANCED_FEATURES.poissonTrees).toBe(true);
     expect(treeParams(document, GRID).poisson).toBe(true);
   });

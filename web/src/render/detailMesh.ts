@@ -69,6 +69,7 @@ import {
   randS8,
 } from './detail';
 import { valleyTerm, type ValleyInputs } from './leafFields';
+import { TerrainSurface, steepKickScale, type SurfaceParams } from './terrainSurface';
 import type { TerrainGrid } from '@/scene/terrain';
 
 /**
@@ -328,6 +329,17 @@ export interface DetailMeshInputs {
    */
   smoothShading?: boolean;
   /**
+   * Enhanced only (`smoothTerrain`, the scene's `surface_smoothness`): the
+   * sub-cell surface is the monotone bicubic of `terrainSurface.ts` instead of
+   * linear. A split's new vertex sits on that surface at its (jittered)
+   * position plus the mean of its parents' accumulated kicks plus its own
+   * kick, damped on steep faces; a jittered grid corner re-samples the surface
+   * (the jitter is tangential). Implies `smoothShading`, whose normals then
+   * take the analytic surface gradient plus the displaced detail's averaged
+   * gradient. Omitted/null = the Classic linear midpoints, byte for byte.
+   */
+  surface?: SurfaceParams | null;
+  /**
    * The zone picker's inputs, for the canonical per-slot elevation table
    * (, `zoneElevationTable`). Omitted falls back to the real
    * elevation for every corner.
@@ -413,6 +425,7 @@ export const DETAIL_MESH_KEY_RULES: {
   irregularity: 'value',
   smoothNoise: 'value',
   smoothShading: 'value',
+  surface: 'value',
   zoneLines: 'value',
   valley: 'value',
   camera: 'value',
@@ -546,7 +559,13 @@ const CORNER_VALLEY = 9;
 const CORNER_DIST = 10;
 const CORNER_SHADOW = 11;
 const CORNER_NOISE = 12;
-const CORNER_STRIDE = 13;
+/**
+ * The vertex's accumulated subdivision displacement above the smooth surface
+ * (`surface` builds only): 0 at a grid corner, the mean of the parents' plus
+ * the split's own kick at a midpoint or centre.
+ */
+const CORNER_DETAIL = 13;
+const CORNER_STRIDE = 14;
 
 /**
  * A quad corner, stored as a `CORNER_STRIDE`-slot record in a `Float64Array`
@@ -673,8 +692,21 @@ class VertexSink {
  * normal is already in the layout (slots 6..8, flat across its three
  * vertices), so the accumulation is six adds per triangle and the result
  * survives the sink's reuse (the output is its own array).
+ *
+ * With a smooth `surface` (Enhanced `smoothTerrain`) the normal is the
+ * surface's **analytic** gradient at the vertex plus the averaged gradient of
+ * the displacement above it (`z − S(x, y)`, the kicks and the waves) over the
+ * incident triangles: the base shape shades as a smooth curve at any leaf
+ * size, and the subdivision relief keeps its own shading on top.
  */
-export function smoothVertexNormals(vertices: Float32Array, count: number): Float32Array {
+export function smoothVertexNormals(
+  vertices: Float32Array,
+  count: number,
+  surface: TerrainSurface | null = null,
+  dx = 1,
+  dy = 1,
+): Float32Array {
+  if (surface) return surfaceVertexNormals(vertices, count, surface, dx, dy);
   const out = new Float32Array(count * 3);
   if (count === 0) return out;
   // f32(x/y) bits as exact group keys, nested so each lookup is two number-keyed
@@ -740,6 +772,96 @@ export function smoothVertexNormals(vertices: Float32Array, count: number): Floa
       out[v * 3 + 1] = ny / length;
       out[v * 3 + 2] = nz / length;
     }
+  }
+  return out;
+}
+
+/** `smoothVertexNormals` over a smooth surface: analytic base + detail. */
+function surfaceVertexNormals(
+  vertices: Float32Array,
+  count: number,
+  surface: TerrainSurface,
+  dx: number,
+  dy: number,
+): Float32Array {
+  const out = new Float32Array(count * 3);
+  if (count === 0) return out;
+  const scratch = new ArrayBuffer(4);
+  const scratchF32 = new Float32Array(scratch);
+  const scratchU32 = new Uint32Array(scratch);
+  const bits = (value: number): number => {
+    scratchF32[0] = value;
+    return scratchU32[0]!;
+  };
+  // Per group: [S, ∂S/∂x, ∂S/∂y, Σ∂D/∂x, Σ∂D/∂y, n] (world units).
+  const ROW = 6;
+  const groups = new Map<number, Map<number, number>>();
+  const owner = new Int32Array(count);
+  const sample = new Float64Array(3);
+  let accCount = 0;
+  let acc = new Float64Array(64 * ROW);
+  for (let v = 0; v < count; v += 1) {
+    const at = v * DETAIL_VERTEX_FLOATS;
+    const x = vertices[at]!;
+    const y = vertices[at + 1]!;
+    const xb = bits(x);
+    const yb = bits(y);
+    let byX = groups.get(xb);
+    if (byX === undefined) {
+      byX = new Map();
+      groups.set(xb, byX);
+    }
+    let group = byX.get(yb);
+    if (group === undefined) {
+      if ((accCount + 1) * ROW > acc.length) {
+        const next = new Float64Array(acc.length * 2);
+        next.set(acc);
+        acc = next;
+      }
+      group = accCount * ROW;
+      byX.set(yb, group);
+      accCount += 1;
+      surface.sample(x / dx, y / dy, sample);
+      acc[group] = sample[0]!;
+      acc[group + 1] = sample[1]! / dx;
+      acc[group + 2] = sample[2]! / dy;
+    }
+    owner[v] = group;
+  }
+  // Each triangle's displacement plane, added to its three corners' groups.
+  for (let v = 0; v < count; v += 3) {
+    const a = v * DETAIL_VERTEX_FLOATS;
+    const b = a + DETAIL_VERTEX_FLOATS;
+    const c = b + DETAIL_VERTEX_FLOATS;
+    const ga = owner[v]!;
+    const gb = owner[v + 1]!;
+    const gc = owner[v + 2]!;
+    const e1x = vertices[b]! - vertices[a]!;
+    const e1y = vertices[b + 1]! - vertices[a + 1]!;
+    const e2x = vertices[c]! - vertices[a]!;
+    const e2y = vertices[c + 1]! - vertices[a + 1]!;
+    const det = e1x * e2y - e2x * e1y;
+    if (!(Math.abs(det) > 1e-12)) continue;
+    const da = vertices[a + 2]! - acc[ga]!;
+    const e1d = vertices[b + 2]! - acc[gb]! - da;
+    const e2d = vertices[c + 2]! - acc[gc]! - da;
+    const gx = (e1d * e2y - e2d * e1y) / det;
+    const gy = (e2d * e1x - e1d * e2x) / det;
+    for (const g of [ga, gb, gc]) {
+      acc[g + 3] = acc[g + 3]! + gx;
+      acc[g + 4] = acc[g + 4]! + gy;
+      acc[g + 5] = acc[g + 5]! + 1;
+    }
+  }
+  for (let v = 0; v < count; v += 1) {
+    const g = owner[v]!;
+    const n = acc[g + 5]!;
+    const gx = acc[g + 1]! + (n > 0 ? acc[g + 3]! / n : 0);
+    const gy = acc[g + 2]! + (n > 0 ? acc[g + 4]! / n : 0);
+    const length = Math.hypot(gx, gy, 1);
+    out[v * 3] = -gx / length;
+    out[v * 3 + 1] = -gy / length;
+    out[v * 3 + 2] = 1 / length;
   }
   return out;
 }
@@ -865,6 +987,15 @@ export class DetailQuadtree {
   private readonly maxGain: number;
   /** The largest grid-corner jitter (`candidateCell`'s lattice pad). */
   private readonly jitterPad: number;
+  /**
+   * Whether the build emits per-vertex smooth normals: the scene's
+   * `smoothShading`, implied by the smooth surface.
+   */
+  readonly smoothShading: boolean;
+  /** The smooth sub-cell surface (Enhanced `smoothTerrain`), or null for linear. */
+  private readonly surface: TerrainSurface | null;
+  /** `surface.sample`'s output: `[h, ∂h/∂gx, ∂h/∂gy]` (reused). */
+  private readonly surfaceOut = new Float64Array(3);
 
   constructor(inputs: DetailMeshInputs, initialVertices: number) {
     this.grid = inputs.grid;
@@ -941,7 +1072,35 @@ export class DetailQuadtree {
       ? (128 / 750) * Math.max(this.dx, this.dy) * maxRoughness
       : 0;
 
+    this.surface = inputs.surface
+      ? new TerrainSurface(this.grid, this.verticalScale, inputs.surface)
+      : null;
+    this.smoothShading = inputs.smoothShading === true || this.surface !== null;
+
     this.sink = new VertexSink(initialVertices);
+  }
+
+  /**
+   * The smooth surface's height at world `(x, y)`, with its world-space
+   * gradient left in `surfaceOut[1..2]` (m/m). Only called with a surface.
+   */
+  private surfaceAt(x: number, y: number): number {
+    const out = this.surfaceOut;
+    this.surface!.sample(x / this.dx, y / this.dy, out);
+    out[1] = out[1]! / this.dx;
+    out[2] = out[2]! / this.dy;
+    return out[0]!;
+  }
+
+  /** The smooth normals of `count` emitted vertices (see `smoothVertexNormals`). */
+  smoothNormals(vertices: Float32Array, count: number): Float32Array {
+    return smoothVertexNormals(vertices, count, this.surface, this.dx, this.dy);
+  }
+
+  /** The steep-face factor of a kick at the last `surfaceAt` point. */
+  private steepScale(): number {
+    const out = this.surfaceOut;
+    return steepKickScale(out[1]!, out[2]!, this.surface!.steep);
   }
 
   /**
@@ -962,14 +1121,28 @@ export class DetailQuadtree {
     const z3 = (data[bottom + 1]! ?? 0) * scale;
     const pad = this.padding;
     const jitterPad = this.jitterPad;
+    let zMin = Math.min(z0, z1, z2, z3);
+    let zMax = Math.max(z0, z1, z2, z3);
+    if (this.surface && this.horizontalDeformation) {
+      // A jittered corner re-samples the surface inside a neighbouring cell,
+      // which stays within that cell's corners: bound by the 4×4 block.
+      const surface = this.surface;
+      for (let r = row - 1; r <= row + 2; r += 1) {
+        for (let c = col - 1; c <= col + 2; c += 1) {
+          const z = surface.heightAt(c, r);
+          if (z < zMin) zMin = z;
+          if (z > zMax) zMax = z;
+        }
+      }
+    }
     return boxInFrustum(
       this.planes,
       col * this.dx - pad - jitterPad,
       row * this.dy - pad - jitterPad,
-      Math.min(z0, z1, z2, z3) - 8,
+      zMin - 8,
       (col + 1) * this.dx + pad + jitterPad,
       (row + 1) * this.dy + pad + jitterPad,
-      Math.max(z0, z1, z2, z3) + 8,
+      zMax + 8,
     );
   }
 
@@ -1135,7 +1308,7 @@ export class DetailQuadtree {
    */
   private gridCorner(col: number, row: number): number {
     const index = row * this.stride + col;
-    const elevation = (this.grid.data[index] ?? 0) * this.verticalScale;
+    let elevation = (this.grid.data[index] ?? 0) * this.verticalScale;
     const slot = this.colorMap ? (this.colorMap[index] ?? 0) : 0;
     const hash = cornerHash(col, row);
     let x = col * this.dx;
@@ -1145,6 +1318,11 @@ export class DetailQuadtree {
       const rough = this.roughOf(slot);
       x += jitterDraw(hash / 1.029384756, this.dx) * rough || 0;
       y += jitterDraw(hash / 6.574839201, this.dy) * rough || 0;
+      // Smooth terrain: the jitter is tangential, the corner stays on the
+      // surface (an un-jittered corner is the grid sample exactly).
+      if (this.surface && (x !== col * this.dx || y !== row * this.dy)) {
+        elevation = this.surfaceAt(x, y);
+      }
     }
     const corner = this.corners.alloc();
     const data = this.corners.data;
@@ -1162,6 +1340,7 @@ export class DetailQuadtree {
     data[o + CORNER_SLOT] = slot;
     data[o + CORNER_HASH] = hash;
     data[o + CORNER_NOISE] = this.smoothNoise ? this.pointNoise(col, row) : 0;
+    data[o + CORNER_DETAIL] = 0;
     data[o + CORNER_DIST] = Math.hypot(x - this.cx, y - this.cy, elevation - this.cz);
     data[o + CORNER_SHADOW] = this.shadowMagnitudeAt(col, row);
     data[o + CORNER_VALLEY] = this.valley
@@ -1223,8 +1402,19 @@ export class DetailQuadtree {
       : truncDiv(data[ao + CORNER_CODE]! + data[bo + CORNER_CODE]!, 2) + truncDiv(dither, 4);
     const x = mx + jitterX;
     const y = my + jitterY;
-    const z =
-      (data[ao + CORNER_Z]! + data[bo + CORNER_Z]!) / 2 + (code < SHORE_CODE ? kick / 2 : kick);
+    let z: number;
+    let detail = 0;
+    if (this.surface) {
+      // Smooth terrain: the surface at the (jittered) position, plus the
+      // parents' mean displacement and this split's kick, damped on steep faces.
+      const base = this.surfaceAt(x, y);
+      detail =
+        (data[ao + CORNER_DETAIL]! + data[bo + CORNER_DETAIL]!) / 2 +
+        (code < SHORE_CODE ? kick / 2 : kick) * this.steepScale();
+      z = base + detail;
+    } else {
+      z = (data[ao + CORNER_Z]! + data[bo + CORNER_Z]!) / 2 + (code < SHORE_CODE ? kick / 2 : kick);
+    }
     const corner = this.corners.alloc();
     const out = this.corners.data;
     const o = corner * CORNER_STRIDE;
@@ -1241,6 +1431,7 @@ export class DetailQuadtree {
     // The per-grid-point irregularity is a smooth field: a midpoint carries the
     // mean of its two corners, so a split never introduces a new noise step.
     out[o + CORNER_NOISE] = (data[ao + CORNER_NOISE]! + data[bo + CORNER_NOISE]!) / 2;
+    out[o + CORNER_DETAIL] = detail;
     // The slot is read only to average a roughness attribute, so it may keep a
     // stale value when the build has no per-slot table (amp is 1 then).
     if (this.slotRoughness) out[o + CORNER_SLOT] = data[ao + CORNER_SLOT]!;
@@ -1315,13 +1506,27 @@ export class DetailQuadtree {
         data[blo + CORNER_Y]! +
         data[bro + CORNER_Y]!) /
       4;
-    const z =
-      (data[tlo + CORNER_Z]! +
-        data[tro + CORNER_Z]! +
-        data[blo + CORNER_Z]! +
-        data[bro + CORNER_Z]!) /
-        4 +
-      (code < SHORE_CODE ? kick / 2 : kick);
+    let z: number;
+    let detail = 0;
+    if (this.surface) {
+      const base = this.surfaceAt(x, y);
+      detail =
+        (data[tlo + CORNER_DETAIL]! +
+          data[tro + CORNER_DETAIL]! +
+          data[blo + CORNER_DETAIL]! +
+          data[bro + CORNER_DETAIL]!) /
+          4 +
+        (code < SHORE_CODE ? kick / 2 : kick) * this.steepScale();
+      z = base + detail;
+    } else {
+      z =
+        (data[tlo + CORNER_Z]! +
+          data[tro + CORNER_Z]! +
+          data[blo + CORNER_Z]! +
+          data[bro + CORNER_Z]!) /
+          4 +
+        (code < SHORE_CODE ? kick / 2 : kick);
+    }
     const corner = this.corners.alloc();
     const out = this.corners.data;
     const o = corner * CORNER_STRIDE;
@@ -1346,6 +1551,7 @@ export class DetailQuadtree {
         data[blo + CORNER_NOISE]! +
         data[bro + CORNER_NOISE]!) /
       4;
+    out[o + CORNER_DETAIL] = detail;
     // See `midpoint`: no per-slot table means the slot is never read again.
     if (this.slotRoughness) out[o + CORNER_SLOT] = data[tlo + CORNER_SLOT]!;
     out[o + CORNER_HASH] = seed;
@@ -1967,8 +2173,8 @@ export function buildDetailMesh(inputs: DetailMeshInputs): DetailMesh {
     maxBytes: budget * 3 * DETAIL_VERTEX_BYTES,
     floorTriangles,
     truncated: tree.truncated,
-    ...(inputs.smoothShading
-      ? { smoothNormals: smoothVertexNormals(vertices, tree.sink.length) }
+    ...(tree.smoothShading
+      ? { smoothNormals: tree.smoothNormals(vertices, tree.sink.length) }
       : {}),
   };
 }
@@ -2020,8 +2226,8 @@ export function buildDetailMeshes(
       count: tree.sink.length,
       maxBytes,
       floorTriangles,
-      ...(inputs.smoothShading
-        ? { smoothNormals: smoothVertexNormals(vertices, tree.sink.length) }
+      ...(tree.smoothShading
+        ? { smoothNormals: tree.smoothNormals(vertices, tree.sink.length) }
         : {}),
     });
     tree.sink.reset();

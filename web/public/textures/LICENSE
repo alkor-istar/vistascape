@@ -7,6 +7,12 @@ asset collection.
 These textures are distributed under the same licence as VistaScape: the GNU General Public
 License, version 3 only (`GPL-3.0-only`). See the repository's `LICENSE` and `NOTICE` files.
 
+The grayscale relief maps under `Ground/height/` are derived works of the ground maps of the
+same name in `Ground/`: each is the luminance of that map's original artwork, resampled,
+blurred and contrast-stretched by `web/scripts/optimize-textures.py` (`--normals`). They add no
+third-party content and carry the same licence (`GPL-3.0-only`) and provenance as the map they
+come from.
+
 Some files may carry additional attribution in their filename, sidecar metadata or the
 project's documentation. Please keep that attribution when redistributing the textures, and
 record the author and source for any new image added here.

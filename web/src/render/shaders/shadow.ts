@@ -20,6 +20,170 @@
  */
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
 import { BILLBOARD_MIP_GLSL, TEXTURE_CLASS_SAMPLE_GLSL } from './billboard';
+import { TREE_WIND_GLSL } from '../treeWind';
+import { SURFACE_GLSL } from './surface';
+
+/**
+ * Enhanced `cascadedShadows` (plan section 5c): the lookup over 2–4 cascades
+ * stored as layers of ONE depth array on the single map's unit (`uShadowMap`
+ * is a `sampler2DArray` here, read raw: no comparison mode, so the PCSS
+ * blocker search sees depths). `render/shadow.ts` fits the cascades.
+ *
+ * - Selection: the first cascade whose light square holds the point; inside
+ *   the last `uCascadeParams.w` of its uv edge it blends into the next one,
+ *   or (no next cascade) fades out — `shadowCoverage` reports that fade, so
+ *   the terrain hands over to its far-field (horizon-map) shadow there.
+ * - PCSS: 8 blocker-search taps, then `uCascadeParams.z` filter taps (16 in
+ *   the preview, 32 in a final render) on a Vogel disc whose radius is the
+ *   penumbra `gap · tan(sun radius · softness)` in texels (≥ 1, ≤ 16). The
+ *   disc turns per world position (stable across tiles and frames).
+ * - Acne: the single map's normal offset and receiver-plane slope, per cascade.
+ */
+const CASCADE_SAMPLE_GLSL = `
+precision highp sampler2DArray;
+
+uniform sampler2DArray uShadowMap;
+// World → light clip, per cascade.
+uniform mat4 uCascadeViewProj[4];
+// x: half the square's side (m), y: half the depth range (m), z: one texel
+// (m), w: the constant depth bias (normalised).
+uniform vec4 uCascadeFit[4];
+// x: cascade count, y: tan(sun radius × softness), z: filter taps,
+// w: the blend band (uv).
+uniform vec4 uCascadeParams;
+// One shadow texel in uv units.
+uniform vec2 uShadowTexel;
+
+const float CASCADE_MAX_PENUMBRA = 16.0;
+const float SHADOW_GOLDEN_ANGLE = 2.39996323;
+
+// The point's uv distance to cascade i's square edge (<= 0 outside).
+float cascadeEdge(int i, vec3 world) {
+  vec4 light = uCascadeViewProj[i] * vec4(world, 1.0);
+  vec2 e = 0.5 - abs(light.xy * 0.5);
+  return min(e.x, e.y);
+}
+
+// A per-position disc rotation in [0, 1) (interleaved gradient noise on a
+// 25 cm lattice), so a tiled render and the next frame see the same taps.
+float shadowNoise(vec3 world) {
+  vec2 c = mod(floor(world.xy * 4.0), 4096.0);
+  return fract(52.9829189 * fract(dot(c, vec2(0.06711056, 0.00583715))));
+}
+
+float cascadeVisibility(int i, vec3 world, vec3 n, float ndl) {
+  vec4 fit = uCascadeFit[i];
+  mat4 m = uCascadeViewProj[i];
+  vec3 p = world + n * (1.25 * fit.z * (1.0 - ndl));
+  vec4 light = m * vec4(p, 1.0);
+  vec2 uv = light.xy * 0.5 + 0.5;
+  float depth = light.z * 0.5 + 0.5 - fit.w;
+  if (depth <= 0.0 || depth >= 1.0) return 1.0;
+  vec3 ln = (m * vec4(n, 0.0)).xyz;
+  float nz = ln.z * fit.y;
+  if (nz > -0.15) nz = -0.15;
+  vec2 slope = clamp(-ln.xy * fit.x / nz, vec2(-6.0), vec2(6.0)) * (fit.z / (2.0 * fit.y));
+  float layer = float(i);
+  float metres = 2.0 * fit.y;
+  float tanSun = uCascadeParams.y;
+  float a = 6.2831853 * shadowNoise(world);
+  vec2 start = vec2(cos(a), sin(a));
+  mat2 turn = mat2(cos(SHADOW_GOLDEN_ANGLE), sin(SHADOW_GOLDEN_ANGLE),
+                   -sin(SHADOW_GOLDEN_ANGLE), cos(SHADOW_GOLDEN_ANGLE));
+  // Blocker search over the widest penumbra a caster at the light's near
+  // plane could throw here.
+  float search = clamp(tanSun * depth * metres / fit.z, 1.0, CASCADE_MAX_PENUMBRA);
+  float blockers = 0.0;
+  float blockerDepth = 0.0;
+  vec2 d = start;
+  for (int k = 0; k < 8; k += 1) {
+    vec2 o = d * (search * sqrt((float(k) + 0.5) / 8.0));
+    float z = textureLod(uShadowMap, vec3(uv + o * uShadowTexel, layer), 0.0).r;
+    if (z < depth + dot(slope, o)) {
+      blockers += 1.0;
+      blockerDepth += z;
+    }
+    d = turn * d;
+  }
+  if (blockers == 0.0) return 1.0;
+  float gap = max(depth - blockerDepth / blockers, 0.0) * metres;
+  float radius = clamp(gap * tanSun / fit.z, 1.0, CASCADE_MAX_PENUMBRA);
+  int taps = int(uCascadeParams.z);
+  float lit = 0.0;
+  d = start;
+  for (int k = 0; k < 32; k += 1) {
+    if (k >= taps) break;
+    vec2 o = d * (radius * sqrt((float(k) + 0.5) / float(taps)));
+    float z = textureLod(uShadowMap, vec3(uv + o * uShadowTexel, layer), 0.0).r;
+    lit += step(depth + dot(slope, o), z);
+    d = turn * d;
+  }
+  return lit / float(taps);
+}
+
+// How much of the point the cascades cover: 1 inside, falling to 0 across
+// the blend band at the outermost edge (the far field takes over there).
+float shadowCoverage(vec3 world) {
+  float cover = 0.0;
+  int count = int(uCascadeParams.x);
+  for (int i = 0; i < 4; i += 1) {
+    if (i >= count) break;
+    cover = max(cover, smoothstep(0.0, uCascadeParams.w, cascadeEdge(i, world)));
+  }
+  return cover;
+}
+
+float shadowVisibility(vec3 world, vec3 normal) {
+  float n2 = dot(normal, normal);
+  float s2 = dot(uSunDir.xyz, uSunDir.xyz);
+  vec3 n = vec3(0.0, 0.0, 1.0);
+  float ndl = 1.0;
+  if (n2 > 1e-12 && s2 > 1e-12) {
+    n = normal * inversesqrt(n2);
+    ndl = clamp(dot(n, uSunDir.xyz * inversesqrt(s2)), 0.0, 1.0);
+  }
+  int count = int(uCascadeParams.x);
+  float band = uCascadeParams.w;
+  for (int i = 0; i < 4; i += 1) {
+    if (i >= count) break;
+    float e = cascadeEdge(i, world);
+    if (e <= 0.0) continue;
+    float v = cascadeVisibility(i, world, n, ndl);
+    if (e >= band) return v;
+    if (i + 1 < count && cascadeEdge(i + 1, world) > 0.0) {
+      return mix(cascadeVisibility(i + 1, world, n, ndl), v, e / band);
+    }
+    return mix(1.0, v, smoothstep(0.0, band, e));
+  }
+  return 1.0;
+}
+`;
+
+/**
+ * The terrain's far-field sun shadow (Enhanced `cascadedShadows` with the
+ * `uTerrainAux` horizon bake): past the last cascade the sun is behind
+ * terrain when its elevation sine is below the baked horizon sine towards
+ * its azimuth (layers 2–3, eight directions CCW from east, interpolated).
+ * `uHorizonSun` = (shadow-map sun, half-width of the soft edge in sine
+ * units); w = 0 while no horizon layers are bound, which leaves the result 1.
+ * Embedded after the `TERRAIN_AUX` helpers (needs `auxChannel`).
+ */
+export const HORIZON_SHADOW_GLSL = `
+#if SHADOW_MAPS && CASCADED_SHADOWS && TERRAIN_AUX
+uniform vec4 uHorizonSun;
+float horizonSunVisibility(vec2 g) {
+  vec3 s = uHorizonSun.xyz;
+  if (uHorizonSun.w <= 0.0 || dot(s.xy, s.xy) < 1e-10) return 1.0;
+  float k = atan(s.y, s.x) * 1.27323954;
+  if (k < 0.0) k += 8.0;
+  int k0 = int(floor(k)) & 7;
+  int k1 = (k0 + 1) & 7;
+  float h = mix(auxChannel(g, 2 + (k0 >> 2), k0 & 3), auxChannel(g, 2 + (k1 >> 2), k1 & 3),
+                fract(k));
+  return smoothstep(h - uHorizonSun.w, h + uHorizonSun.w, s.z);
+}
+#endif
+`;
 
 /**
  * The lit shaders' shadow lookup, embedded once per fragment shader.
@@ -31,6 +195,9 @@ import { BILLBOARD_MIP_GLSL, TEXTURE_CLASS_SAMPLE_GLSL } from './billboard';
  */
 export const SHADOW_SAMPLE_GLSL = `
 #if SHADOW_MAPS
+#if CASCADED_SHADOWS
+${CASCADE_SAMPLE_GLSL}
+#else
 precision highp sampler2DShadow;
 
 uniform sampler2DShadow uShadowMap;
@@ -106,6 +273,7 @@ float shadowVisibility(vec3 world, vec3 normal) {
   }
   return mix(1.0, sum * (1.0 / 9.0), fade);
 }
+#endif
 #else
 // Classic, or the flag off: the direct term is unattenuated and this variant
 // has no shadow sampler.
@@ -177,12 +345,27 @@ float heightSample(vec2 g) {
   return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
 }
 
+#if SMOOTH_TERRAIN
+// The caster is the lit pass's smooth surface (surface.ts), without the
+// waves: the receiver (the terrain fragment's vShadowZ) drops them too.
+float waveAt(ivec2 c) {
+  return 0.0;
+}
+${SURFACE_GLSL}
+#endif
+
 void main() {
   vec2 g = min(aGrid.xy + uChunkOrigin, uGridMax);
+#if SMOOTH_TERRAIN
+  // TERRAIN_VERTEX's height: the bicubic surface, bilinear on the low tier.
+  float h = uSurface.w > 0.5 ? heightSample(g) * uHeightScale : surfaceSample(g).x;
+#else
+  float h = heightSample(g) * uHeightScale;
+#endif
   vec3 world = vec3(
     g.x * uGridParams.x,
     g.y * uGridParams.y,
-    heightSample(g) * uHeightScale
+    h
   );
   gl_Position = uLightViewProj * vec4(world, 1.0);
 }
@@ -224,6 +407,9 @@ flat out float vSlot;
 flat out float vMip;
 
 ${BILLBOARD_MIP_GLSL}
+#if TREE_WIND
+${TREE_WIND_GLSL}
+#endif
 
 void main() {
   vec3 local = aLocal;
@@ -243,6 +429,10 @@ void main() {
     if (!(delta.x < delta.y)) local = local.yxz;
   }
   vec3 world = aPos + local * aScale;
+#if TREE_WIND
+  // The lit pass's wind sway, so the shadow follows the crown.
+  world += treeWindOffset(aPos, local.z * aScale, aScale * uTreeSize);
+#endif
   gl_Position = uLightViewProj * vec4(world, 1.0);
 }
 `;

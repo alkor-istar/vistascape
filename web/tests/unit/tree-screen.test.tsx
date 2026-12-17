@@ -14,6 +14,7 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { MaterialsPanel } from '@/screens/materials/MaterialEditor';
 import { TreeScreen } from '@/screens/TreeScreen';
 import { rescaleToMean, toggleSpecies } from '@/screens/trees/treeTypes';
 import { createDefaultDocument } from '@/scene/document';
@@ -279,10 +280,16 @@ describe('Tree screen', () => {
 
   it('opens the colour editor on its tree page', async () => {
     const user = userEvent.setup();
-    renderWithTheme(<TreeScreen />);
+    renderWithTheme(
+      <>
+        <TreeScreen />
+        <MaterialsPanel />
+      </>,
+    );
     await user.click(screen.getByRole('button', { name: 'Tree colours…' }));
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByRole('button', { name: 'Trees' })).toBeInTheDocument();
-    expect(within(dialog).getByText('tree1_palm')).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: 'Materials' });
+    expect(
+      await within(dialog).findByRole('option', { name: /^tree1_palm \(#/ }),
+    ).toBeInTheDocument();
   });
 });

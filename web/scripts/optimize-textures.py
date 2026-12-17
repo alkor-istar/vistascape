@@ -5,11 +5,24 @@ Reads the source artwork from ``textures/`` at the repository root and writes
 browser-ready files under ``web/public/textures/``. Opaque images become JPEG;
 images with an alpha channel become WebP so transparency survives.
 
+Ground maps also get a derived **relief map** (the Enhanced material
+splatting's height and normal source): a grayscale height proxy computed from
+the source art's luminance, written as ``Ground/height/<name>.webp`` at half the
+bundled map's resolution and recorded in the manifest entry's ``relief`` field.
+The renderer upsamples it to the map's size and derives the tangent-space
+normal from it at load (``render/textureRelief.ts``), so no normal map is
+shipped: it would be a pure function of the height, at several times the size.
+
 Usage (from ``web/`` or the repo root):
 
     python3 web/scripts/optimize-textures.py
+    python3 web/scripts/optimize-textures.py --normals
     python3 web/scripts/optimize-textures.py --check
     python3 web/scripts/optimize-textures.py --stale
+
+``--normals`` rebuilds only the relief maps and the manifest's ``relief``
+fields, leaving the albedo files untouched. ``--source DIR`` reads the source
+artwork from another directory.
 """
 from __future__ import annotations
 
@@ -18,7 +31,7 @@ import json
 import sys
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageFilter, ImageOps
 
 WEB = Path(__file__).resolve().parent.parent
 REPO = WEB.parent
@@ -41,6 +54,16 @@ DEFAULT_MAX_WIDTH = 512
 GROUPS = ("BackGr", "ForeGr", "Ground", "House", "Sky", "Tree", "Water")
 WEBP_QUALITY = 82
 JPEG_QUALITY = 85
+# Relief maps: the groups that get one, their resolution against the bundled
+# map (a relief proxy is low-frequency, and half resolution keeps the bundle
+# small), the blur that removes per-texel colour noise from the height, and the
+# share of the luminance histogram clipped at each end before the stretch.
+RELIEF_GROUPS = ("Ground",)
+RELIEF_DIR = "height"
+RELIEF_SCALE = 2
+RELIEF_BLUR = 0.75
+RELIEF_CUTOFF = 1
+RELIEF_QUALITY = 85
 
 
 def has_alpha(image: Image.Image) -> bool:
@@ -68,6 +91,48 @@ def convert(path: Path) -> tuple[Path, int, int, bool]:
     return target, image.width, image.height, transparent
 
 
+def relief_target(group: str, stem: str) -> Path:
+    return OUT / group / RELIEF_DIR / f"{stem}.webp"
+
+
+def relief_size(width: int, height: int) -> tuple[int, int]:
+    return max(1, -(-width // RELIEF_SCALE)), max(1, -(-height // RELIEF_SCALE))
+
+
+def wrap_tiled(image: Image.Image) -> Image.Image:
+    """The image tiled 3 × 3, so filters see the wrapped neighbours at the edges."""
+    tiled = Image.new(image.mode, (image.width * 3, image.height * 3))
+    for ty in range(3):
+        for tx in range(3):
+            tiled.paste(image, (tx * image.width, ty * image.height))
+    return tiled
+
+
+def make_relief(path: Path, width: int, height: int) -> tuple[Path, int, int]:
+    """Write the relief (height) map of one source image for a bundled map of `width`×`height`.
+
+    Luminance of the full-resolution source, resampled to the relief size and
+    lightly blurred with wrap-around (the maps tile), then stretched to the full
+    0..255 range with 1 % clipped at each end.
+    """
+    rw, rh = relief_size(width, height)
+    with Image.open(path) as source:
+        luminance = source.convert("RGB").convert("L")
+    tiled = wrap_tiled(luminance).resize((rw * 3, rh * 3), Image.LANCZOS)
+    tiled = tiled.filter(ImageFilter.GaussianBlur(RELIEF_BLUR))
+    relief = tiled.crop((rw, rh, rw * 2, rh * 2))
+    relief = ImageOps.autocontrast(relief, cutoff=RELIEF_CUTOFF)
+    target = relief_target(path.parent.name, path.stem)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    relief.convert("RGB").save(target, "WEBP", quality=RELIEF_QUALITY, method=6)
+    return target, rw, rh
+
+
+def relief_entry(path: Path, width: int, height: int) -> dict[str, object]:
+    target, rw, rh = make_relief(path, width, height)
+    return {"file": target.relative_to(OUT).as_posix(), "width": rw, "height": rh}
+
+
 def build() -> list[dict[str, object]]:
     entries: list[dict[str, object]] = []
     for group in GROUPS:
@@ -78,17 +143,32 @@ def build() -> list[dict[str, object]]:
             if path.suffix.lower() != ".png":
                 continue
             target, width, height, transparent = convert(path)
-            entries.append(
-                {
-                    "group": group,
-                    "name": path.stem,
-                    "file": target.relative_to(OUT).as_posix(),
-                    "width": width,
-                    "height": height,
-                    "alpha": transparent,
-                }
-            )
+            entry: dict[str, object] = {
+                "group": group,
+                "name": path.stem,
+                "file": target.relative_to(OUT).as_posix(),
+                "width": width,
+                "height": height,
+                "alpha": transparent,
+            }
+            if group in RELIEF_GROUPS:
+                entry["relief"] = relief_entry(path, width, height)
+            entries.append(entry)
     entries.sort(key=lambda item: (str(item["group"]), str(item["name"]).lower()))
+    return entries
+
+
+def build_reliefs() -> list[dict[str, object]]:
+    """`--normals`: redo the relief maps of the bundled maps, leaving the maps themselves alone."""
+    entries: list[dict[str, object]] = json.loads(MANIFEST.read_text())
+    for entry in entries:
+        group = str(entry["group"])
+        if group not in RELIEF_GROUPS:
+            continue
+        path = SOURCE / group / f"{entry['name']}.png"
+        if not path.exists():
+            raise SystemExit(f"missing source artwork for {entry['file']}: {path}")
+        entry["relief"] = relief_entry(path, int(entry["width"]), int(entry["height"]))
     return entries
 
 
@@ -107,7 +187,25 @@ def check_outputs() -> int:
             if image.size != (entry["width"], entry["height"]):
                 print(f"size mismatch: {path} {image.size} != {(entry['width'], entry['height'])}", file=sys.stderr)
                 return 1
+        relief = entry.get("relief")
+        if relief is not None:
+            relief_path = OUT / str(relief["file"])
+            expected = relief_size(int(entry["width"]), int(entry["height"]))
+            if (relief["width"], relief["height"]) != expected:
+                print(f"relief size mismatch: {relief_path} != {expected}", file=sys.stderr)
+                return 1
+            if not relief_path.exists():
+                print(f"missing relief map: {relief_path}", file=sys.stderr)
+                return 1
+            with Image.open(relief_path) as image:
+                if image.size != expected:
+                    print(f"relief size mismatch: {relief_path} {image.size} != {expected}", file=sys.stderr)
+                    return 1
+        elif entry["group"] in RELIEF_GROUPS:
+            print(f"missing relief entry: {entry['file']}", file=sys.stderr)
+            return 1
     listed = {str(entry["file"]) for entry in entries}
+    listed |= {str(entry["relief"]["file"]) for entry in entries if entry.get("relief")}
     actual = {
         path.relative_to(OUT).as_posix()
         for path in OUT.rglob("*")
@@ -133,6 +231,8 @@ def generated_files() -> set[str]:
             with Image.open(path) as image:
                 ext = "webp" if has_alpha(image) else "jpg"
             files.add(f"{group}/{path.stem}.{ext}")
+            if group in RELIEF_GROUPS:
+                files.add(f"{group}/{RELIEF_DIR}/{path.stem}.webp")
     return files
 
 
@@ -183,7 +283,16 @@ def main() -> int:
         action="store_true",
         help="print bundled files and manifest entries whose source artwork is gone",
     )
+    parser.add_argument(
+        "--normals",
+        action="store_true",
+        help="rebuild only the relief (height/normal source) maps and the manifest's relief fields",
+    )
+    parser.add_argument("--source", type=Path, help="read the source artwork from this directory")
     args = parser.parse_args()
+    if args.source is not None:
+        global SOURCE
+        SOURCE = args.source.resolve()
 
     if args.stale:
         return stale_report()
@@ -204,10 +313,14 @@ def main() -> int:
         print(f"missing source library: {SOURCE}", file=sys.stderr)
         return 1
 
-    entries = build()
+    entries = build_reliefs() if args.normals else build()
     MANIFEST.write_text(json.dumps(entries, indent=1) + "\n")
     total = sum((OUT / str(item["file"])).stat().st_size for item in entries)
-    print(f"wrote {len(entries)} textures, {total / 1e6:.1f} MB, manifest {MANIFEST}")
+    relief = sum((OUT / str(item["relief"]["file"])).stat().st_size for item in entries if item.get("relief"))
+    print(
+        f"wrote {len(entries)} textures, {total / 1e6:.1f} MB "
+        f"(+{relief / 1e6:.1f} MB relief maps), manifest {MANIFEST}"
+    )
     return 0
 
 

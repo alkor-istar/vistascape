@@ -24,6 +24,27 @@
  * unit is its GeoKey `VerticalUnits` (or the horizontal unit when absent).
  */
 
+import { GEOKEY, parseGeoKeyDirectory, resolveCrs, utmToLatLon } from '@/io/geoKeys';
+import { metresPerDegree } from '@/scene/geo';
+
+/**
+ * Where a raster lies on Earth: WGS84 degrees at the centre of its extent.
+ * The importers fill it; `documentFromHeight` turns it into `document.geo`.
+ */
+export interface ImportGeo {
+  lat: number;
+  lon: number;
+  crs: string;
+  source: string;
+}
+
+/** A Web-Mercator tile address (Terrarium), kept so a tile set can be harmonised. */
+export interface MercatorTile {
+  z: number;
+  x: number;
+  y: number;
+}
+
 /** Float height samples in metres, row 0 = south. */
 export interface HeightRasterSamples {
   width: number;
@@ -36,6 +57,15 @@ export interface HeightRasterSamples {
   /** Human label for the status bar. */
   source: string;
   warnings: string[];
+  /** The real-world location, when the file carries a usable one. */
+  geo?: ImportGeo;
+  /**
+   * True when neighbouring tiles abut instead of sharing one edge row/column
+   * (Terrarium tiles), so a region assembly steps by the full tile size.
+   */
+  abutting?: boolean;
+  /** The Terrarium tile address, when known. */
+  mercator?: MercatorTile;
 }
 
 /** PNG heightmaps carry no metadata: the documented default cell size. */
@@ -147,15 +177,31 @@ function paeth(a: number, b: number, c: number): number {
   return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 
-/** Decode a 16-bit greyscale PNG heightmap. */
-export async function decodePngHeight(
+/** The unfiltered pixels of a non-interlaced PNG. */
+export interface PngPixels {
+  width: number;
+  height: number;
+  colourType: number;
+  bitDepth: number;
+  /** Bytes per pixel (`channels × bitDepth / 8`). */
+  bytesPerPixel: number;
+  /** `height × width × bytesPerPixel` bytes, top row first. */
+  pixels: Uint8Array;
+}
+
+/**
+ * Decode a PNG's scanlines. `kind` selects what the IHDR must be: `height` is a
+ * 16-bit greyscale (or grey+alpha) heightmap, `colour` an 8-bit RGB/RGBA image
+ * (the Terrarium encoding).
+ */
+export async function readPngPixels(
   bytes: Uint8Array,
-  options: { cellSize?: number } = {},
-): Promise<HeightRasterSamples> {
+  kind: 'height' | 'colour',
+): Promise<PngPixels> {
   if (!isPng(bytes)) throw new Error('not a PNG file (bad signature)');
   let width = 0;
   let height = 0;
-  let bitDepth: number;
+  let bitDepth = 0;
   let colourType = -1;
   let interlace: number;
   const idat: Uint8Array[] = [];
@@ -185,16 +231,24 @@ export async function decodePngHeight(
       if (interlace !== 0) {
         throw new Error('interlaced PNGs are not supported; save a non-interlaced heightmap');
       }
-      if (bitDepth !== 16) {
-        throw new Error(
-          `PNG is ${bitDepth}-bit; only 16-bit heightmaps are supported ` +
-            '(8-bit would quantise the elevations to 256 levels)',
-        );
-      }
-      if (colourType !== 0 && colourType !== 4) {
-        throw new Error(
-          `PNG colour type ${colourType} is not supported; use a single-band greyscale 16-bit PNG`,
-        );
+      if (kind === 'colour') {
+        if (bitDepth !== 8 || (colourType !== 2 && colourType !== 6)) {
+          throw new Error(
+            `PNG is ${bitDepth}-bit colour type ${colourType}; a Terrarium tile is an 8-bit RGB PNG`,
+          );
+        }
+      } else {
+        if (bitDepth !== 16) {
+          throw new Error(
+            `PNG is ${bitDepth}-bit; only 16-bit heightmaps are supported ` +
+              '(8-bit would quantise the elevations to 256 levels)',
+          );
+        }
+        if (colourType !== 0 && colourType !== 4) {
+          throw new Error(
+            `PNG colour type ${colourType} is not supported; use a single-band greyscale 16-bit PNG`,
+          );
+        }
       }
     } else if (type === 'IDAT') {
       idat.push(bytes.subarray(start, end));
@@ -209,8 +263,8 @@ export async function decodePngHeight(
 
   const raw = await inflateZlib(concatBytes(idat));
 
-  const channels = colourType === 4 ? 2 : 1;
-  const bytesPerPixel = channels * 2;
+  const channels = colourType === 6 ? 4 : colourType === 2 ? 3 : colourType === 4 ? 2 : 1;
+  const bytesPerPixel = channels * (bitDepth / 8);
   const stride = 1 + width * bytesPerPixel;
   if (raw.length !== height * stride) {
     throw new Error(
@@ -252,6 +306,15 @@ export async function decodePngHeight(
       pixels[dst + i] = decoded & 0xff;
     }
   }
+  return { width, height, colourType, bitDepth, bytesPerPixel, pixels };
+}
+
+/** Decode a 16-bit greyscale PNG heightmap. */
+export async function decodePngHeight(
+  bytes: Uint8Array,
+  options: { cellSize?: number } = {},
+): Promise<HeightRasterSamples> {
+  const { width, height, bytesPerPixel, pixels } = await readPngPixels(bytes, 'height');
 
   const cellSize = options.cellSize ?? DEFAULT_PNG_CELL_SIZE;
   const values = new Float32Array(width * height);
@@ -434,53 +497,206 @@ function decodePackBits(input: Uint8Array, expected: number): Uint8Array {
   return out;
 }
 
-async function decodeStrip(
+/** TIFF LZW (compression 5): MSB-first codes, 9–12 bits, early change. */
+export function decodeLzw(input: Uint8Array, expected: number): Uint8Array {
+  const out = new Uint8Array(expected);
+  const prefix = new Int16Array(4096);
+  const suffix = new Uint8Array(4096);
+  const length = new Uint16Array(4096);
+  const firstByte = new Uint8Array(4096);
+  for (let index = 0; index < 256; index += 1) {
+    prefix[index] = -1;
+    suffix[index] = index;
+    length[index] = 1;
+    firstByte[index] = index;
+  }
+  let width = 9;
+  let next = 258;
+  let bitBuffer = 0;
+  let bitCount = 0;
+  let position = 0;
+  let dst = 0;
+  let previous = -1;
+
+  const writeString = (code: number): void => {
+    const size = length[code] ?? 0;
+    let at = dst + size - 1;
+    let node = code;
+    while (node >= 0 && at >= dst) {
+      if (at < expected) out[at] = suffix[node] ?? 0;
+      node = prefix[node] ?? -1;
+      at -= 1;
+    }
+    dst += size;
+  };
+
+  while (dst < expected) {
+    while (bitCount < width && position < input.length) {
+      bitBuffer = ((bitBuffer << 8) | (input[position] ?? 0)) >>> 0;
+      position += 1;
+      bitCount += 8;
+    }
+    if (bitCount < width) break;
+    const code = (bitBuffer >>> (bitCount - width)) & ((1 << width) - 1);
+    bitCount -= width;
+    bitBuffer &= (1 << bitCount) - 1;
+    if (code === 257) break;
+    if (code === 256) {
+      width = 9;
+      next = 258;
+      previous = -1;
+      continue;
+    }
+    if (previous === -1) {
+      if (code > 255) throw new Error('LZW block is corrupt (bad first code)');
+      writeString(code);
+      previous = code;
+      continue;
+    }
+    if (code > next) throw new Error('LZW block is corrupt (code past the table)');
+    if (next < 4096) {
+      prefix[next] = previous;
+      suffix[next] = code < next ? (firstByte[code] ?? 0) : (firstByte[previous] ?? 0);
+      length[next] = (length[previous] ?? 0) + 1;
+      firstByte[next] = firstByte[previous] ?? 0;
+      next += 1;
+    }
+    writeString(code);
+    previous = code;
+    if (next >= (1 << width) - 1 && width < 12) width += 1;
+  }
+  return out;
+}
+
+async function decodeBlock(
   bytes: Uint8Array,
   compression: number,
   offset: number,
   length: number,
   expected: number,
 ): Promise<Uint8Array> {
-  const start = offset;
-  const end = start + length;
-  if (end > bytes.length) throw new Error('GeoTIFF strip runs past the file');
-  const raw = bytes.subarray(start, end);
+  const end = offset + length;
+  if (end > bytes.length) throw new Error('GeoTIFF block runs past the file');
+  const raw = bytes.subarray(offset, end);
   switch (compression) {
     case 1:
       return raw;
+    case 5:
+      return decodeLzw(raw, expected);
     case 8:
     case 32946:
       return inflateZlib(raw);
     case 32773:
       return decodePackBits(raw, expected);
-    case 5:
-      throw new Error('LZW-compressed GeoTIFFs are not supported; save with Deflate or none');
     case 2:
     case 3:
     case 4:
     case 6:
     case 7:
       throw new Error(
-        `GeoTIFF compression ${compression} is not supported; save with Deflate or none`,
+        `GeoTIFF compression ${compression} is not supported; save with Deflate, LZW or none`,
       );
     default:
       throw new Error(`GeoTIFF compression ${compression} is not supported`);
   }
 }
 
-/** Decode a strip-based 16-bit integer GeoTIFF heightmap. */
+/** Undo TIFF predictor 2 (horizontal differencing) in place for 16/32-bit samples. */
+function undoHorizontalPredictor(
+  data: Uint8Array,
+  rows: number,
+  rowWidth: number,
+  bytesPerSample: number,
+  little: boolean,
+): void {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  for (let row = 0; row < rows; row += 1) {
+    const base = row * rowWidth * bytesPerSample;
+    if (bytesPerSample === 2) {
+      let previous = view.getUint16(base, little);
+      for (let col = 1; col < rowWidth; col += 1) {
+        previous = (view.getUint16(base + col * 2, little) + previous) & 0xffff;
+        view.setUint16(base + col * 2, previous, little);
+      }
+    } else {
+      let previous = view.getUint32(base, little);
+      for (let col = 1; col < rowWidth; col += 1) {
+        previous = (view.getUint32(base + col * 4, little) + previous) >>> 0;
+        view.setUint32(base + col * 4, previous, little);
+      }
+    }
+  }
+}
+
+/**
+ * Undo TIFF predictor 3 (floating-point): per row, bytes are byte-delta coded
+ * and stored as planes, most significant byte plane first.
+ */
+function undoFloatPredictor(
+  data: Uint8Array,
+  rows: number,
+  rowWidth: number,
+  bytesPerSample: number,
+  little: boolean,
+): Uint8Array {
+  const rowBytes = rowWidth * bytesPerSample;
+  const out = new Uint8Array(rows * rowBytes);
+  const scratch = new Uint8Array(rowBytes);
+  for (let row = 0; row < rows; row += 1) {
+    const base = row * rowBytes;
+    scratch[0] = data[base] ?? 0;
+    for (let index = 1; index < rowBytes; index += 1) {
+      scratch[index] = ((data[base + index] ?? 0) + (scratch[index - 1] ?? 0)) & 0xff;
+    }
+    for (let col = 0; col < rowWidth; col += 1) {
+      for (let plane = 0; plane < bytesPerSample; plane += 1) {
+        const target = little ? bytesPerSample - 1 - plane : plane;
+        out[base + col * bytesPerSample + target] = scratch[plane * rowWidth + col] ?? 0;
+      }
+    }
+  }
+  return out;
+}
+
+type SampleReader = (view: DataView, at: number, little: boolean) => number;
+
+/** The raster's sample reader for its bit depth and sample format. */
+function sampleReader(bits: number, sampleFormat: number): SampleReader | null {
+  if (sampleFormat === 3) {
+    if (bits === 32) return (view, at, little) => view.getFloat32(at, little);
+    if (bits === 64) return (view, at, little) => view.getFloat64(at, little);
+    return null;
+  }
+  if (sampleFormat !== 1 && sampleFormat !== 2) return null;
+  const signed = sampleFormat === 2;
+  if (bits === 16) {
+    return signed
+      ? (view, at, little) => view.getInt16(at, little)
+      : (view, at, little) => view.getUint16(at, little);
+  }
+  if (bits === 32) {
+    return signed
+      ? (view, at, little) => view.getInt32(at, little)
+      : (view, at, little) => view.getUint32(at, little);
+  }
+  return null;
+}
+
+/**
+ * Decode a single-band elevation GeoTIFF: strip or tiled, 16/32-bit integer or
+ * 32/64-bit float, uncompressed / Deflate / LZW / PackBits, predictor 1–3.
+ * Float and 32-bit data are converted to metres here and quantised to whole
+ * metres by the kernel (`height_grid_from_values`), which the warnings say.
+ */
 export async function decodeGeoTiffHeight(bytes: Uint8Array): Promise<HeightRasterSamples> {
   const tiff = readTiff(bytes);
   const { little } = tiff;
   const numbers = (tag: number): number[] => readEntryNumbers(bytes, tiff, tag);
 
-  if (tiff.entries.has(322) || tiff.entries.has(323)) {
-    throw new Error('tiled GeoTIFFs are not supported; save a strip-based GeoTIFF');
-  }
   const width = numbers(256)[0] ?? 0;
   const height = numbers(257)[0] ?? 0;
   clampDimension(width, height, 'GeoTIFF');
-  const bits = numbers(258);
+  const bits = numbers(258)[0] ?? 0;
   const samplesPerPixel = numbers(277)[0] ?? 1;
   if (samplesPerPixel !== 1) {
     throw new Error(
@@ -488,17 +704,15 @@ export async function decodeGeoTiffHeight(bytes: Uint8Array): Promise<HeightRast
     );
   }
   const sampleFormat = numbers(339)[0] ?? 1;
-  if (sampleFormat === 3) {
-    throw new Error('float32 GeoTIFFs are not supported; convert to a 16-bit integer GeoTIFF');
-  }
-  if (bits.length === 0 || bits[0] !== 16) {
+  const read = sampleReader(bits, sampleFormat);
+  if (!read) {
     throw new Error(
-      `GeoTIFF sample is ${bits[0] ?? 'unknown'}-bit; only 16-bit integer heightmaps are supported`,
+      `GeoTIFF sample is ${bits || 'unknown'}-bit format ${sampleFormat}; supported are 16/32-bit ` +
+        'integer and 32/64-bit float heightmaps',
     );
   }
-  if (sampleFormat !== 1 && sampleFormat !== 2) {
-    throw new Error(`GeoTIFF sample format ${sampleFormat} is not supported`);
-  }
+  const bytesPerSample = bits / 8;
+  const isFloat = sampleFormat === 3;
   const planar = numbers(284)[0] ?? 1;
   if (planar !== 1) throw new Error('planar GeoTIFFs are not supported');
   const photometric = numbers(262)[0] ?? 1;
@@ -510,46 +724,30 @@ export async function decodeGeoTiffHeight(bytes: Uint8Array): Promise<HeightRast
   }
   const compression = numbers(259)[0] ?? 1;
   const predictor = numbers(317)[0] ?? 1;
-  if (predictor !== 1 && predictor !== 2) {
+  if (predictor !== 1 && predictor !== 2 && predictor !== 3) {
     throw new Error(`GeoTIFF predictor ${predictor} is not supported`);
   }
-  const offsets = numbers(273);
-  const counts = numbers(279);
-  if (offsets.length === 0 || counts.length !== offsets.length) {
-    throw new Error('GeoTIFF has no usable strip offsets/counts');
+  if (predictor === 3 && !isFloat) {
+    throw new Error('GeoTIFF predictor 3 is only valid for floating-point samples');
   }
-  const rowsPerStrip = numbers(278)[0] ?? height;
+  if (predictor === 2 && isFloat) {
+    throw new Error('GeoTIFF predictor 2 on floating-point samples is not supported');
+  }
 
   // --- georeferencing ------------------------------------------------------
-  const geoKeys = numbers(34735);
-  const geoKey = (key: number): number | null => {
-    for (let index = 4; index + 3 < geoKeys.length; index += 4) {
-      const id = geoKeys[index] ?? 0;
-      if (id !== key) continue;
-      const location = geoKeys[index + 1] ?? 0;
-      if (location !== 0) return null; // values stored in another tag
-      return geoKeys[index + 3] ?? 0;
-    }
-    return null;
-  };
-  const modelType = geoKey(1024);
-  if (modelType === 2) {
-    throw new Error(
-      'this GeoTIFF is geographic (degrees/arc-seconds); reproject it to a projected ' +
-        'metric grid (e.g. UTM) before importing',
-    );
-  }
-  if (modelType === null && (geoKey(2048) !== null || geoKey(2054) !== null)) {
-    throw new Error(
-      'this GeoTIFF uses a geographic coordinate system; reproject it to a projected ' +
-        'metric grid (e.g. UTM) before importing',
-    );
-  }
-  const linearUnit = geoKey(3076);
-  const horizontalFactor = linearUnit === null ? 1 : unitFactor(linearUnit, 'linear');
-  const verticalUnit = geoKey(4099);
+  const geoKeys = parseGeoKeyDirectory(numbers(34735));
+  const geoKey = (key: number): number | null => geoKeys.get(key) ?? null;
+  const crs = resolveCrs(geoKey);
+  const geographic = crs.kind === 'geographic';
+  const linearUnit = geoKey(GEOKEY.projLinearUnits);
+  const horizontalFactor = geographic || linearUnit === null ? 1 : unitFactor(linearUnit, 'linear');
+  const verticalUnit = geoKey(GEOKEY.verticalUnits);
   const verticalFactor =
-    verticalUnit === null ? horizontalFactor : unitFactor(verticalUnit, 'vertical');
+    verticalUnit === null
+      ? geographic
+        ? 1
+        : horizontalFactor
+      : unitFactor(verticalUnit, 'vertical');
 
   const scale = numbers(33550);
   const tiepoint = numbers(33922);
@@ -557,7 +755,7 @@ export async function decodeGeoTiffHeight(bytes: Uint8Array): Promise<HeightRast
   let scaleY: number;
   let originX: number;
   let originY: number;
-  const pixelIsPoint = geoKey(1025) === 2;
+  const pixelIsPoint = geoKey(GEOKEY.rasterType) === 2;
   if (scale.length >= 2 && tiepoint.length >= 6) {
     scaleX = scale[0] ?? 1;
     scaleY = scale[1] ?? 1;
@@ -593,81 +791,143 @@ export async function decodeGeoTiffHeight(bytes: Uint8Array): Promise<HeightRast
   if (!(scaleX > 0) || !(scaleY > 0)) {
     throw new Error('GeoTIFF pixel scale is zero or negative; the grid cannot be built');
   }
-  originX *= horizontalFactor;
-  originY *= horizontalFactor;
-  scaleX *= horizontalFactor;
-  scaleY *= horizontalFactor;
+
+  // The location: the extent's centre in WGS84 degrees, when the CRS is understood.
+  const centreX = (originX + ((width - 1) / 2) * scaleX) * horizontalFactor;
+  const centreY = (originY + ((height - 1) / 2) * scaleY) * horizontalFactor;
+  let geo: ImportGeo | undefined;
+  const warnings: string[] = [];
+  let cellX: number;
+  let cellY: number;
+  if (crs.kind === 'geographic') {
+    // Degrees → metres at the centre latitude (`cos(lat)` for longitude).
+    const per = metresPerDegree(centreY);
+    cellX = scaleX * per.lon;
+    cellY = scaleY * per.lat;
+    originX = 0;
+    originY = 0;
+    geo = { lat: centreY, lon: centreX, crs: crs.label, source: 'GeoTIFF' };
+  } else {
+    originX *= horizontalFactor;
+    originY *= horizontalFactor;
+    cellX = scaleX * horizontalFactor;
+    cellY = scaleY * horizontalFactor;
+    if (crs.kind === 'utm') {
+      const { lat, lon } = utmToLatLon(crs.zone, crs.south, centreX, centreY);
+      geo = { lat, lon, crs: crs.label, source: 'GeoTIFF' };
+    } else if (crs.kind === 'unsupported') {
+      warnings.push(`unsupported CRS (${crs.label}), imported without location`);
+    }
+  }
 
   const nodataText = entryAscii(bytes, tiff, 42113);
   const nodata = nodataText === null ? null : Number.parseFloat(nodataText);
 
   // --- samples -------------------------------------------------------------
   const values = new Float32Array(width * height);
-  const rowBytes = width * 2;
-  let nextRow = 0;
-  for (let strip = 0; strip < offsets.length; strip += 1) {
-    const rows = Math.min(rowsPerStrip, height - nextRow);
-    if (rows <= 0) break;
-    const expected = rows * rowBytes;
-    let data = await decodeStrip(
-      bytes,
-      compression,
-      offsets[strip] ?? 0,
-      counts[strip] ?? 0,
-      expected,
+  const tiled = tiff.entries.has(322) || tiff.entries.has(323);
+  let blockWidth: number;
+  let blockHeight: number;
+  let offsets: number[];
+  let counts: number[];
+  if (tiled) {
+    blockWidth = numbers(322)[0] ?? 0;
+    blockHeight = numbers(323)[0] ?? 0;
+    offsets = numbers(324);
+    counts = numbers(325);
+    if (blockWidth < 1 || blockHeight < 1) throw new Error('GeoTIFF tile size is missing');
+  } else {
+    blockWidth = width;
+    blockHeight = Math.max(1, Math.min(numbers(278)[0] ?? height, height));
+    offsets = numbers(273);
+    counts = numbers(279);
+  }
+  if (offsets.length === 0 || counts.length !== offsets.length) {
+    throw new Error(`GeoTIFF has no usable ${tiled ? 'tile' : 'strip'} offsets/counts`);
+  }
+  const blocksAcross = Math.ceil(width / blockWidth);
+  const blocksDown = Math.ceil(height / blockHeight);
+  if (offsets.length < blocksAcross * blocksDown) {
+    throw new Error(
+      `GeoTIFF ${tiled ? 'tiles' : 'strips'} cover ${offsets.length} of ${blocksAcross * blocksDown} blocks`,
     );
-    if (data.length < expected) {
-      throw new Error(
-        `GeoTIFF strip ${strip + 1} is truncated (${data.length} of ${expected} bytes)`,
+  }
+  const rowBytes = blockWidth * bytesPerSample;
+  for (let blockRow = 0; blockRow < blocksDown; blockRow += 1) {
+    for (let blockCol = 0; blockCol < blocksAcross; blockCol += 1) {
+      const index = blockRow * blocksAcross + blockCol;
+      // Strips are as tall as the rows left; tiles are always full-size.
+      const rows = tiled ? blockHeight : Math.min(blockHeight, height - blockRow * blockHeight);
+      const expected = rows * rowBytes;
+      let data = await decodeBlock(
+        bytes,
+        compression,
+        offsets[index] ?? 0,
+        counts[index] ?? 0,
+        expected,
       );
-    }
-    if (predictor === 2) {
-      const copy = data.slice(0, expected);
-      for (let row = 0; row < rows; row += 1) {
-        let previous = readU16(copy, row * rowBytes, little);
-        for (let col = 1; col < width; col += 1) {
-          const at = row * rowBytes + col * 2;
-          const value = (readU16(copy, at, little) + previous) & 0xffff;
-          copy[at] = little ? value & 0xff : value >> 8;
-          copy[at + 1] = little ? value >> 8 : value & 0xff;
-          previous = value;
+      if (data.length < expected) {
+        throw new Error(
+          `GeoTIFF ${tiled ? 'tile' : 'strip'} ${index + 1} is truncated (${data.length} of ${expected} bytes)`,
+        );
+      }
+      if (predictor === 2) {
+        data = data.slice(0, expected);
+        undoHorizontalPredictor(data, rows, blockWidth, bytesPerSample, little);
+      } else if (predictor === 3) {
+        data = undoFloatPredictor(
+          data.subarray(0, expected),
+          rows,
+          blockWidth,
+          bytesPerSample,
+          little,
+        );
+      }
+      const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+      const firstRow = blockRow * blockHeight;
+      const firstCol = blockCol * blockWidth;
+      const usableRows = Math.min(rows, height - firstRow);
+      const usableCols = Math.min(blockWidth, width - firstCol);
+      for (let row = 0; row < usableRows; row += 1) {
+        const gridRow = height - 1 - (firstRow + row);
+        for (let col = 0; col < usableCols; col += 1) {
+          const sample = read(view, row * rowBytes + col * bytesPerSample, little);
+          const missing =
+            !Number.isFinite(sample) ||
+            (nodata !== null && Number.isFinite(nodata) && sample === nodata);
+          values[gridRow * width + firstCol + col] = missing ? Number.NaN : sample * verticalFactor;
         }
       }
-      data = copy;
     }
-    for (let row = 0; row < rows; row += 1) {
-      const fileRow = nextRow + row;
-      const gridRow = height - 1 - fileRow;
-      for (let col = 0; col < width; col += 1) {
-        const at = row * rowBytes + col * 2;
-        let sample = readU16(data, at, little);
-        if (sampleFormat === 2 && sample & 0x8000) sample -= 0x10000;
-        const value = nodata !== null && sample === nodata ? Number.NaN : sample * verticalFactor;
-        values[gridRow * width + col] = value;
-      }
-    }
-    nextRow += rows;
-  }
-  if (nextRow < height) {
-    throw new Error(`GeoTIFF strips cover ${nextRow} of ${height} rows`);
   }
 
-  const warnings: string[] = [];
   if (verticalFactor !== 1) {
     warnings.push('GeoTIFF elevations were converted from feet to metres');
   }
-  if (linearUnit === null) {
+  if (isFloat || bits === 32) {
+    warnings.push(
+      `${isFloat ? 'float' : '32-bit'} elevations are stored as whole metres (the grid is 16-bit)`,
+    );
+  }
+  if (linearUnit === null && crs.kind !== 'geographic') {
     warnings.push('GeoTIFF declares no linear unit; the grid is taken as metres');
   }
-  return {
+  if (geographic) {
+    warnings.push(
+      'geographic raster: cell spacing is converted from degrees at the centre latitude',
+    );
+  }
+  const result: HeightRasterSamples = {
     width,
     height,
     values,
-    cellX: scaleX,
-    cellY: scaleY,
+    cellX,
+    cellY,
     originX,
     originY,
     source: 'GeoTIFF heightmap',
     warnings,
   };
+  if (geo) result.geo = geo;
+  return result;
 }

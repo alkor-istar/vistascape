@@ -6,6 +6,7 @@
  * how to `dispose()` and the owning renderer rebuilds them wholesale after
  * `webglcontextrestored`.
  */
+import { floatsToHalves } from '../half';
 
 /** A vertex buffer holding interleaved or single-attribute data. */
 export class VertexBuffer {
@@ -150,13 +151,13 @@ export class Texture2D {
  * signals, so the main thread keeps servicing input, and only the small
  * `getBufferSubData` of a finished copy happens once the fence is done.
  */
-export interface PixelRead {
+export interface PixelRead<T = Uint8Array> {
   /**
-   * The RGBA8 rows (bottom-up) once the GPU copy has completed, or `null`
-   * while it is still pending. Copies the pixels out of the PBO the first time
-   * it returns them.
+   * The rows (bottom-up; RGBA8, or RGBA half bits for `beginReadHalfRows`)
+   * once the GPU copy has completed, or `null` while it is still pending.
+   * Copies the pixels out of the PBO the first time it returns them.
    */
-  poll(): Uint8Array | null;
+  poll(): T | null;
   /** True once `poll` has returned pixels. */
   readonly done: boolean;
   /**
@@ -313,6 +314,90 @@ export class RenderTarget {
   }
 
   /**
+   * Read an `RGBA16F` colour attachment as half bits (`Uint16Array`, RGBA,
+   * bottom-up), without the 8-bit conversion: the float final path
+   * (`floatFrame.ts`). A device that only reads `FLOAT` gets its values
+   * converted to halves, which is exact for a half target. Throws on an
+   * `RGBA8` target.
+   */
+  readHalfRows(): Uint16Array {
+    if (this.format !== 'rgba16f') throw new Error('readHalfRows needs an RGBA16F target');
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
+    let out: Uint16Array;
+    if (this.readsHalfFloat()) {
+      out = new Uint16Array(this.width * this.height * 4);
+      gl.readPixels(0, 0, this.width, this.height, gl.RGBA, gl.HALF_FLOAT, out);
+    } else {
+      const floats = new Float32Array(this.width * this.height * 4);
+      gl.readPixels(0, 0, this.width, this.height, gl.RGBA, gl.FLOAT, floats);
+      out = floatsToHalves(floats);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return out;
+  }
+
+  /** `readHalfRows` queued into a pixel-pack buffer (see `beginReadPixels`). */
+  beginReadHalfRows(): PixelRead<Uint16Array> {
+    if (this.format !== 'rgba16f') throw new Error('beginReadHalfRows needs an RGBA16F target');
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
+    const components = this.width * this.height * 4;
+    const halfRead = this.readsHalfFloat();
+    const queued = this.queueRead(
+      halfRead ? gl.HALF_FLOAT : gl.FLOAT,
+      components * (halfRead ? 2 : 4),
+    );
+    if (!queued) return new ImmediatePixelRead(() => this.readHalfRows());
+    return new PboPixelRead(gl, queued.buffer, queued.sync, () => {
+      if (halfRead) {
+        const half = new Uint16Array(components);
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, half);
+        return half;
+      }
+      const floats = new Float32Array(components);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, floats);
+      return floatsToHalves(floats);
+    });
+  }
+
+  /**
+   * Queue a read of the bound framebuffer's colour attachment into a new
+   * pixel-pack buffer and fence it; null (and nothing left behind) when the
+   * device rejects the PBO path. Unbinds the framebuffer.
+   */
+  private queueRead(
+    type: number,
+    byteLength: number,
+  ): { buffer: WebGLBuffer; sync: WebGLSync } | null {
+    const gl = this.gl;
+    // `getError` reads a queue: a stale error from an earlier upload must not
+    // be blamed on this read (the same reason `DetailMeshBuffer.upload`
+    // drains it first).
+    drainGlErrors(gl);
+    const buffer = gl.createBuffer();
+    let sync: WebGLSync | null = null;
+    if (buffer) {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, byteLength, gl.STREAM_READ);
+      gl.readPixels(0, 0, this.width, this.height, gl.RGBA, type, 0);
+      const failed = gl.getError() !== gl.NO_ERROR;
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      if (!failed) sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      // Start the copy now: without a flush the fence may not signal until
+      // the next draw, which could be long after a cancel.
+      if (sync) gl.flush();
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!buffer || !sync) {
+      if (buffer) gl.deleteBuffer(buffer);
+      if (sync) gl.deleteSync(sync);
+      return null;
+    }
+    return { buffer, sync };
+  }
+
+  /**
    * Queue the colour attachment's read into a pixel-pack buffer and return a
    * pollable handle (see `PixelRead`). Falls back to an immediate synchronous
    * `readPixels` when the device rejects the PBO path (an
@@ -328,37 +413,28 @@ export class RenderTarget {
   beginReadPixels(): PixelRead {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
-    const width = this.width;
-    const height = this.height;
-    const components = width * height * 4;
+    const components = this.width * this.height * 4;
     const half = this.format === 'rgba16f';
     const halfRead = half && this.readsHalfFloat();
     const type = half ? (halfRead ? gl.HALF_FLOAT : gl.FLOAT) : gl.UNSIGNED_BYTE;
     const byteLength = components * (half ? (halfRead ? 2 : 4) : 1);
-    // `getError` reads a queue: a stale error from an earlier upload must not
-    // be blamed on this read (the same reason `DetailMeshBuffer.upload`
-    // drains it first).
-    drainGlErrors(gl);
-    const buffer = gl.createBuffer();
-    let sync: WebGLSync | null = null;
-    if (buffer) {
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-      gl.bufferData(gl.PIXEL_PACK_BUFFER, byteLength, gl.STREAM_READ);
-      gl.readPixels(0, 0, width, height, gl.RGBA, type, 0);
-      const failed = gl.getError() !== gl.NO_ERROR;
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      if (!failed) sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      // Start the copy now: without a flush the fence may not signal until
-      // the next draw, which could be long after a cancel.
-      if (sync) gl.flush();
-    }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    if (!buffer || !sync) {
-      if (buffer) gl.deleteBuffer(buffer);
-      if (sync) gl.deleteSync(sync);
-      return new ImmediatePixelRead(() => this.readPixels());
-    }
-    return new PboPixelRead(gl, buffer, sync, half, halfRead, components);
+    const queued = this.queueRead(type, byteLength);
+    if (!queued) return new ImmediatePixelRead(() => this.readPixels());
+    return new PboPixelRead(gl, queued.buffer, queued.sync, () => {
+      if (half) {
+        if (halfRead) {
+          const halves = new Uint16Array(components);
+          gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, halves);
+          return halfFloatToRgba8(halves);
+        }
+        const floats = new Float32Array(components);
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, floats);
+        return floatToRgba8(floats);
+      }
+      const pixels = new Uint8Array(components);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
+      return pixels;
+    });
   }
 
   /**
@@ -418,16 +494,16 @@ function drainGlErrors(gl: WebGL2RenderingContext): void {
 }
 
 /** A `PixelRead` that has already completed (the synchronous fallback). */
-class ImmediatePixelRead implements PixelRead {
-  private pixels: Uint8Array | null = null;
+class ImmediatePixelRead<T> implements PixelRead<T> {
+  private pixels: T | null = null;
 
-  constructor(private readonly read: () => Uint8Array) {}
+  constructor(private readonly read: () => T) {}
 
   get done(): boolean {
     return this.pixels !== null;
   }
 
-  poll(): Uint8Array | null {
+  poll(): T | null {
     if (!this.pixels) this.pixels = this.read();
     return this.pixels;
   }
@@ -441,24 +517,23 @@ class ImmediatePixelRead implements PixelRead {
  * copies the buffer to client memory, so the caller can stay on the event loop
  * while the tile rasterizes.
  */
-class PboPixelRead implements PixelRead {
-  private pixels: Uint8Array | null = null;
+class PboPixelRead<T> implements PixelRead<T> {
+  private pixels: T | null = null;
   private released = false;
 
+  /** `copy` moves the finished bytes out of the bound pixel-pack buffer. */
   constructor(
     private readonly gl: WebGL2RenderingContext,
     private readonly buffer: WebGLBuffer,
     private readonly sync: WebGLSync,
-    private readonly half: boolean,
-    private readonly halfRead: boolean,
-    private readonly components: number,
+    private readonly copy: () => T,
   ) {}
 
   get done(): boolean {
     return this.pixels !== null;
   }
 
-  poll(): Uint8Array | null {
+  poll(): T | null {
     if (this.pixels) return this.pixels;
     const gl = this.gl;
     // Ask for the sync's status rather than calling `clientWaitSync`: a
@@ -468,21 +543,7 @@ class PboPixelRead implements PixelRead {
     if (status !== gl.SIGNALED) return null;
     // SIGNALED: the copy is done, so the buffer read below only moves bytes.
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.buffer);
-    let pixels: Uint8Array;
-    if (this.half) {
-      if (this.halfRead) {
-        const half = new Uint16Array(this.components);
-        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, half);
-        pixels = halfFloatToRgba8(half);
-      } else {
-        const floats = new Float32Array(this.components);
-        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, floats);
-        pixels = floatToRgba8(floats);
-      }
-    } else {
-      pixels = new Uint8Array(this.components);
-      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
-    }
+    const pixels = this.copy();
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     this.release();
     this.pixels = pixels;

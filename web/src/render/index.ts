@@ -39,7 +39,42 @@ export {
   type EnhancedFeatureId,
   type FeatureFlags,
 } from './features';
-export { axesFromKeys, dollyPatch, flyPatch, lookPatch, viewBasis } from './navigation';
+export {
+  axesFromKeys,
+  dollyPatch,
+  dollyToPointPatch,
+  flyPatch,
+  focusPatch,
+  frameAllPatch,
+  lookPatch,
+  orbitPatch,
+  panPatch,
+  sunMarker,
+  viewBasis,
+  type SunMarker,
+  type TerrainExtent,
+} from './navigation';
+export { pickTerrain, type PickHit } from './pick';
+export {
+  getLookOverride,
+  setLookOverride,
+  subscribeLookOverride,
+  withLookInstalled,
+  withLookOverride,
+} from './lookOverride';
+export {
+  clearTrackOverride,
+  getTrackOverride,
+  setTrackFrame,
+  subscribeTrackOverride,
+  withTrackOverride,
+} from './trackOverride';
+export {
+  getPreviewLightOverride,
+  setPreviewLightOverride,
+  subscribePreviewLightOverride,
+  type PreviewLightOverride,
+} from './previewLight';
 export {
   getPreviewCameraOverride,
   setPreviewCameraOverride,

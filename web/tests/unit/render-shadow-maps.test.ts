@@ -425,7 +425,11 @@ describe('shadow shader source', () => {
     );
     expect(terrain).not.toContain('shadowVisibility(vWorld, shadeNormal)');
     expect(TERRAIN_SHADOW_VERTEX).toContain('heightSample(g) * uHeightScale');
-    expect(TERRAIN_SHADOW_VERTEX).not.toContain('waveAt');
+    expect(preprocess(TERRAIN_SHADOW_VERTEX, { SMOOTH_TERRAIN: 0 })).not.toContain('waveAt');
+    // Under SMOOTH_TERRAIN the caster is the smooth surface, still wave-free.
+    const smooth = preprocess(TERRAIN_SHADOW_VERTEX, { SMOOTH_TERRAIN: 1 });
+    expect(smooth).toContain('float waveAt(ivec2 c) {\n  return 0.0;\n}');
+    expect(smooth).toContain('surfaceSample(g).x');
   });
 
   it('replaces the baked self-shadow and mark darkening inside the shadow region', () => {
@@ -592,7 +596,7 @@ describe('shadow pass gate', () => {
     void fake.gl.FRAMEBUFFER_COMPLETE;
     const start = fake.calls.length;
     renderer.renderImage(320, 240, 'enhanced', {
-      features: resolveFeatures(true, { shadowMaps: true }),
+      features: resolveFeatures(true, { shadowMaps: true, cascadedShadows: false }),
     });
     const allocations = depthAllocations(fake.gl, fake.calls.slice(start));
     expect(allocations).toHaveLength(1);
@@ -608,7 +612,7 @@ describe('shadow pass gate', () => {
     const terrain = grid(80, 80);
     renderer.setScene(sceneWith(1), terrain, maps(terrain));
     void fake.gl.FRAMEBUFFER_COMPLETE;
-    const features = resolveFeatures(true, { shadowMaps: true });
+    const features = resolveFeatures(true, { shadowMaps: true, cascadedShadows: false });
     const clears = (from: number) =>
       fake.calls.slice(from).filter(([name]) => name === 'clearDepth').length;
 

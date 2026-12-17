@@ -33,6 +33,8 @@ export interface SliderFieldProps {
   precision?: number;
   disabled?: boolean;
   ariaLabel?: string;
+  /** Setting id the command palette focuses (`data-param`). */
+  dataParam?: string;
   className?: string;
 }
 
@@ -48,6 +50,7 @@ export function SliderField({
   precision,
   disabled = false,
   ariaLabel,
+  dataParam,
   className,
 }: SliderFieldProps) {
   const digits = precision ?? precisionForStep(step);
@@ -66,7 +69,7 @@ export function SliderField({
   }, [ariaLabel, digits, unit, value]);
 
   return (
-    <Wrap className={className} ref={wrapRef}>
+    <Wrap className={className} ref={wrapRef} data-param={dataParam}>
       <Slider
         value={value}
         min={min}

@@ -18,6 +18,11 @@
  * shared texture picker on the water group, the same dialog the Texture screen
  * shows (docs/user-guide.md "Actions & dialogs").
  */
+import {
+  isEnhancedToggleOn,
+  useFeatureSettings,
+  type EnhancedToggleId,
+} from '@/app/featureSettings';
 import { useState } from 'react';
 import styled from 'styled-components';
 
@@ -27,7 +32,7 @@ import { setSeaLevel } from '@/scene/terrainRuntime';
 import { useUiStore } from '@/scene/uiState';
 import { wavePhasePercent, useWaveField } from '@/scene/waterField';
 
-import { ColourEditorDialog } from './colours/ColourEditorDialog';
+import { useMaterialUi } from '@/scene/materialUiState';
 import {
   FlagToggle,
   Group,
@@ -35,6 +40,7 @@ import {
   Note,
   SliderNumber,
   applySettings as apply,
+  EnhancedSwitch,
 } from './shared';
 import { TexturePickerDialog } from './texture/TexturePickerDialog';
 import { textureGroup } from './texture/textureSlots';
@@ -64,11 +70,12 @@ const WAVE_SLIDER_MAX = { length: 500, amplitude: 300, speed: 100 } as const;
 const WATER_TEXTURE_GROUP = textureGroup('water');
 
 export function WaterScreen() {
+  const settingsEnhanced = useFeatureSettings();
+  const on = (id: EnhancedToggleId): boolean => isEnhancedToggleOn(settingsEnhanced, id);
   const settings = useSceneStore(selectSettings);
   const placement = useUiStore((state) => state.placement);
   const togglePlacement = useUiStore((state) => state.togglePlacement);
   const field = useWaveField();
-  const [colourEditorOpen, setColourEditorOpen] = useState(false);
   const [texturePickerOpen, setTexturePickerOpen] = useState(false);
 
   const phase = field.field ? (field.field.phi * 100) / (Math.PI * 2) : wavePhasePercent();
@@ -115,6 +122,7 @@ export function WaterScreen() {
               >
                 <NumberField
                   value={settings.sea_level}
+                  dataParam="sea_level"
                   step={1}
                   width={80}
                   unit="m"
@@ -149,6 +157,7 @@ export function WaterScreen() {
               >
                 <SliderNumber
                   value={settings.wave_length}
+                  dataParam="wave_length"
                   sliderValue={Math.min(settings.wave_length, WAVE_SLIDER_MAX.length)}
                   min={1}
                   max={WAVE_SLIDER_MAX.length}
@@ -162,6 +171,7 @@ export function WaterScreen() {
               <Field label="Wave amplitude" help="Wave height as a percentage of the length.">
                 <SliderNumber
                   value={settings.wave_amplitude}
+                  dataParam="wave_amplitude"
                   sliderValue={Math.min(settings.wave_amplitude, WAVE_SLIDER_MAX.amplitude)}
                   min={0}
                   max={WAVE_SLIDER_MAX.amplitude}
@@ -179,6 +189,7 @@ export function WaterScreen() {
               >
                 <SliderNumber
                   value={settings.wave_speed}
+                  dataParam="wave_speed"
                   sliderValue={Math.min(settings.wave_speed, WAVE_SLIDER_MAX.speed)}
                   min={1}
                   max={WAVE_SLIDER_MAX.speed}
@@ -213,10 +224,94 @@ export function WaterScreen() {
           </Field>
         </Group>
 
+        {settingsEnhanced.enhanced ? (
+          <Group>
+            <GroupTitle>Enhanced water</GroupTitle>
+            <EnhancedSwitch id="waterShading" label="Water shading" />
+            <EnhancedSwitch id="waterReflection" label="Water reflection" />
+            <EnhancedSwitch id="fftWaves" label="FFT ocean waves" />
+            {on('waterShading') ? (
+              <Row>
+                <Field
+                  label="Clarity"
+                  inline
+                  help="How deep you can see into the sea, in metres: shallow water shows the beach colour as its bottom, deep water the water colour. Lakes made by the tools have no recorded depth and use the water colour."
+                >
+                  <NumberField
+                    value={settings.water_clarity}
+                    dataParam="water_clarity"
+                    min={0.5}
+                    max={100}
+                    step={0.5}
+                    width={64}
+                    unit="m"
+                    ariaLabel="Water clarity"
+                    onChange={(value) => apply({ water_clarity: value }, 'water-clarity')}
+                  />
+                </Field>
+                <Field
+                  label="Foam"
+                  inline
+                  help="White foam along the shoreline (0 = none, 1 = most); with FFT waves it gathers on the crests."
+                >
+                  <NumberField
+                    value={settings.water_foam}
+                    dataParam="water_foam"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    width={64}
+                    ariaLabel="Water foam"
+                    onChange={(value) => apply({ water_foam: value }, 'water-foam')}
+                  />
+                </Field>
+              </Row>
+            ) : null}
+            {on('fftWaves') ? (
+              <Row>
+                {(
+                  [
+                    ['Amplitude', 0, 0, 10, 0.1, '', 'Height multiplier of the FFT waves.'],
+                    ['Choppiness', 1, 0, 3, 0.1, '', 'Sharpens the crests (0 = rounded swell).'],
+                    ['Wind', 2, 0.5, 40, 0.5, 'm/s', 'Wind speed that raised the sea.'],
+                    ['Fetch', 3, 1, 1000, 1, 'km', 'Open water the wind has blown over.'],
+                  ] as const
+                ).map(([label, index, min, max, step, unit, help]) => (
+                  <Field key={label} label={label} inline help={help}>
+                    <NumberField
+                      value={settings.wave_spectrum[index] ?? 0}
+                      min={min}
+                      max={max}
+                      step={step}
+                      width={64}
+                      unit={unit || undefined}
+                      ariaLabel={`Wave spectrum ${label.toLowerCase()}`}
+                      onChange={(value) => {
+                        const wave_spectrum: [number, number, number, number] = [
+                          ...settings.wave_spectrum,
+                        ] as [number, number, number, number];
+                        wave_spectrum[index] = value;
+                        apply({ wave_spectrum }, `wave-spectrum-${index}`);
+                      }}
+                    />
+                  </Field>
+                ))}
+              </Row>
+            ) : null}
+            <Note>
+              Enhanced features: physically based Fresnel reflection, depth absorption and shoreline
+              foam, plus FFT ocean waves from the wind (they come from the wave direction and follow
+              the wave phase). Classic rendering ignores these settings.
+            </Note>
+          </Group>
+        ) : null}
+
         <Group>
           <GroupTitle>Water materials</GroupTitle>
           <Row>
-            <Button onClick={() => setColourEditorOpen(true)}>Colours…</Button>
+            <Button onClick={() => useMaterialUi.getState().openPanel({ page: 'water' })}>
+              Colours…
+            </Button>
             <Button onClick={() => setTexturePickerOpen(true)}>Textures…</Button>
           </Row>
           <Note>
@@ -226,12 +321,6 @@ export function WaterScreen() {
           </Note>
         </Group>
       </Stack>
-
-      <ColourEditorDialog
-        open={colourEditorOpen}
-        initialPage="water"
-        onClose={() => setColourEditorOpen(false)}
-      />
 
       {texturePickerOpen ? (
         <TexturePickerDialog

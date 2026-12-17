@@ -16,6 +16,7 @@ import init, {
   cancel,
   carve,
   cloud_from_landscape,
+  cloud_noise,
   cloud_pattern,
   cloud_table,
   color_map,
@@ -40,7 +41,11 @@ import init, {
   parse_height_data,
   parse_texture_table,
   parse_v4s,
+  ocean_tile,
   ping,
+  refine_terrain,
+  thermal_erode,
+  hydraulic_erode,
   release_cancel_token,
   sea_level,
   shade_map,
@@ -48,6 +53,8 @@ import init, {
   smooth,
   smudge,
   star_map,
+  sky_luts,
+  terrain_analysis,
   strata_pattern,
   stretch,
   tree_instances,
@@ -87,12 +94,34 @@ const ready: Promise<unknown> = init().then(() => {
 /** Elevation export formats (docs/formats/dem.md). */
 export type ElevationFormat = 'ascii-z' | 'grd' | 'dxf';
 
+/** The terrain analysis inputs besides the grid (`terrain/analysis.rs`). */
+export interface TerrainAnalysisParams {
+  /** Effective cell spacing in metres, x (columns) and y (rows). */
+  spacingX: number;
+  spacingY: number;
+  /** The render-time vertical scale (metres per stored unit). */
+  verticalScale: number;
+  /** Also bake the terrain AO and the eight horizon angles (two more layers). */
+  horizon?: boolean;
+}
+
 /** Progress/cancellation options for the long kernel calls. */
 export interface KernelRunOptions {
   /** Called with a 0..1 fraction while the kernel works. */
   onProgress?: (fraction: number) => void;
   /** Cancellation token; `cancelGeneration(token)` stops the call. */
   token?: number;
+}
+
+/** `applyEdit`'s options: a run's plus the edit's side outputs. */
+export interface EditRunOptions extends KernelRunOptions {
+  /**
+   * Receives a `hydraulicErosion` edit's **deposition map** (one `u8` per
+   * buffer sample, `(height+2)·(width+2)`, 1/32 m of net deposit per unit;
+   * `kernel/src/terrain/erosion.rs`) once the edit has finished, before
+   * `applyEdit` resolves. Never called for the other kinds.
+   */
+  onDeposition?: (deposition: Uint8Array) => void;
 }
 
 /** One mip-level record of a `.V4S` texture-table entry (docs/architecture.md rule 1). */
@@ -260,7 +289,35 @@ function gridReply<T>(
   return Comlink.transfer(reply, [...moved]);
 }
 
-function applyEditToWasm(grid: TerrainGrid, seed: number, edit: TerrainEdit): WasmGrid {
+/** `applyEdit`'s reply: a grid reply plus the edit's deposition map, if any. */
+export interface EditReply extends GridReply<TerrainGrid> {
+  /** A `hydraulicErosion` edit's deposition map (`EditRunOptions.onDeposition`); null otherwise. */
+  deposition: Uint8Array | null;
+}
+
+/**
+ * A generation-lane job's progress callback and cancellation token
+ * (`KernelRunOptions`, unpacked: Comlink proxies a function argument, not one
+ * nested in an object).
+ */
+interface KernelJob {
+  token: number;
+  onProgress?: (fraction: number) => void;
+}
+
+/**
+ * Run one edit in the kernel. The short kinds ignore `job`; a long-running
+ * kind (listed in `editLanes.ts`) passes `job.token, job.onProgress` as the
+ * export's last two arguments, e.g.
+ * `return some_edit(data, width, height, …, seed, job.token, job.onProgress);`
+ * (`refine` is the first such case).
+ */
+function applyEditToWasm(
+  grid: TerrainGrid,
+  seed: number,
+  edit: TerrainEdit,
+  job: KernelJob,
+): WasmGrid {
   const { width, height, data } = grid;
   switch (edit.kind) {
     case 'fractalize':
@@ -293,6 +350,52 @@ function applyEditToWasm(grid: TerrainGrid, seed: number, edit: TerrainEdit): Wa
       return smudge(data, width, height, toCellPairs(edit.cells));
     case 'verticalScale':
       return vertical_scale(data, width, height, edit.factor);
+    case 'refine':
+      return refine_terrain(
+        data,
+        width,
+        height,
+        edit.factor,
+        edit.smoothness,
+        edit.peakSharpness,
+        edit.detail,
+        edit.decay,
+        edit.steep,
+        edit.ridged,
+        edit.spacing,
+        seed,
+        job.token,
+        job.onProgress,
+      );
+    case 'thermalErosion':
+      return thermal_erode(
+        data,
+        width,
+        height,
+        edit.iterations,
+        edit.talusDeg,
+        edit.rate,
+        edit.spacing,
+        job.token,
+        job.onProgress,
+      );
+    case 'hydraulicErosion':
+      return hydraulic_erode(
+        data,
+        width,
+        height,
+        edit.droplets,
+        edit.inertia,
+        edit.capacity,
+        edit.strength,
+        edit.deposition,
+        edit.evaporation,
+        edit.radius,
+        edit.spacing,
+        seed,
+        job.token,
+        job.onProgress,
+      );
     case 'carve':
       return carve(data, width, height, Int32Array.from(edit.cells));
     case 'water':
@@ -382,17 +485,36 @@ const api = {
     }
   },
 
-  /** Apply one edit-log entry to a grid (`seed` reseeds Roughen/Erode). */
+  /**
+   * Apply one edit-log entry to a grid (`seed` reseeds Roughen/Erode).
+   *
+   * `onProgress` and `token` are used by the long-running kinds only
+   * (`editLanes.ts`), which the client sends to the generation lane; like
+   * `generate`, the token is released when the call ends.
+   */
   async applyEdit(
     grid: TerrainGrid,
     seed: number,
     edit: TerrainEdit,
     transferInput = false,
-  ): Promise<GridReply<TerrainGrid>> {
+    onProgress?: (fraction: number) => void,
+    token = 0,
+  ): Promise<EditReply> {
     await ready;
-    const input = transferInput ? (grid.data.buffer as ArrayBuffer) : null;
-    const result = toPlain(applyEditToWasm(grid, seed, edit));
-    return gridReply(result, input, [result.data.buffer as ArrayBuffer]);
+    try {
+      const input = transferInput ? (grid.data.buffer as ArrayBuffer) : null;
+      const wasm = applyEditToWasm(grid, seed, edit, { token, onProgress });
+      // The deposition map is moved out before `toPlain` frees the handle.
+      const deposition = edit.kind === 'hydraulicErosion' ? wasm.take_deposition() : null;
+      const result = toPlain(wasm);
+      const buffers = [result.data.buffer as ArrayBuffer];
+      if (deposition) buffers.push(deposition.buffer as ArrayBuffer);
+      if (input) buffers.push(input);
+      const reply: EditReply = { result, input, deposition };
+      return Comlink.transfer(reply, [...new Set(buffers)]);
+    } finally {
+      if (token !== 0) release_cancel_token(token);
+    }
   },
 
   /**
@@ -613,6 +735,7 @@ const api = {
     overlay: Uint8Array = new Uint8Array(0),
     storedCodes: Uint8Array = new Uint8Array(0),
     transferInput = false,
+    wetness: Uint8Array = new Uint8Array(0),
   ): Promise<GridReply<Uint8Array>> {
     await ready;
     const input = transferInput ? (grid.data.buffer as ArrayBuffer) : null;
@@ -625,6 +748,7 @@ const api = {
       colorParams,
       overlay,
       storedCodes,
+      wetness,
     );
     return gridReply(codes, input, [codes.buffer as ArrayBuffer]);
   },
@@ -683,6 +807,71 @@ const api = {
     return Comlink.transfer(map, [map.buffer as ArrayBuffer]);
   },
 
+  /**
+   * The physical sky's transmittance and multi-scattering tables, RGBA
+   * binary16 texels (`kernel/src/sky.rs`).
+   */
+  async skyLuts(
+    atmosphere: number[],
+    transmittanceWidth: number,
+    transmittanceHeight: number,
+    multiScatterSize: number,
+  ): Promise<Uint16Array> {
+    await ready;
+    const halves = sky_luts(
+      new Float32Array(atmosphere),
+      transmittanceWidth,
+      transmittanceHeight,
+      multiScatterSize,
+    );
+    return Comlink.transfer(halves, [halves.buffer as ArrayBuffer]);
+  },
+
+  /**
+   * One FFT ocean tile (`kernel/src/ocean.rs`): three interleaved RG planes
+   * of `size²` texels — slopes, (height, Jacobian), horizontal displacement.
+   */
+  async oceanTile(params: number[], seed: number): Promise<Float32Array> {
+    await ready;
+    const tile = ocean_tile(new Float64Array(params), seed >>> 0);
+    return Comlink.transfer(tile, [tile.buffer as ArrayBuffer]);
+  },
+
+  /**
+   * The terrain analysis layers (`kernel/src/terrain/analysis.rs`):
+   * `AUX_LAYERS` RGBA8 layers of `(height+2)·(width+2)` texels. A
+   * generation-lane job like `generate`: `token` cancels it, and the token is
+   * released when the call ends. The grid is cloned, never moved.
+   */
+  async terrainAnalysis(
+    grid: TerrainGrid,
+    params: TerrainAnalysisParams,
+    water: Uint8Array | null,
+    deposition: Uint8Array | null,
+    onProgress?: (fraction: number) => void,
+    token = 0,
+  ): Promise<Uint8Array> {
+    await ready;
+    try {
+      const layers = terrain_analysis(
+        grid.data,
+        grid.width,
+        grid.height,
+        params.spacingX,
+        params.spacingY,
+        params.verticalScale,
+        water ?? new Uint8Array(0),
+        deposition ?? new Uint8Array(0),
+        params.horizon ?? false,
+        token,
+        onProgress,
+      );
+      return Comlink.transfer(layers, [layers.buffer as ArrayBuffer]);
+    } finally {
+      if (token !== 0) release_cancel_token(token);
+    }
+  },
+
   /** The 256-entry cloud density → colour table, as `R,G,B,A`. */
   async cloudTable(
     coverage: number,
@@ -700,6 +889,13 @@ const api = {
     await ready;
     const pattern = cloud_pattern(size, seed);
     return Comlink.transfer(pattern, [pattern.buffer as ArrayBuffer]);
+  },
+
+  /** The volumetric clouds' tileable 3D noise: `size³` RGBA8 voxels, x fastest. */
+  async cloudNoise(size: number, seed: number): Promise<Uint8Array> {
+    await ready;
+    const noise = cloud_noise(size, seed);
+    return Comlink.transfer(noise, [noise.buffer as ArrayBuffer]);
   },
 
   /** The dialog's *Landscape -> Cloud* conversion, rule 7.5. */
@@ -787,7 +983,7 @@ const api = {
     ]);
   },
 
-  /** Ask the running generation with this token to stop. */
+  /** Ask the running generation-lane job (a generation or a long edit) with this token to stop. */
   async cancelGeneration(token: number): Promise<void> {
     await ready;
     cancel(token);

@@ -2,31 +2,20 @@ import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Button, Window, WindowContent, WindowHeader } from 'react95';
 import styled from 'styled-components';
 
+import { BASE_LAYER_Z, isTopLayer, popLayer, pushLayer } from './layers';
 import { stackCss } from './Stack';
 
-/**
- * The open dialogs, bottom to top. A dialog nested in another one (the texture
- * gallery over the texture picker) must not let one Escape keypress or one
- * outside click reach both, so only the top layer reacts to them.
- */
-const layers: string[] = [];
-
-/** The z-index of the bottom layer; each further layer sits `LAYER_STEP` above. */
-const BASE_LAYER_Z = 900;
-const LAYER_STEP = 20;
-
-function isTopLayer(id: string): boolean {
-  return layers[layers.length - 1] === id;
-}
-
-const Overlay = styled.div`
+const Overlay = styled.div<{ $top: boolean }>`
   position: fixed;
   inset: 0;
   z-index: ${BASE_LAYER_Z};
   display: flex;
-  align-items: center;
+  align-items: ${({ $top }) => ($top ? 'flex-start' : 'center')};
+  padding-top: ${({ $top }) => ($top ? '12vh' : '16px')};
   justify-content: center;
-  padding: 16px;
+  padding-right: 16px;
+  padding-bottom: 16px;
+  padding-left: 16px;
   background: ${({ theme }) => theme.app.overlay};
 `;
 
@@ -70,6 +59,8 @@ export interface DialogProps {
   /** Buttons rendered bottom-right (e.g. OK / Cancel). */
   footer?: ReactNode;
   width?: number | string;
+  /** `top` anchors the window near the top edge (the command palette). */
+  placement?: 'center' | 'top';
   className?: string;
 }
 
@@ -78,7 +69,16 @@ export interface DialogProps {
  * on a click outside the window; the renderer's screen dialogs map onto this.
  * Dialogs stack, and only the topmost one closes on Escape.
  */
-export function Dialog({ open, title, onClose, children, footer, width, className }: DialogProps) {
+export function Dialog({
+  open,
+  title,
+  onClose,
+  children,
+  footer,
+  width,
+  placement = 'center',
+  className,
+}: DialogProps) {
   const titleId = useId();
   const shellRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
@@ -90,14 +90,9 @@ export function Dialog({ open, title, onClose, children, footer, width, classNam
   const layerId = useId();
   useLayoutEffect(() => {
     if (!open) return;
-    layers.push(layerId);
-    if (overlayRef.current) {
-      overlayRef.current.style.zIndex = String(BASE_LAYER_Z + (layers.length - 1) * LAYER_STEP);
-    }
-    return () => {
-      const index = layers.indexOf(layerId);
-      if (index >= 0) layers.splice(index, 1);
-    };
+    const z = pushLayer(layerId);
+    if (overlayRef.current) overlayRef.current.style.zIndex = String(z);
+    return () => popLayer(layerId);
   }, [open, layerId]);
 
   // A layout effect, not a passive one: the render progress dialog's close is
@@ -123,6 +118,7 @@ export function Dialog({ open, title, onClose, children, footer, width, classNam
     <Overlay
       ref={overlayRef}
       data-testid="dialog-overlay"
+      $top={placement === 'top'}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}

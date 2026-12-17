@@ -6,6 +6,10 @@
 //! `web/src/scene/terrain.ts`; this module is the reference replay used by the
 //! native tests and by the worker's per-edit calls.
 
+pub mod analysis;
+pub mod erosion;
+pub mod horizon;
+pub mod refine;
 pub mod tools;
 
 use crate::generation::{self, rng::Lcg, GenerateParams, ValleyParams};
@@ -46,6 +50,45 @@ pub enum Edit {
     Smudge { cells: Vec<(usize, usize)> },
     /// Vertical scale by an explicit factor.
     VerticalScale { factor: f64 },
+    /// Refine (Enhanced): smooth ×2 / ×4 subdivision with shaped detail
+    /// (`refine.rs`). A long edit: it runs on the generation lane.
+    Refine(refine::RefineParams),
+    /// Thermal (talus) erosion (Enhanced, `erosion.rs`). A long edit: it runs
+    /// on the generation lane.
+    ThermalErosion(erosion::ThermalParams),
+    /// Hydraulic (droplet) erosion (Enhanced, `erosion.rs`), seeded by the
+    /// scene seed. A long edit: it runs on the generation lane. Its
+    /// deposition map is a side output ([`apply_with_aux`]).
+    HydraulicErosion(erosion::HydraulicParams),
+}
+
+/// The side outputs an edit can produce besides the grid.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EditAux {
+    /// [`Edit::HydraulicErosion`]'s deposition map: one `u8` per buffer
+    /// sample (`erosion::hydraulic`).
+    pub deposition: Option<Vec<u8>>,
+}
+
+/// [`apply`], keeping the edit's side outputs ([`EditAux`]). Only
+/// [`Edit::HydraulicErosion`] has any today.
+pub fn apply_with_aux(
+    grid: &Grid,
+    seed: i32,
+    edit: &Edit,
+    sink: &mut dyn ProgressSink,
+) -> Result<(Grid, EditAux), String> {
+    if let Edit::HydraulicErosion(params) = edit {
+        let total = erosion::hydraulic_progress_units(grid.width(), grid.height(), params.droplets);
+        let out = erosion::hydraulic(grid, seed, params, &mut Progress::new(sink, total))?;
+        return Ok((
+            out.grid,
+            EditAux {
+                deposition: Some(out.deposition),
+            },
+        ));
+    }
+    Ok((apply(grid, seed, edit, sink)?, EditAux::default()))
 }
 
 /// Apply one edit to a grid. `seed` is the source's stored `random_seed`: the
@@ -112,6 +155,19 @@ pub fn apply(
         Edit::Brush { kind, col, row } => Ok(tools::brush(grid, *kind, *col, *row)),
         Edit::Smudge { cells } => Ok(tools::smudge(grid, cells)),
         Edit::VerticalScale { factor } => Ok(tools::vertical_scale(grid, *factor)),
+        Edit::Refine(params) => {
+            let total = refine::progress_units(grid.width(), grid.height(), params.factor);
+            refine::refine(grid, seed, params, &mut Progress::new(sink, total))
+        }
+        Edit::ThermalErosion(params) => {
+            let total = erosion::thermal_progress_units(
+                grid.width(),
+                grid.height(),
+                params.iterations.min(erosion::MAX_ITERATIONS),
+            );
+            erosion::thermal(grid, params, &mut Progress::new(sink, total))
+        }
+        Edit::HydraulicErosion(_) => apply_with_aux(grid, seed, edit, sink).map(|(grid, _)| grid),
     }
 }
 

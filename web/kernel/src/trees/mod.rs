@@ -17,6 +17,7 @@
 
 use crate::grid::Grid;
 
+pub mod ecology;
 pub mod geometry;
 mod poisson;
 
@@ -170,6 +171,14 @@ pub struct TreeParams {
     /// selection in [`poisson::place`]; false is the classic pass, byte for
     /// byte.
     pub poisson: bool,
+    /// Enhanced ecological placement (`ECOLOGICAL_TREES`). Only read by the
+    /// Poisson pass (it needs `poisson`): the per-cell acceptance probability is
+    /// multiplied by [`ecology::suitability`]. False leaves the Poisson pass
+    /// byte for byte as it was.
+    pub ecology: bool,
+    /// `tree_ecology`: `[moisture weight, max slope°, aspect bias]`
+    /// ([`ecology::EcologyParams`]).
+    pub tree_ecology: [f64; 3],
 }
 
 impl Default for TreeParams {
@@ -197,6 +206,8 @@ impl Default for TreeParams {
             user_trees: Vec::new(),
             house_cells: Vec::new(),
             poisson: false,
+            ecology: false,
+            tree_ecology: ecology::DEFAULT_ECOLOGY,
         }
     }
 }
@@ -258,6 +269,19 @@ pub fn placement_shape(grid: &Grid) -> (usize, usize) {
 /// so such a cell takes no draw. Houses are not written into the result (the
 /// house layer draws them).
 pub fn placement(grid: &Grid, color_map: &[u8], params: &TreeParams) -> Vec<u8> {
+    placement_with_wetness(grid, color_map, params, None)
+}
+
+/// [`placement`] with the terrain analysis' wetness layer (one byte per grid
+/// buffer sample, `uTerrainAux` 0.G) for the ecological pass. `None`, or a
+/// layer of the wrong length, gives the moisture term 1. Only read when both
+/// `poisson` and `ecology` are on.
+pub fn placement_with_wetness(
+    grid: &Grid,
+    color_map: &[u8],
+    params: &TreeParams,
+    wetness: Option<&[u8]>,
+) -> Vec<u8> {
     let grid = &*crate::coloring::scaled_grid(grid, params.vertical_scale);
     let (rows, cols) = placement_shape(grid);
     let stride = grid.full_width();
@@ -269,7 +293,17 @@ pub fn placement(grid: &Grid, color_map: &[u8], params: &TreeParams) -> Vec<u8> 
     if params.poisson {
         // Enhanced: the same eligibility rules, a deterministic blue-noise
         // subset instead of the independent per-cell draw.
-        poisson::place(grid, color_map, params, &occupied, &mut codes);
+        let suitability = params
+            .ecology
+            .then(|| ecology::suitability(grid, color_map, params, wetness));
+        poisson::place(
+            grid,
+            color_map,
+            params,
+            &occupied,
+            &mut codes,
+            suitability.as_deref(),
+        );
         return codes;
     }
     let lists = params.zone_lists();

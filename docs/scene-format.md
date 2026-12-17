@@ -30,7 +30,8 @@ entries are ignored.
 
 ## `scene.json`
 
-The top-level object has `format: "vistascape/1"` and the following members.
+The top-level object has `format: "vistascape/2"` (see [Versions](#versions))
+and the following members.
 Fields that a later app version added may be absent in an older file;
 `migrateDocument` fills them from the current defaults. Unknown fields are
 ignored, not rejected, unless the top-level `format` is unknown.
@@ -69,6 +70,25 @@ longer knows is dropped on read.
 are fixed by the format (sky, haze, horizon, trees, snow, cliffs, beach, water,
 houses, roads, …); see [formats/v4s.md](formats/v4s.md#colours-section).
 
+### `materials` (optional)
+
+Editor metadata of the Materials panel. Slot colours and attributes stay in
+`colours` (and reach `.V4S`); only the names, groups, locks and saved palettes
+live here, and the legacy writers never read them.
+
+```json
+{ "names": { "51": "Lagoon" },
+  "groups": [ { "id": "g1", "name": "Alpine", "slots": [42, 43, 44, 45] } ],
+  "locked": [33],
+  "palettes": [ { "id": "p1", "name": "Moss", "colours": [[34, 60, 20]] } ] }
+```
+
+`names` is keyed by slot number (a user name overrides the catalogue name),
+`locked` slots are skipped by multi-slot writes (paste, Spread, Gradient,
+relative edits), `groups` are user selections and `palettes` are swatch lists
+saved from an import. Every part is optional; malformed parts are dropped on
+read.
+
 ### `terrain`
 
 ```json
@@ -84,9 +104,12 @@ houses, roads, …); see [formats/v4s.md](formats/v4s.md#colours-section).
   range.
 - `edits` is an ordered log of deterministic grid operations: `fractalize`,
   `stretch`, `smooth`, `erode`, `enlargeAll`, `enlargeSection`, `shrink`,
-  `brush`, `smudge`, `verticalScale`, `carve`, `water`. Replaying the log over
-  the source produces the working grid; the grid itself is never stored in the
-  JSON.
+  `brush`, `smudge`, `verticalScale`, `refine`, `carve`, `water`. Replaying
+  the log over the source produces the working grid; the grid itself is never
+  stored in the JSON.
+  A `vistascape/2` file whose log holds a kind this build does not know is
+  refused with a message naming the kind; a `vistascape/1` file has such an
+  entry dropped (no `vistascape/1` writer produced one).
 - `stretch` is the optional non-destructive Stretch parameter. The derivation
   replays one temporary `stretch` edit with this feature size inside the log,
   after the first `afterEdit` entries and before any later ones (so edits made
@@ -169,11 +192,14 @@ map blobs and section offsets, and similar carry-through data. New scenes have
 ## Reading and writing
 
 1. Unzip the archive.
-2. Read `scene.json` and validate the top-level `format`.
+2. Read `scene.json` and check the top-level `format` against the versions
+   this build reads. A newer `vistascape/N` is refused with a message saying
+   the file needs a newer app; any other value is refused as not a scene.
 3. For every `blobs/*` entry, verify the SHA-256, then store the bytes in the
    blob store.
 4. Validate the document shape, then migrate missing fields from the defaults.
-5. Writing is the inverse: collect the blob ids the document references,
+5. Writing always produces the current format (`vistascape/2`), whatever
+   version was read. Writing is otherwise the inverse: collect the blob ids the document references,
    fetch each blob, verify it exists, and write `scene.json` plus the blobs.
 
 An archive is self-contained: opening it on another machine needs no external
@@ -183,7 +209,8 @@ when the corresponding slot has no embedded blob.
 
 ## Compatibility rules
 
-- The format tag changes when the document shape changes incompatibly. A newer
+- The format tag changes when the document shape changes incompatibly, or
+  when a document may carry data an older reader would silently drop. A newer
   archive is rejected with a clear message rather than half-read.
 - Additive changes keep the old tag: a new optional member is filled from the
   defaults when absent, so older archives open.
@@ -192,3 +219,14 @@ when the corresponding slot has no embedded blob.
 - The JSON is not canonicalised: field order and whitespace are not part of
   the contract, and two writers may produce different bytes for the same
   document.
+
+## Versions
+
+| Format | Reads | Change |
+| --- | --- | --- |
+| `vistascape/1` | yes (migrated) | The first document format. |
+| `vistascape/2` | yes (written) | Same shape as `vistascape/1`. The edit log may hold kinds a `vistascape/1` reader does not know (erosion, refinement), so those readers refuse the file instead of dropping the edits. |
+
+Reading a `vistascape/1` file needs no field changes: the document is read as
+is and re-tagged `vistascape/2`, so saving it writes the current format. An
+app that only reads `vistascape/1` refuses a `vistascape/2` file.

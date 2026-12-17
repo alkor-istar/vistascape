@@ -1,15 +1,12 @@
-import { Button, Toolbar } from 'react95';
+import { FilePlus, Redo2, Search, Undo2 } from 'lucide-react';
+import { Toolbar } from 'react95';
 import styled from 'styled-components';
 import { useShallow } from 'zustand/react/shallow';
 
 import { TopoMap } from '@/app/layout/TopoMap';
 import { ViewportSlot } from '@/app/layout/ViewportHost';
-import { Panel, Stack } from '@/app/ui';
+import { Button, Panel, Stack } from '@/app/ui';
 import { selectSceneInfo, useSceneStore } from '@/scene/store';
-
-const SwapRow = styled.div`
-  flex: none;
-`;
 
 const Info = styled.dl`
   display: grid;
@@ -35,6 +32,15 @@ const ToolbarRow = styled(Toolbar)`
   justify-content: stretch;
 `;
 
+const ActionToolbar = styled(Toolbar)`
+  gap: 4px;
+  flex: none;
+`;
+
+const Spring = styled.span`
+  flex: 1 1 0;
+`;
+
 /**
  * The scene summary owns a fixed slice of the column so the map/viewport above
  * it gets the rest; the body scrolls if the column is too short.
@@ -50,15 +56,25 @@ export interface LeftColumnProps {
   /** True when the 3D viewport occupies the sidebar and the topo map the centre. */
   swapped: boolean;
   onSwap: () => void;
+  onNewScene: () => void;
+  onSearch: () => void;
 }
 
 /**
  * Left column: topographic map (or, when swapped, a slot for the single 3D
- * viewport) over the scene summary, with the Swap views and Render buttons
- * below. `grow` lets the same element fill the narrow-layout drawer.
+ * viewport) over the scene summary, with the Render button below. `grow` lets the same element fill the narrow-layout drawer.
  */
-export function LeftColumn({ onRender, renderDisabled = false, swapped, onSwap }: LeftColumnProps) {
+export function LeftColumn({
+  onRender,
+  renderDisabled = false,
+  swapped,
+  onSwap,
+  onNewScene,
+  onSearch,
+}: LeftColumnProps) {
   const info = useSceneStore(useShallow(selectSceneInfo));
+  const canUndo = useSceneStore((state) => state.past.length > 0);
+  const canRedo = useSceneStore((state) => state.future.length > 0);
   const elevation =
     info.minElevation !== null && info.maxElevation !== null
       ? `${info.minElevation} … ${info.maxElevation} m`
@@ -69,23 +85,41 @@ export function LeftColumn({ onRender, renderDisabled = false, swapped, onSwap }
       {/* Holds whichever view currently lives in the sidebar (topo map or the
           viewport slot; the viewport itself is rendered once by the shell). */}
       <Stack grow fill gap={0}>
-        {swapped ? <ViewportSlot /> : <TopoMap />}
+        {swapped ? <ViewportSlot /> : <TopoMap onSwap={onSwap} swapped={swapped} />}
       </Stack>
 
-      <SwapRow>
-        <Button
-          fullWidth
-          onClick={onSwap}
-          aria-pressed={swapped}
-          title={
-            swapped
-              ? 'Put the topographic map back in the sidebar and the 3D viewport in the centre'
-              : 'Put the 3D viewport in the sidebar and the topographic map in the centre'
-          }
-        >
-          Swap views
+      <ActionToolbar aria-label="Quick actions">
+        <Button square title="New scene" aria-label="New scene" onClick={onNewScene}>
+          <FilePlus size={16} aria-hidden />
         </Button>
-      </SwapRow>
+        <Button
+          square
+          title="Undo (Ctrl+Z)"
+          aria-label="Undo"
+          disabled={!canUndo}
+          onClick={() => useSceneStore.getState().undo()}
+        >
+          <Undo2 size={16} aria-hidden />
+        </Button>
+        <Button
+          square
+          title="Redo (Ctrl+Shift+Z)"
+          aria-label="Redo"
+          disabled={!canRedo}
+          onClick={() => useSceneStore.getState().redo()}
+        >
+          <Redo2 size={16} aria-hidden />
+        </Button>
+        <Spring />
+        <Button
+          square
+          title="Search settings, commands and screens (Ctrl+K)"
+          aria-label="Search"
+          onClick={onSearch}
+        >
+          <Search size={16} aria-hidden />
+        </Button>
+      </ActionToolbar>
 
       <ScenePanel title="Scene">
         <Info>

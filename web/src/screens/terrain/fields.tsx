@@ -81,7 +81,7 @@ export interface SeedFieldProps {
 }
 
 /**
- * Seed field plus Randomize. The displayed value is the stored `random_seed`:
+ * Seed field plus Randomize and generate. The displayed value is the stored `random_seed`:
  * the renderer's field handler stores the typed integer exactly (`the implementation =
  * field int`), and only the `.SCR` text path rounds through a 32-bit float
  * (docs/architecture.md rule 11).
@@ -103,8 +103,15 @@ export function SeedField({ value, onChange, onRandomize, disabled = false }: Se
           ariaLabel="Seed"
           width={96}
         />
-        <Button size="sm" onClick={onRandomize} disabled={disabled} title="Randomize the seed">
-          Randomize
+        <Button
+          primary
+          size="sm"
+          onClick={onRandomize}
+          disabled={disabled}
+          title="Pick a new seed and generate the landscape"
+          data-testid="generate"
+        >
+          Randomize and generate
         </Button>
       </Row>
     </Field>

@@ -1,0 +1,110 @@
+{
+  "presets": [
+    {
+      "id": "golden-hour",
+      "label": "Golden hour",
+      "description": "Low warm sun, long shadows, amber haze.",
+      "settings": {
+        "sun_from_time": 0,
+        "sun_azimuth": -60,
+        "sun_declination": 9,
+        "haze": 300,
+        "contrast": 200
+      },
+      "colours": {
+        "33": { "rgb": [112, 136, 192] },
+        "32": { "rgb": [248, 184, 112] },
+        "25": { "rgb": [240, 176, 120] },
+        "26": { "rgb": [236, 168, 112] },
+        "76": { "rgb": [255, 214, 170] }
+      }
+    },
+    {
+      "id": "overcast",
+      "label": "Overcast",
+      "description": "Flat grey light, soft contrast, pale haze.",
+      "settings": {
+        "sun_from_time": 0,
+        "sun_declination": 55,
+        "contrast": 110,
+        "haze": 220,
+        "shadows": 0
+      },
+      "colours": {
+        "33": { "rgb": [150, 160, 172] },
+        "32": { "rgb": [184, 188, 192] },
+        "25": { "rgb": [176, 180, 184] },
+        "26": { "rgb": [172, 176, 180] },
+        "76": { "rgb": [200, 202, 206] }
+      }
+    },
+    {
+      "id": "winter",
+      "label": "Winter",
+      "description": "Snow comes down the slopes, trees thin out, cold blue light.",
+      "settings": {
+        "sun_from_time": 0,
+        "sun_declination": 18,
+        "tree_line": 450,
+        "snow_line": 500,
+        "haze": 180
+      },
+      "colours": {
+        "33": { "rgb": [104, 136, 188] },
+        "32": { "rgb": [176, 200, 224] },
+        "25": { "rgb": [188, 208, 228] },
+        "26": { "rgb": [180, 200, 220] }
+      }
+    },
+    {
+      "id": "desert",
+      "label": "Desert",
+      "description": "Hard sun, no snow, dry warm haze.",
+      "settings": {
+        "sun_from_time": 0,
+        "sun_declination": 62,
+        "tree_line": 40,
+        "snow_line": 20000,
+        "haze": 140,
+        "contrast": 215
+      },
+      "colours": {
+        "33": { "rgb": [104, 152, 216] },
+        "32": { "rgb": [232, 208, 168] },
+        "25": { "rgb": [236, 212, 172] },
+        "26": { "rgb": [232, 204, 160] }
+      }
+    },
+    {
+      "id": "clear-noon",
+      "label": "Clear noon",
+      "description": "High sun, deep blue sky, crisp distance.",
+      "settings": { "sun_from_time": 0, "sun_declination": 76, "haze": 60, "contrast": 192 },
+      "colours": {
+        "33": { "rgb": [56, 112, 208] },
+        "32": { "rgb": [152, 188, 232] },
+        "25": { "rgb": [168, 198, 236] },
+        "26": { "rgb": [160, 192, 232] }
+      }
+    },
+    {
+      "id": "night",
+      "label": "Night",
+      "description": "Sun below the horizon, a dark blue sky and dim light.",
+      "settings": {
+        "sun_from_time": 0,
+        "sun_declination": 2,
+        "haze": 120,
+        "exposure": 70,
+        "contrast": 150
+      },
+      "colours": {
+        "33": { "rgb": [6, 10, 32] },
+        "32": { "rgb": [18, 26, 56] },
+        "25": { "rgb": [14, 20, 44] },
+        "26": { "rgb": [14, 20, 44] },
+        "76": { "rgb": [40, 48, 80] }
+      }
+    }
+  ]
+}

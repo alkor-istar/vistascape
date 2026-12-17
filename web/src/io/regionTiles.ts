@@ -14,6 +14,7 @@
  */
 import type { OpenedFile } from '@/io/fileAccess';
 import { parseHeightFile } from '@/io/heightImport';
+import { mercatorMetresPerPixel, terrariumPlacement } from '@/io/terrarium';
 import { sniffHeightFile, type RegionFileKind, type RegionTile } from '@/io/region';
 import { getKernelClient } from '@/kernel/singleton';
 import { parseContainer } from '@/scene/v4s';
@@ -96,7 +97,33 @@ function tileFromParsedHeight(
     unit: 'metres',
     format: parsed.meta.format || kind,
     warnings: parsed.meta.warnings,
+    ...(parsed.geo ? { geo: parsed.geo } : {}),
+    ...(parsed.abutting ? { abutting: true } : {}),
+    ...(parsed.mercator ? { mercator: parsed.mercator } : {}),
   };
+}
+
+/**
+ * Terrarium tiles at different latitudes have slightly different ground
+ * spacings. A tile set is one landscape, so give every tile the spacing at the
+ * set's mean latitude and re-lay the lattice origins to match.
+ */
+export function harmoniseTerrariumTiles(tiles: RegionTile[]): void {
+  const mercator = tiles.filter((tile) => tile.mercator);
+  if (mercator.length < 2 || mercator.length !== tiles.length) return;
+  const zoom = mercator[0]!.mercator!.z;
+  if (mercator.some((tile) => tile.mercator!.z !== zoom)) {
+    throw new Error('the Terrarium tiles are at different zoom levels; open one zoom at a time');
+  }
+  const meanLat = mercator.reduce((sum, tile) => sum + (tile.geo?.lat ?? 0), 0) / mercator.length;
+  for (const tile of mercator) {
+    const cell = mercatorMetresPerPixel(zoom, tile.width, meanLat);
+    tile.cellX = cell;
+    tile.cellY = cell;
+    const placement = terrariumPlacement(tile.mercator!, tile.width, tile.height, cell);
+    tile.originX = placement.originX;
+    tile.originY = placement.originY;
+  }
 }
 
 /** Decode one picked file as a region tile. */
@@ -113,7 +140,7 @@ async function parseRegionTileFile(name: string, bytes: Uint8Array): Promise<Reg
       const container = await getKernelClient().parseV4s(bytes);
       return vistaTile(name, parseContainer(container));
     }
-    const parsed = await parseHeightFile(bytes, kind);
+    const parsed = await parseHeightFile(bytes, kind, name);
     return tileFromParsedHeight(name, kind, parsed);
   } catch (error) {
     const text = errorText(error);
@@ -127,6 +154,7 @@ export async function parseRegionTileFiles(files: readonly OpenedFile[]): Promis
   for (const file of files) {
     tiles.push(await parseRegionTileFile(file.name, file.bytes));
   }
+  harmoniseTerrariumTiles(tiles);
   return tiles;
 }
 

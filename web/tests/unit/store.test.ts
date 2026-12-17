@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createDefaultDocument } from '@/scene/document';
 import {
+  areaOfPatchPath,
   COALESCE_WINDOW_MS,
   createSceneStore,
   selectSceneInfo,
@@ -26,7 +27,7 @@ describe('edits and undo', () => {
     expect(state().isDirty()).toBe(false);
     expect(state().document.settings.haze).toBe(100);
     expect(state().past).toHaveLength(0);
-    expect(state().document.format).toBe('vistascape/1');
+    expect(state().document.format).toBe('vistascape/2');
   });
 
   it('records one undo step per committed edit', () => {
@@ -163,6 +164,40 @@ describe('edits and undo', () => {
     });
   });
 
+  it('retracts the newest step without making it redoable', () => {
+    const revision = state().revision;
+    const settings = state().revisions.settings;
+    const terrain = state().revisions.terrain;
+    state().update((draft) => {
+      draft.settings.haze = 250;
+    });
+    state().retract();
+    expect(state().document.settings.haze).toBe(100);
+    expect(state().revision).toBe(revision);
+    expect(state().past).toHaveLength(0);
+    expect(state().future).toHaveLength(0);
+    // The touched area's counter moves on (caches invalidate), others do not.
+    expect(state().revisions.settings).toBe(settings + 2);
+    expect(state().revisions.terrain).toBe(terrain);
+    // Nothing left to retract: a no-op.
+    state().retract();
+    expect(state().revision).toBe(revision);
+  });
+
+  it('leaves an existing redo stack alone when it retracts', () => {
+    state().update((draft) => {
+      draft.settings.haze = 250;
+    });
+    state().update((draft) => {
+      draft.settings.sky = 0;
+    });
+    state().undo();
+    const future = state().future;
+    state().retract();
+    expect(state().document.settings.haze).toBe(100);
+    expect(state().future).toBe(future);
+  });
+
   it('clears the history when a file is loaded', () => {
     state().update((draft) => {
       draft.settings.haze = 300;
@@ -234,5 +269,77 @@ describe('scene info', () => {
     expect([info.width, info.height]).toEqual([2050, 2050]);
     expect([info.minElevation, info.maxElevation]).toEqual([111, 2502]);
     expect(info.dirty).toBe(true);
+  });
+});
+
+describe('editor and animation areas', () => {
+  it('maps the optional extension heads to explicit areas', () => {
+    for (const head of ['materials', 'views', 'looks', 'renderQueue']) {
+      expect(areaOfPatchPath([head, 'x'])).toBe('editor');
+    }
+    expect(areaOfPatchPath(['animation', 'tracks', 0])).toBe('animation');
+    expect(areaOfPatchPath(['geo'])).toBe('settings');
+    // Existing mappings and the settings fallback are unchanged.
+    expect(areaOfPatchPath(['roads'])).toBe('objects');
+    expect(areaOfPatchPath(['textures'])).toBe('terrain');
+    expect(areaOfPatchPath(['somethingNew'])).toBe('settings');
+  });
+
+  it('starts every area at zero', () => {
+    expect(state().revisions).toEqual({
+      settings: 0,
+      colours: 0,
+      terrain: 0,
+      objects: 0,
+      trees: 0,
+      path: 0,
+      editor: 0,
+      animation: 0,
+    });
+  });
+
+  it('bumps only the editor area for editor metadata, and only animation for tracks', () => {
+    const before = state().revisions;
+    state().update((draft) => {
+      draft.materials = { names: { '12': 'Moss' } };
+    });
+    expect(state().revisions.editor).toBe(before.editor + 1);
+    expect(state().revisions.settings).toBe(before.settings);
+    expect(state().revisions.animation).toBe(before.animation);
+
+    state().update((draft) => {
+      draft.animation = { tracks: [] };
+    });
+    expect(state().revisions.animation).toBe(before.animation + 1);
+    expect(state().revisions.editor).toBe(before.editor + 1);
+  });
+
+  it('does not move settings-keyed caches for editor edits', () => {
+    const settings = state().revisions.settings;
+    state().update((draft) => {
+      draft.looks = { active: 'dusk' };
+      draft.renderQueue = [];
+    });
+    expect(state().revisions.settings).toBe(settings);
+  });
+
+  it('undo restores the extension fields and bumps their area again', () => {
+    state().update((draft) => {
+      draft.materials = { names: { '3': 'Rock' } };
+    });
+    const afterEdit = state().revisions.editor;
+    state().undo();
+    expect(state().document.materials).toBeUndefined();
+    expect(state().revisions.editor).toBe(afterEdit + 1);
+    state().redo();
+    expect(state().document.materials).toEqual({ names: { '3': 'Rock' } });
+    expect(state().revisions.editor).toBe(afterEdit + 2);
+  });
+
+  it('replaceDocument bumps the new areas too', () => {
+    const before = state().revisions;
+    state().replaceDocument(createDefaultDocument(), 'scene.vscape');
+    expect(state().revisions.editor).toBe(before.editor + 1);
+    expect(state().revisions.animation).toBe(before.animation + 1);
   });
 });

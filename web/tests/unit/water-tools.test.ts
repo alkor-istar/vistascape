@@ -98,9 +98,7 @@ async function openSynthetic(): Promise<{
 function yesToAll() {
   return {
     lakeLevel: async (level: number) => level,
-    accept: async () => true,
     eraseOld: async () => true,
-    acceptSea: async () => true,
   };
 }
 
@@ -176,16 +174,6 @@ describe('Create lake / Create river from a topo click (D7 §6)', () => {
     });
     expect(differing(grid().data, direct.heights)).toBe(0);
     expect(waterCells(getTerrainRuntime().waterSlots)).toEqual(waterCells(direct.slots));
-  });
-
-  it('restores the landscape when the lake is not accepted', async () => {
-    const { base } = await openSynthetic();
-    setWaterToolPrompter({ ...yesToAll(), accept: async () => false });
-    await applyWaterClick('lake', cellPoint(4, 4));
-    await whenTerrainSettled();
-    expect(store().document.terrain.edits).toEqual([]);
-    expect(differing(grid().data, base.data)).toBe(0);
-    expect(store().past.length).toBe(0);
   });
 
   it('offers the clicked height in world metres at a non-1 vertical scale (T17)', async () => {

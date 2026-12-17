@@ -24,6 +24,7 @@
  * and the export header records `applied · edits · setting`.
  */
 import type { SceneDocument } from './document';
+import { activeEdits } from './terrain';
 
 type ScaleDocument = Pick<SceneDocument, 'importV4s' | 'settings' | 'terrain'>;
 
@@ -41,7 +42,7 @@ export function finiteVerticalScale(value: number | null | undefined): number {
 /** Product of the edit log's destructive `verticalScale` factors (1 if none). */
 export function editVerticalScale(document: Pick<SceneDocument, 'terrain'>): number {
   let factor = 1;
-  for (const edit of document.terrain.edits) {
+  for (const edit of activeEdits(document.terrain.edits)) {
     if (edit.kind === 'verticalScale' && Number.isFinite(edit.factor)) factor *= edit.factor;
   }
   return factor;

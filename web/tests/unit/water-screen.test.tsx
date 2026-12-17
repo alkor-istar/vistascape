@@ -11,6 +11,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { MemoryBlobStore, setSceneBlobStore } from '@/io/blobStore';
+import { MaterialsPanel } from '@/screens/materials/MaterialEditor';
 import { WaterScreen } from '@/screens/WaterScreen';
 import { textureGroup } from '@/screens/texture/textureSlots';
 import { WaterToolPrompts } from '@/screens/topo/WaterToolPrompts';
@@ -124,10 +125,15 @@ describe('Water screen controls (features/water.md)', () => {
 
   it('opens the shared colour editor on the water page', async () => {
     const user = userEvent.setup();
-    renderWithTheme(<WaterScreen />);
+    renderWithTheme(
+      <>
+        <WaterScreen />
+        <MaterialsPanel />
+      </>,
+    );
     await user.click(screen.getByRole('button', { name: 'Colours…' }));
-    expect(screen.getByRole('dialog')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Water' })).toBeTruthy();
+    const dialog = screen.getByRole('dialog', { name: 'Materials' });
+    expect(await within(dialog).findByRole('option', { name: /^water1 \(#/ })).toBeTruthy();
   });
 
   it('opens the shared water texture dialog and edits the document', async () => {
@@ -212,7 +218,7 @@ describe('water tool prompts (D7 §6.1)', () => {
     return { lakes };
   }
 
-  it('asks for the level (default: the clicked height), then for acceptance', async () => {
+  it('asks for the level (default: the clicked height), and applies the lake without a confirmation', async () => {
     const { lakes } = await openLandscape();
     useSceneStore.getState().update((document) => {
       document.settings.sea_level = 100;
@@ -230,8 +236,6 @@ describe('water tool prompts (D7 §6.1)', () => {
     await user.clear(input);
     await user.type(input, '250{Enter}');
     await user.click(screen.getByRole('button', { name: 'OK' }));
-    await screen.findByText('Accept lake?');
-    await user.click(screen.getByRole('button', { name: 'Yes' }));
     await done;
     expect(lakes).toEqual([250]);
     // Recorded in raw metres: the sunk 251 plus the sea.
@@ -254,7 +258,7 @@ describe('water tool prompts (D7 §6.1)', () => {
     expect(useSceneStore.getState().document.terrain.edits).toEqual([]);
   });
 
-  it('asks to erase old water and to accept the sea, and No leaves the history alone', async () => {
+  it('asks to erase old water, and No leaves the history alone', async () => {
     await openLandscape();
     useSceneStore.getState().update((document) => {
       document.settings.sea_level = 100;
@@ -280,21 +284,9 @@ describe('water tool prompts (D7 §6.1)', () => {
       future: useSceneStore.getState().future.length,
     }).toEqual(before);
 
-    // Erase -> Yes, then Accept Sea? -> No keeps the old level.
-    const rejected = setSeaLevel(150, { shiftCamera: false });
-    await screen.findByText('Erase old Rivers/Lakes/Seas?');
-    await user.click(screen.getByRole('button', { name: 'Yes' }));
-    await screen.findByText('Accept Sea?');
-    await user.click(screen.getByRole('button', { name: 'No' }));
-    await rejected;
-    expect(settings().sea_level).toBe(100);
-    expect(useSceneStore.getState().future).toEqual([]);
-
-    // Yes to both applies the level.
+    // Yes applies the level (no further confirmation).
     const accepted = setSeaLevel(150, { shiftCamera: false });
     await screen.findByText('Erase old Rivers/Lakes/Seas?');
-    await user.click(screen.getByRole('button', { name: 'Yes' }));
-    await screen.findByText('Accept Sea?');
     await user.click(screen.getByRole('button', { name: 'Yes' }));
     await accepted;
     await whenTerrainSettled();

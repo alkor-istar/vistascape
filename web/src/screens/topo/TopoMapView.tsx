@@ -9,7 +9,7 @@
  * state as the scene.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Focus, Move, SearchX, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeftRight, Focus, Move, SearchX, ZoomIn, ZoomOut } from 'lucide-react';
 import styled from 'styled-components';
 
 import { Button } from '@/app/ui';
@@ -73,6 +73,22 @@ const Canvas = styled.canvas<{ $pixelated: boolean }>`
   width: 100%;
   height: 100%;
   image-rendering: ${({ $pixelated }) => ($pixelated ? 'pixelated' : 'auto')};
+`;
+
+/** The north arrow shown for a georeferenced DEM (the map is always north-up). */
+const NorthArrow = styled.div`
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: #ffd9a0;
+  text-shadow: 0 0 2px rgba(16, 20, 15, 0.9);
+  pointer-events: none;
 `;
 
 /** The view before there is a grid to fit (nothing is drawn). */
@@ -162,9 +178,13 @@ function releasePointer(event: React.PointerEvent<HTMLCanvasElement>): void {
 
 export interface TopoMapViewProps {
   className?: string;
+  /** When given, the toolbar shows a button that swaps the map with the 3D viewport. */
+  onSwap?: () => void;
+  /** True when the map is in the centre workspace (viewport in the sidebar). */
+  swapped?: boolean;
 }
 
-export function TopoMapView({ className }: TopoMapViewProps) {
+export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewProps) {
   const session = useTerrainRuntime();
   const grid = session.grid;
   const spacing = session.spacing;
@@ -222,6 +242,7 @@ export function TopoMapView({ className }: TopoMapViewProps) {
   const pathNodes = useSceneStore((state) => state.document.path.nodes);
   const colourSlots = useSceneStore((state) => state.document.colours.slots);
   const terrain = useSceneStore((state) => state.document.terrain);
+  const northUp = useSceneStore((state) => state.document.geo?.northUp === true);
   const paints = useSceneStore((state) => state.document.paints);
   const waterSlots = session.waterSlots;
 
@@ -821,9 +842,16 @@ export function TopoMapView({ className }: TopoMapViewProps) {
         <Empty data-testid="topo-empty">
           {session.status === 'generating'
             ? 'Generating the landscape…'
-            : 'No landscape yet — press Generate.'}
+            : 'No landscape yet — press Randomize and generate.'}
         </Empty>
       )}
+
+      {northUp ? (
+        <NorthArrow data-testid="topo-north" role="img" aria-label="North is up">
+          <span aria-hidden>▲</span>
+          <span aria-hidden>N</span>
+        </NorthArrow>
+      ) : null}
 
       <ZoomRow role="group" aria-label="Map view">
         <Button
@@ -880,6 +908,23 @@ export function TopoMapView({ className }: TopoMapViewProps) {
         >
           <Move size={16} aria-hidden />
         </Button>
+        {onSwap ? (
+          <Button
+            type="button"
+            size="sm"
+            square
+            aria-label="Swap views"
+            aria-pressed={swapped}
+            title={
+              swapped
+                ? 'Put the topographic map back in the sidebar and the 3D viewport in the centre'
+                : 'Put the 3D viewport in the sidebar and the topographic map in the centre'
+            }
+            onClick={onSwap}
+          >
+            <ArrowLeftRight size={16} aria-hidden />
+          </Button>
+        ) : null}
       </ZoomRow>
       {brush !== 'none' && brushPoint && brushRadius > 0 ? (
         <BrushRing

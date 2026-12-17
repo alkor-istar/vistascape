@@ -117,12 +117,12 @@ describe('Landscape → Cloud elevation range', () => {
 });
 
 describe('Sky screen: Landscape → Cloud (A7)', () => {
-  it('sits beside Generate and is disabled until a landscape exists', () => {
+  it('sits with the pattern buttons and is disabled until a landscape exists', () => {
     renderWithTheme(<SkyScreen />);
-    const generate = screen.getByRole('button', { name: 'Generate' });
+    const save = screen.getByRole('button', { name: 'Save .CLD…' });
     const convert = screen.getByRole('button', { name: 'Landscape → Cloud' });
-    expect(convert.parentElement).toBe(generate.parentElement);
-    expect(generate.nextElementSibling).toBe(convert);
+    expect(convert.parentElement).toBe(save.parentElement);
+    expect(save.nextElementSibling).toBe(convert);
     // A fresh document has no derived grid yet.
     expect(convert).toBeDisabled();
   });

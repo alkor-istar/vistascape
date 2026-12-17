@@ -28,13 +28,30 @@ import {
   subscribeTextureAssets,
   type TextureAssets,
 } from '@/scene/textureAssets';
+import { subscribeOceanField } from '@/scene/oceanField';
 import { getWaveField, subscribeWaveField, type WaveField } from '@/scene/waterField';
+import {
+  getAnalysisView,
+  getTerrainAnalysis,
+  subscribeAnalysisView,
+  subscribeTerrainAnalysis,
+} from '@/scene/terrainAnalysis';
 import { getTerrainRuntime } from '@/scene/terrainRuntime';
+import {
+  getTextureRelief,
+  subscribeTextureRelief,
+  syncTextureRelief,
+  type TextureRelief,
+} from '@/scene/textureRelief';
 import { useSceneStore } from '@/scene/store';
 import type { SceneDocument } from '@/scene/document';
 import type { TerrainGrid } from '@/scene/terrain';
 
-import { resolveFeatures } from './features';
+import { currentFeatures } from './features';
+import { getLookOverride, subscribeLookOverride, withLookOverride } from './lookOverride';
+import { getTrackOverride, subscribeTrackOverride, withTrackOverride } from './trackOverride';
+import type { TrackOverlay } from '@/scene/tracks';
+import type { LookPreset } from '@/scene/lookPresets';
 import {
   getPreviewCameraOverride,
   setPreviewCameraOverride,
@@ -42,7 +59,14 @@ import {
   withPreviewCameraOverride,
   type PreviewCameraOverride,
 } from './previewCamera';
+import {
+  getPreviewLightOverride,
+  subscribePreviewLightOverride,
+  withPreviewLightOverride,
+  type PreviewLightOverride,
+} from './previewLight';
 import { Renderer, type RenderStats } from './renderer';
+import type { AnalysisView, TerrainAuxMaps } from './terrainAux';
 
 /** The frame rate the preview aims for (User input 2). */
 export const TARGET_FPS = 30;
@@ -170,6 +194,8 @@ export class Preview {
   private raf = 0;
   private running = false;
   private dirty = true;
+  private captures: { resolve: (image: ImageBitmap) => void; reject: (error: unknown) => void }[] =
+    [];
   private disposed = false;
   /** When a frame exception was last reported (`FRAME_ERROR_REPORT_MS`). */
   private lastErrorReportAt = -Infinity;
@@ -179,10 +205,16 @@ export class Preview {
   private lastMaps: DerivedMaps | null = null;
   private lastAssets: AtmosphereAssets | null = null;
   private lastWave: WaveField | null = null;
+  private lastAux: TerrainAuxMaps | null = null;
+  private lastRelief: TextureRelief | null = null;
+  private lastAnalysisView: AnalysisView = 'off';
   private lastTextures: TextureAssets | null = null;
   private lastImages: ImageAssets | null = null;
   /** The camera override the last pushed scene used. */
   private lastCameraOverride: PreviewCameraOverride | null = null;
+  private lastLightOverride: PreviewLightOverride | null = null;
+  private lastLookOverride: LookPreset | null = null;
+  private lastTrackOverride: TrackOverlay | null = null;
   /** The renderer generation the scene was pushed to (bumped on context restore). */
   private lastGeneration = -1;
   private lastKey = '';
@@ -228,13 +260,20 @@ export class Preview {
       // atmosphere tables, the wave height field, the texture maps and the
       // background/foreground overlays.
       subscribeColorMaps(markDirty),
+      subscribeTerrainAnalysis(markDirty),
+      subscribeAnalysisView(markDirty),
       subscribeAtmosphereAssets(markDirty),
       subscribeWaveField(markDirty),
+      subscribeOceanField(markDirty),
       subscribeTextureAssets(markDirty),
+      subscribeTextureRelief(markDirty),
       subscribeImageAssets(markDirty),
       // A scrubbed path frame is a transient camera, not a document edit: the
       // preview must redraw when it changes or is cleared.
       subscribePreviewCameraOverride(markDirty),
+      subscribePreviewLightOverride(markDirty),
+      subscribeLookOverride(markDirty),
+      subscribeTrackOverride(markDirty),
       // File ▸ Settings ▸ Enhanced changes which shader variants (and so which
       // programs) the next frame needs.
       subscribeFeatureSettings(markDirty),
@@ -272,6 +311,70 @@ export class Preview {
     this.dirty = true;
   }
 
+  /**
+   * A copy of the next drawn frame as an `ImageBitmap` (the eyedropper, the
+   * compare view). The canvas keeps `preserveDrawingBuffer` off, so the copy
+   * is taken inside the frame callback, right after the draw and before the
+   * browser composites it. Forces a redraw; rejects when the preview is
+   * disposed or has no renderer first. Resolves with the bitmap at canvas
+   * (drawing buffer) size; the caller owns it and should `close()` it.
+   */
+  captureFrame(): Promise<ImageBitmap> {
+    if (this.disposed || !this.renderer?.available) {
+      return Promise.reject(new Error('The preview is not available.'));
+    }
+    return new Promise<ImageBitmap>((resolve, reject) => {
+      this.captures.push({ resolve, reject });
+      this.dirty = true;
+    });
+  }
+
+  /**
+   * The material slot under a pointer position (client coordinates), seen as
+   * the preview shows the scene: the Materials panel's "pick slot". Null when
+   * nothing can be drawn or the point is outside the canvas. Redraws the
+   * preview afterwards because the pick draws through the shared target.
+   */
+  pickSlotAt(clientX: number, clientY: number): number | null {
+    const renderer = this.renderer;
+    if (this.disposed || !renderer?.available) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const dpr = Math.min(globalThis.devicePixelRatio || 1, 3);
+    const width = Math.max(1, Math.round(rect.width * dpr));
+    const height = Math.max(1, Math.round(rect.height * dpr));
+    this.syncScene();
+    const slot = renderer.pickSlot(
+      (clientX - rect.left) * dpr,
+      (clientY - rect.top) * dpr,
+      width,
+      height,
+      getFeatureSettings().enhanced ? 'enhanced' : 'classic',
+      currentFeatures(),
+    );
+    this.dirty = true;
+    return slot;
+  }
+
+  /** Settle the pending `captureFrame` calls from the frame just drawn. */
+  private flushCaptures(): void {
+    if (this.captures.length === 0) return;
+    const pending = this.captures;
+    this.captures = [];
+    // One snapshot, taken synchronously while the drawing buffer is valid.
+    const bitmap = createImageBitmap(this.canvas);
+    for (const capture of pending) {
+      bitmap.then(
+        (image) => {
+          // Each caller owns a bitmap it may close; hand out copies.
+          if (capture === pending[0]) capture.resolve(image);
+          else createImageBitmap(image).then(capture.resolve, capture.reject);
+        },
+        (error: unknown) => capture.reject(error),
+      );
+    }
+  }
+
   start(): void {
     if (this.running || this.disposed) return;
     this.running = true;
@@ -304,6 +407,8 @@ export class Preview {
   dispose(): void {
     this.disposed = true;
     this.stop();
+    for (const capture of this.captures) capture.reject(new Error('The preview was disposed.'));
+    this.captures = [];
     for (const unsubscribe of this.unsubscribers) unsubscribe();
     this.renderer?.dispose();
   }
@@ -337,6 +442,9 @@ export class Preview {
     const textures = getTextureAssets();
     const images = getImageAssets();
     const cameraOverride = getPreviewCameraOverride();
+    const lightOverride = getPreviewLightOverride();
+    const lookOverride = getLookOverride();
+    const trackOverride = getTrackOverride();
     // A context restore leaves the renderer empty: push the scene again even
     // though the document and grid are the same objects.
     if (
@@ -348,13 +456,28 @@ export class Preview {
       textures !== this.lastTextures ||
       images !== this.lastImages ||
       cameraOverride !== this.lastCameraOverride ||
+      lightOverride !== this.lastLightOverride ||
+      lookOverride !== this.lastLookOverride ||
+      trackOverride !== this.lastTrackOverride ||
       renderer.generation !== this.lastGeneration
     ) {
       // Scrubbing a path frame overrides the camera for this draw only; the
       // document (and with it the undo history) is untouched.
-      const document = cameraOverride
-        ? withPreviewCameraOverride(state.document, cameraOverride)
+      // A look override (hover preview, queued job) goes under both.
+      const lookDocument = lookOverride
+        ? withLookOverride(state.document, lookOverride)
         : state.document;
+      // Keyframe tracks at the current frame (U8) come next, under the camera.
+      const trackDocument = trackOverride
+        ? withTrackOverride(lookDocument, trackOverride)
+        : lookDocument;
+      const cameraDocument = cameraOverride
+        ? withPreviewCameraOverride(trackDocument, cameraOverride)
+        : trackDocument;
+      // Dragging the sun gizmo moves the preview's light the same way.
+      const document = lightOverride
+        ? withPreviewLightOverride(cameraDocument, lightOverride)
+        : cameraDocument;
       renderer.setScene(document, grid, maps, assets, wave, textures, images);
       this.lastDocument = state.document;
       this.lastGrid = grid;
@@ -364,7 +487,30 @@ export class Preview {
       this.lastTextures = textures;
       this.lastImages = images;
       this.lastCameraOverride = cameraOverride;
+      this.lastLightOverride = lightOverride;
+      this.lastLookOverride = lookOverride;
+      this.lastTrackOverride = trackOverride;
       this.lastGeneration = renderer.generation;
+      this.dirty = true;
+    }
+    // The Enhanced analysis layers and the Analysis view: pushed on change,
+    // uploaded by the renderer at the next draw (and only for their grid).
+    const aux = getTerrainAnalysis().maps;
+    const view = getAnalysisView();
+    if (aux !== this.lastAux || view !== this.lastAnalysisView) {
+      renderer.setTerrainAux(aux);
+      renderer.setAnalysisView(view);
+      this.lastAux = aux;
+      this.lastAnalysisView = view;
+      this.dirty = true;
+    }
+    // Enhanced material splatting: the ground maps' relief layers (loaded on
+    // demand by scene/textureRelief.ts), uploaded with the texture arrays.
+    syncTextureRelief();
+    const relief = getTextureRelief();
+    if (relief !== this.lastRelief) {
+      renderer.setTextureRelief(relief);
+      this.lastRelief = relief;
       this.dirty = true;
     }
   }
@@ -431,9 +577,10 @@ export class Preview {
       lod: true,
       background: [0.1, 0.12, 0.11],
       mode: enhanced ? 'enhanced' : 'classic',
-      features: resolveFeatures(enhanced),
+      features: currentFeatures(),
     });
     const renderMs = performance.now() - renderStart;
+    this.flushCaptures();
     // Frame time is the rAF interval between two consecutive drawn frames, not
     // the time spent in `render()`: WebGL calls only queue work, and a GPU that
     // cannot keep up shows as backpressure that delays the next rAF. The first

@@ -11,7 +11,20 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { PORT_SETTINGS } from '../../scripts/gen-schema';
+import {
+  ENHANCED_ONLY_NOTE,
+  ENHANCED_REALISM_GROUP,
+  PORT_SETTINGS,
+  SCREEN_IDS,
+  checkPortSettings,
+  checkSettingScreens,
+  paletteSettings,
+  readInputs,
+  renderPortSettingsDoc,
+  settingGroups,
+  withPortSettingsDoc,
+  type CatalogParameter as CatalogRow,
+} from '../../scripts/gen-schema';
 import {
   COLOR_SLOTS,
   COMMAND_TO_PARAMETER,
@@ -21,6 +34,8 @@ import {
   SETTING_ROWS,
 } from '@/scene/schema.gen';
 import { COLOR_SLOT_META } from '@/scene/schema.meta.gen';
+import { PALETTE_PARAMETERS } from '@/scene/schema.palette.gen';
+import { screenDefinitions } from '@/screens';
 
 const WEB_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -111,5 +126,85 @@ describe('generated schema', () => {
     // The runtime rows carry no labels or prose.
     expect(SETTING_ROWS.camera_position).not.toHaveProperty('label');
     expect(SETTING_ROWS.camera_position).not.toHaveProperty('effect');
+  });
+});
+
+describe('port settings groups', () => {
+  const inputs = readInputs(REPO_ROOT.endsWith('/') ? REPO_ROOT : `${REPO_ROOT}/`);
+  /** A synthetic Enhanced realism row (no real one is needed to test the plumbing). */
+  const enhancedRow: CatalogRow = {
+    id: 'test_enhanced_strength',
+    label: 'Test strength',
+    group: ENHANCED_REALISM_GROUP,
+    kind: 'setting',
+    unit: '%',
+    range: '0–100',
+    effect: 'A synthetic Enhanced realism setting.',
+    notes: `${ENHANCED_ONLY_NOTE}: the renderer ignores the setting when Enhanced is off.`,
+    script: [],
+    v4s: null,
+    default: 50,
+  };
+
+  it('orders the catalog groups first, then the Enhanced realism group', () => {
+    const groups = settingGroups(inputs.parameters);
+    expect(groups.slice(0, 3)).toEqual(['Camera', 'Light', 'Sun and moon']);
+    expect(groups[groups.length - 1]).toBe(ENHANCED_REALISM_GROUP);
+    for (const row of PORT_SETTINGS) expect(groups).toContain(row.group);
+  });
+
+  it('accepts the real port rows and an Enhanced realism row', () => {
+    expect(() => checkPortSettings(inputs.parameters)).not.toThrow();
+    expect(() =>
+      checkPortSettings(inputs.parameters, [...PORT_SETTINGS, enhancedRow]),
+    ).not.toThrow();
+  });
+
+  it('refuses rows that would leak into the legacy formats or lose their group', () => {
+    const bad = (patch: Partial<CatalogRow>) => () =>
+      checkPortSettings(inputs.parameters, [{ ...enhancedRow, ...patch }]);
+    expect(bad({ group: 'Nowhere' })).toThrow(/unknown group "Nowhere"/);
+    expect(bad({ v4s: [{ key: 'x', offset: '0x0', type: 'i32' }] })).toThrow(/v4s: null/);
+    expect(bad({ script: ['SetSomething'] })).toThrow(/script: \[\]/);
+    expect(bad({ notes: null })).toThrow(/notes must start with "Enhanced features only"/);
+    expect(bad({ id: 'camera_position' })).toThrow(/duplicates/);
+    expect(bad({ kind: 'derived' })).toThrow(/kind must be 'setting'/);
+  });
+
+  it('documents an Enhanced realism row in its own section, after the catalog groups', () => {
+    const nonEnhanced = PORT_SETTINGS.filter((row) => row.group !== ENHANCED_REALISM_GROUP);
+    const without = renderPortSettingsDoc(inputs, nonEnhanced);
+    expect(without).not.toContain(`### ${ENHANCED_REALISM_GROUP}`);
+    const doc = renderPortSettingsDoc(inputs, [...nonEnhanced, enhancedRow]);
+    const section = doc.indexOf(`### ${ENHANCED_REALISM_GROUP}`);
+    expect(section).toBeGreaterThan(doc.indexOf('### Image and output'));
+    expect(doc.slice(section)).toContain(
+      '| **Test strength** (%)<br>`test_enhanced_strength` | 0–100 | 50 | A synthetic Enhanced realism setting. Enhanced features only:',
+    );
+  });
+
+  it('keeps the generated section of docs/parameters.md current', () => {
+    const markdown = readFileSync(join(REPO_ROOT, 'docs/parameters.md'), 'utf8');
+    expect(withPortSettingsDoc(markdown, renderPortSettingsDoc(inputs))).toBe(markdown);
+  });
+
+  it('names a valid screen for every setting, and the palette chunk lists them all', () => {
+    expect([...SCREEN_IDS].sort()).toEqual(Object.keys(screenDefinitions).sort());
+    const rows = paletteSettings(readInputs());
+    expect(() => checkSettingScreens(rows)).not.toThrow();
+    for (const row of rows) expect(SCREEN_IDS, row.id).toContain(row.screen);
+    expect(PALETTE_PARAMETERS.map((row) => row.id)).toEqual(rows.map((row) => row.id));
+    expect(PALETTE_PARAMETERS.length).toBeGreaterThanOrEqual(96);
+    for (const row of PALETTE_PARAMETERS) {
+      expect(Object.keys(SCENE_DEFAULTS), row.id).toContain(row.id);
+      expect(row.script.every((name) => !name.startsWith('('))).toBe(true);
+    }
+  });
+
+  it('fails the generator for a setting without a screen or with an unknown one', () => {
+    const base = readInputs();
+    const row = paletteSettings(base)[0]!;
+    expect(() => checkSettingScreens([{ ...row, screen: undefined }])).toThrow(/missing "screen"/);
+    expect(() => checkSettingScreens([{ ...row, screen: 'nowhere' }])).toThrow(/unknown screen/);
   });
 });

@@ -31,11 +31,21 @@ import {
   heightGridFromSamples,
   parseBinaryHeight,
   parseHeightFile,
+  summariseHeight,
   type BinaryElevationOptions,
   type BinaryElevationRequest,
   type HeightImportFormat,
+  type HeightSummary,
   type ParsedHeight,
 } from '@/io/heightImport';
+import {
+  decodeTerrariumPixels,
+  fetchTiles,
+  onlineAreaName,
+  planArea,
+  resampleArea,
+  type OnlineAreaRequest,
+} from '@/io/onlineTiles';
 import { assembleRegion, describeRegion, MAX_REGION_SAMPLES, REGION_ACCEPT } from '@/io/region';
 import { isVistaTile, parseRegionTileFiles } from '@/io/regionTiles';
 import { getKernelClient } from '@/kernel/singleton';
@@ -150,6 +160,13 @@ export interface SceneFileApi {
   /** Answer the binary-import dialog; null cancels the import. */
   resolveBinaryElevation: (options: BinaryElevationOptions | null) => void;
   /**
+   * Set while the import summary (location, extent, cell size, vertical range)
+   * of a georeferenced raster waits for Import or Cancel.
+   */
+  heightSummary: HeightSummary | null;
+  /** Answer the import summary; false cancels the import. */
+  resolveHeightSummary: (accepted: boolean) => void;
+  /**
    * Set while the unsaved-changes confirmation is open (`UnsavedChangesDialog`):
    * Exit, or a load that would replace a dirty scene.
    */
@@ -227,6 +244,13 @@ export interface SceneFileApi {
    * row/column overlap rule (`docs/formats/dem.md` § Region assembly).
    */
   openRegion: () => Promise<void>;
+  /**
+   * File ▸ Import ▸ Online Elevation Tiles…: download the Terrarium tiles
+   * around a latitude/longitude from the URL template (File ▸ Settings),
+   * resample them onto a square metric grid centred on the point and install
+   * it as a georeferenced landscape.
+   */
+  importOnlineTiles: (request: OnlineAreaRequest, template: string) => Promise<void>;
 }
 
 const LANDSCAPE_ACCEPT = '.v4s,.scm,.dem,.vscape';
@@ -530,6 +554,8 @@ export function useSceneFile(): SceneFileApi {
   const loading = useRef(false);
   const [binaryElevation, setBinaryElevation] = useState<BinaryElevationRequest | null>(null);
   const binaryResolver = useRef<((options: BinaryElevationOptions | null) => void) | null>(null);
+  const [heightSummary, setHeightSummary] = useState<HeightSummary | null>(null);
+  const summaryResolver = useRef<((accepted: boolean) => void) | null>(null);
   const [unsaved, setUnsaved] = useState<UnsavedRequest | null>(null);
   const unsavedResolver = useRef<((proceed: boolean) => void) | null>(null);
   /** Synchronous twin of `unsaved` (a Save answer re-checks it after awaiting). */
@@ -575,6 +601,21 @@ export function useSceneFile(): SceneFileApi {
     binaryResolver.current?.(options);
     binaryResolver.current = null;
     setBinaryElevation(null);
+  }, []);
+
+  const resolveHeightSummary = useCallback((accepted: boolean) => {
+    summaryResolver.current?.(accepted);
+    summaryResolver.current = null;
+    setHeightSummary(null);
+  }, []);
+
+  /** Show the summary of a georeferenced raster; rasters without a location pass. */
+  const confirmHeightSummary = useCallback((parsed: ParsedHeight, fileName: string) => {
+    if (!parsed.geo) return Promise.resolve(true);
+    setHeightSummary(summariseHeight(parsed, fileName));
+    return new Promise<boolean>((resolve) => {
+      summaryResolver.current = resolve;
+    });
   }, []);
 
   const askBinaryElevation = useCallback((request: BinaryElevationRequest) => {
@@ -911,7 +952,10 @@ export function useSceneFile(): SceneFileApi {
           const file = await openFile(definition.accept, definition.description);
           if (!file) return null;
           const base = store.getState().document;
-          const parsed = await parseHeightFile(file.bytes, format);
+          const parsed = await parseHeightFile(file.bytes, format, file.name);
+          if (!(await confirmHeightSummary(parsed, file.name))) {
+            return `${file.name}: import cancelled`;
+          }
           const installed = await install(
             file.name,
             await heightDocument(file.name, parsed, base),
@@ -922,7 +966,7 @@ export function useSceneFile(): SceneFileApi {
         LOAD,
       );
     },
-    [guard, install, store],
+    [confirmHeightSummary, guard, install, store],
   );
 
   const importBinaryElevation = useCallback(
@@ -950,6 +994,38 @@ export function useSceneFile(): SceneFileApi {
     [askBinaryElevation, guard, installBinary, store],
   );
 
+  /** Assemble tile files into one landscape (File ▸ Open Region…, online fetch). */
+  const installRegionFiles = useCallback(
+    async (files: OpenedFile[]): Promise<string | null> => {
+      const base = store.getState().document;
+      const tiles = await parseRegionTileFiles(files);
+      const region = assembleRegion(tiles);
+      const parsed = await heightGridFromSamples({
+        samples: region.samples,
+        width: region.width,
+        height: region.height,
+        cellX: region.cellX,
+        cellY: region.cellY,
+        originX: region.originX,
+        originY: region.originY,
+        name: region.name,
+        format: region.format,
+        warnings: region.warnings,
+        ...(region.geo ? { geo: region.geo } : {}),
+      });
+      if (!(await confirmHeightSummary(parsed, region.name))) {
+        return `${region.name}: import cancelled`;
+      }
+      // The assembled grid becomes its own landscape, or — smaller, in fixed
+      // size mode — the Manual/Auto placement prompt (same rule as an
+      // import: a larger grid is rejected).
+      const document = await heightDocument(`${region.name}.dem`, parsed, base);
+      const installed = await install(region.name, document, 'region');
+      return `${installed} (${describeRegion(region)})${warningsSuffix(parsed)}`;
+    },
+    [confirmHeightSummary, install, store],
+  );
+
   const openRegion = useCallback(
     () =>
       guard(
@@ -957,7 +1033,6 @@ export function useSceneFile(): SceneFileApi {
         async () => {
           const files = await openFiles(REGION_ACCEPT, 'VistaScape region tiles');
           if (files.length === 0) return null;
-          const base = store.getState().document;
           // A lone Landscape is just a normal open (which keeps its own
           // camera/settings); the legacy converter's tiles and the height sources go through
           // the assembled-import path below.
@@ -965,30 +1040,57 @@ export function useSceneFile(): SceneFileApi {
           if (files.length === 1 && isVistaTile(first.bytes)) {
             return open(first.name, first.bytes, 'region');
           }
-          const tiles = await parseRegionTileFiles(files);
-          const region = assembleRegion(tiles);
-          const parsed = await heightGridFromSamples({
-            samples: region.samples,
-            width: region.width,
-            height: region.height,
-            cellX: region.cellX,
-            cellY: region.cellY,
-            originX: region.originX,
-            originY: region.originY,
-            name: region.name,
-            format: region.format,
-            warnings: region.warnings,
-          });
-          // The assembled grid becomes its own landscape, or — smaller, in fixed
-          // size mode — the Manual/Auto placement prompt (same rule as an
-          // import: a larger grid is rejected).
-          const document = await heightDocument(`${region.name}.dem`, parsed, base);
-          const installed = await install(region.name, document, 'region');
-          return `${installed} (${describeRegion(region)})${warningsSuffix(parsed)}`;
+          return installRegionFiles(files);
         },
         LOAD,
       ),
-    [guard, install, open, store],
+    [guard, installRegionFiles, open],
+  );
+
+  const importOnlineTiles = useCallback(
+    (request: OnlineAreaRequest, template: string) =>
+      guard(
+        'Online Elevation Tiles',
+        async () => {
+          const base = store.getState().document;
+          const plan = planArea(request);
+          const total = plan.tiles.length;
+          setMessage(`Downloading elevation tiles… 0/${total}`);
+          const files = await fetchTiles(template, plan.tiles, undefined, {
+            onProgress: (done) => setMessage(`Downloading elevation tiles… ${done}/${total}`),
+          });
+          setMessage('Resampling elevation tiles…');
+          const decoded = await Promise.all(
+            files.map((file) => decodeTerrariumPixels(file.bytes, file.name)),
+          );
+          const name = onlineAreaName(request);
+          const parsed = await heightGridFromSamples({
+            samples: resampleArea(request, plan, decoded),
+            width: request.samples,
+            height: request.samples,
+            cellX: request.spacing,
+            cellY: request.spacing,
+            originX: 0,
+            originY: 0,
+            name,
+            format: 'Terrarium tiles (online)',
+            warnings: [...plan.warnings, 'elevations are stored as whole metres'],
+            geo: {
+              lat: request.lat,
+              lon: request.lon,
+              crs: 'WGS84 (resampled from Web Mercator tiles)',
+              source: `Terrarium z${plan.zoom}, ${total} tiles`,
+            },
+          });
+          if (!(await confirmHeightSummary(parsed, name))) return `${name}: import cancelled`;
+          const document = await heightDocument(`${name}.dem`, parsed, base);
+          const installed = await install(name, document, 'import');
+          const km = (plan.extentMetres / 1000).toFixed(1);
+          return `${installed} (${km} × ${km} km, zoom ${plan.zoom}, ${total} tiles)${warningsSuffix(parsed)}`;
+        },
+        LOAD,
+      ),
+    [confirmHeightSummary, guard, install, store],
   );
 
   const runScriptFile = useCallback(
@@ -1208,6 +1310,8 @@ export function useSceneFile(): SceneFileApi {
       resolvePlacement,
       binaryElevation,
       resolveBinaryElevation,
+      heightSummary,
+      resolveHeightSummary,
       unsaved,
       confirmUnsaved,
       resolveUnsaved,
@@ -1225,6 +1329,7 @@ export function useSceneFile(): SceneFileApi {
       importHeightData,
       importBinaryElevation,
       openRegion,
+      importOnlineTiles,
     }),
     [
       busy,
@@ -1234,6 +1339,8 @@ export function useSceneFile(): SceneFileApi {
       resolvePlacement,
       binaryElevation,
       resolveBinaryElevation,
+      heightSummary,
+      resolveHeightSummary,
       unsaved,
       confirmUnsaved,
       resolveUnsaved,
@@ -1251,6 +1358,7 @@ export function useSceneFile(): SceneFileApi {
       importHeightData,
       importBinaryElevation,
       openRegion,
+      importOnlineTiles,
     ],
   );
 }

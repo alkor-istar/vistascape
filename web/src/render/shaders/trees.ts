@@ -23,7 +23,9 @@ import { PER_FRAME_GLSL } from '../gpu/uniforms';
 import { AERIAL_GLSL } from './aerial';
 import { BILLBOARD_MIP_GLSL, TEXTURE_CLASS_SAMPLE_GLSL } from './billboard';
 import { SHADOW_SAMPLE_GLSL } from './shadow';
+import { OUTPUT_ENCODING_GLSL } from './outputEncoding';
 import { TONE_MAP_GLSL } from './toneMap';
+import { TREE_WIND_GLSL } from '../treeWind';
 
 export const TREE_VERTEX = `
 precision highp float;
@@ -101,6 +103,9 @@ uint shadeAt(ivec2 c) {
 }
 
 ${BILLBOARD_MIP_GLSL}
+#if TREE_WIND
+${TREE_WIND_GLSL}
+#endif
 void main() {
   vec3 local = aLocal;
   float mip = 0.0;
@@ -125,6 +130,10 @@ void main() {
     if (!(delta.x < delta.y)) local = local.yxz;
   }
   vec3 world = aPos + local * aScale;
+#if TREE_WIND
+  // Enhanced: the wind sway (render/treeWind.ts), bending with height.
+  world += treeWindOffset(aPos, local.z * aScale, aScale * uTreeSize);
+#endif
 
   vWorld = world;
   vSlot = aSlot;
@@ -144,14 +153,8 @@ void main() {
 }
 `;
 
-export const TREE_FRAGMENT = `
-precision highp float;
-precision highp int;
-precision highp sampler2D;
-precision highp sampler2DArray;
-precision highp usampler2D;
-
-in vec3 vWorld;
+/** The lit tree fragment's varyings (the impostor variant redeclares them). */
+const TREE_FRAGMENT_INPUTS = `in vec3 vWorld;
 flat in float vSlot;
 flat in vec3 vJitter;
 in float vShade;
@@ -161,7 +164,32 @@ in vec3 vNormal;
 flat in float vMode;
 flat in float vShadeWord;
 in vec3 vCrown;
+`;
 
+/**
+ * The impostor pass's hooks into the lit tree fragment (render/treeImpostors.ts):
+ * `inputs` replaces the varyings with its own plus plain globals of the same
+ * names, `resolve` defines `impostorResolve()`, which fills those globals from
+ * the atlas (or discards) before the shared material and lighting run.
+ */
+export interface TreeFragmentImpostor {
+  inputs: string;
+  resolve: string;
+}
+
+/**
+ * The lit tree fragment. Without `impostor` this is exactly `TREE_FRAGMENT`;
+ * with it, the far-tree impostor variant (`TREE_IMPOSTOR_FRAGMENT`).
+ */
+export function treeFragmentSource(impostor?: TreeFragmentImpostor): string {
+  return `
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp sampler2DArray;
+precision highp usampler2D;
+
+${impostor ? impostor.inputs : TREE_FRAGMENT_INPUTS}
 uniform sampler2D uColorTable;
 // The 3D crown's ellipsoid half-axes (template-local metres; zero = none).
 uniform vec3 uCrownRadius;
@@ -182,6 +210,7 @@ ${PER_FRAME_GLSL}
 
 ${SHADOW_SAMPLE_GLSL}
 ${TONE_MAP_GLSL}
+${OUTPUT_ENCODING_GLSL}
 ${AERIAL_GLSL}
 
 layout(location = 0) out vec4 fragColor;
@@ -282,9 +311,9 @@ vec2 crownShadow() {
 }
 #endif
 
-${TEXTURE_CLASS_SAMPLE_GLSL}
+${TEXTURE_CLASS_SAMPLE_GLSL}${impostor ? impostor.resolve : ''}
 void main() {
-  vec3 m;
+${impostor ? '  impostorResolve();\n' : ''}  vec3 m;
   if (uBillboard > 0.5) {
     // Rule 6: the species' own texture, at the renderer's explicit mip level.
     // The tree maps are alpha masks, so a texel under half coverage drops the
@@ -300,6 +329,10 @@ void main() {
     vec3 base = texelFetch(uColorTable, ivec2(int(vSlot + 0.5), 0), 0).rgb * 255.0;
     m = clamp(base + vJitter, 0.0, 255.0);
   }
+#if HDR_PIPELINE
+  // Lit in linear light: the slot colour / texel is sRGB-encoded.
+  m = decodeAlbedo(m / 255.0) * 255.0;
+#endif
 
   // The standard evaluator (docs/architecture.md rule 2): ambient + diffuse with
   // the shade byte, plus the Enhanced-only Blinn-Phong hilite below. The 2D
@@ -310,7 +343,7 @@ void main() {
   // The 3D faces' shading normal (the slope bias of the shadow-map lookup and
   // the hilite); the 2D paths keep their (zero) vector.
   vec3 normal = solid ? treeNormal() : vNormal;
-  vec3 ambient = floor(m * uAmbient.rgb / 256.0);
+  vec3 ambient = LIT_FLOOR(m * uAmbient.rgb / 256.0);
   // The 3D crown's own self-shadow (direct) and interior occlusion (ambient),
   // Enhanced only (crownShadow).
   float crownLight = 1.0;
@@ -322,7 +355,7 @@ void main() {
   }
 #endif
   // The shadow map (SHADOW_MAPS) attenuates the direct term only.
-  vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0 * shadowVisibility(vWorld, normal) * crownLight;
+  vec3 diffuse = LIT_FLOOR(m * shade / 256.0) * uLight.rgb / 256.0 * shadowVisibility(vWorld, normal) * crownLight;
   vec3 v = ambient + diffuse;
 
 #if BLINN_PHONG
@@ -379,11 +412,16 @@ void main() {
   }
 #endif
 
-  v = floor(v * uLight.w / 128.0);
+  v = LIT_FLOOR(v * uLight.w / 128.0);
+#if HDR_PIPELINE
+  // Linear radiance; the resolve pass (render/post.ts) applies the curve.
+  fragColor = vec4(hdrRadiance(v / 255.0), 1.0);
+#else
 #if TONE_MAPPING
   fragColor = vec4(clamp(toneMap(v / 255.0), 0.0, 1.0), 1.0);
 #else
   fragColor = vec4(clamp(v / 255.0, 0.0, 1.0), 1.0);
+#endif
 #endif
   // Trees have their own colour slots; the catalogue gives none of them flare
   // attributes, so the flare index is the neutral 1 (never 0, which is the
@@ -391,3 +429,6 @@ void main() {
   fragSlot = vec4(1.0 / 255.0, 0.0, 0.0, 1.0);
 }
 `;
+}
+
+export const TREE_FRAGMENT = treeFragmentSource();

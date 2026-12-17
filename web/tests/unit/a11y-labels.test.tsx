@@ -24,6 +24,8 @@ import { ImageWindow } from '@/app/ImageWindow';
 import { RenderProgressDialog } from '@/app/RenderProgress';
 import { lightTheme } from '@/app/theme';
 import { createDefaultDocument } from '@/scene/document';
+import { resetMaterialUi, useMaterialUi } from '@/scene/materialUiState';
+import { MaterialsPanel } from '@/screens/materials/MaterialEditor';
 import { useSceneStore } from '@/scene/store';
 import { screenDefinitions, type ScreenId } from '@/screens';
 
@@ -189,7 +191,7 @@ describe('accessible names — app shell and dialogs', { timeout: 30000 }, () =>
     // Open each menu once so its leaves are in the DOM, then close it with
     // Escape before the next (the menu bar owns Escape while a menu is open).
     const user = userEvent.setup();
-    for (const label of ['File', 'Image', 'Quality', 'Window', 'Help']) {
+    for (const label of ['File', 'Image', 'Help']) {
       await user.click(screen.getByRole('menuitem', { name: label }));
       await screen.findByRole('menu', { name: label });
       expectAudited(`menu ${label}`);
@@ -225,6 +227,22 @@ describe('accessible names — app shell and dialogs', { timeout: 30000 }, () =>
     const dialog = await screen.findByRole('dialog', { name: 'Creation help' });
     expect(within(dialog).getByText(screenDefinitions.creation.description)).toBeInTheDocument();
     expectAudited('screen help dialog');
+  });
+
+  it('names every control of the Materials panel (single, multi, gradient, group)', async () => {
+    resetMaterialUi();
+    useMaterialUi.getState().openPanel({ page: 'water' });
+    renderWithTheme(<MaterialsPanel />);
+    await screen.findByRole('option', { name: /^water1 \(/ });
+    expectAudited('materials, nothing selected');
+    useMaterialUi.getState().setSelection([0x33]);
+    expectAudited('materials, one slot');
+    useMaterialUi.getState().setSelection([0x33, 0x34, 0x35]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Gradient…' }));
+    await user.click(screen.getByRole('button', { name: 'Group…' }));
+    expectAudited('materials, several slots with gradient and group form');
+    resetMaterialUi();
   });
 
   it('names the Image window, the render progress and the binary-import dialog', () => {

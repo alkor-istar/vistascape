@@ -1,9 +1,8 @@
 /**
  * The water tools' prompts (D7 §6, D2 §3.2): "Desired lake level:" (default:
- * the clicked cell's height) before a lake, "Accept lake?" / "Accept river?"
- * after either tool, and — on the sea-level path — "Erase old
- * Rivers/Lakes/Seas?" (only when there is old water) then "Accept Sea?". No to
- * any confirmation leaves the landscape and the history untouched.
+ * the clicked cell's height) before a lake and, on the sea-level path, "Erase
+ * old Rivers/Lakes/Seas?" (only when there is old water). No leaves the
+ * landscape and the history untouched.
  * `scene/waterTools.ts` asks; this dialog answers while a topo map or the Water
  * screen is mounted.
  */
@@ -43,17 +42,7 @@ export function WaterToolPrompts() {
       />
     );
   }
-  if (prompt.kind === 'accept-sea') {
-    return <ConfirmDialog key={prompt.serial} title="Set sea level" question="Accept Sea?" />;
-  }
-  const noun = prompt.tool === 'lake' ? 'lake' : 'river';
-  return (
-    <ConfirmDialog
-      key={prompt.serial}
-      title={prompt.tool === 'lake' ? 'Create lake' : 'Create river'}
-      question={`Accept ${noun}?`}
-    />
-  );
+  return null;
 }
 
 /** A Yes/No confirmation (the renderer's  dialogs). */

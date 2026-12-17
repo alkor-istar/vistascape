@@ -9,10 +9,13 @@ import { act, cleanup, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { DEFAULT_TILE_TEMPLATE } from '@/io/onlineTiles';
 import { SettingsDialog } from '@/app/SettingsDialog';
 import {
   DEFAULT_FEATURE_SETTINGS,
   getFeatureSettings,
+  isEnhancedToggleOn,
+  setEnhancedToggle,
   setFeatureSettings,
   subscribeFeatureSettings,
 } from '@/app/featureSettings';
@@ -34,9 +37,17 @@ afterEach(() => {
   resetTerrainRuntime();
 });
 
+/** The opt-in online tile fetch (U9) is off, with no template, by default. */
+const ONLINE_DEFAULTS = { onlineDem: true, demTileTemplate: DEFAULT_TILE_TEMPLATE };
+
 describe('feature settings store', () => {
   it('starts with both switches off', () => {
-    expect(getFeatureSettings()).toEqual({ experimental: false, enhanced: false });
+    expect(getFeatureSettings()).toEqual({
+      experimental: false,
+      enhanced: false,
+      toggles: {},
+      ...ONLINE_DEFAULTS,
+    });
   });
 
   it('persists each switch to localStorage and notifies subscribers', () => {
@@ -45,17 +56,31 @@ describe('feature settings store', () => {
 
     setFeatureSettings({ experimental: true });
     expect(listener).toHaveBeenCalledTimes(1);
-    expect(getFeatureSettings()).toEqual({ experimental: true, enhanced: false });
+    expect(getFeatureSettings()).toEqual({
+      experimental: true,
+      enhanced: false,
+      toggles: {},
+      ...ONLINE_DEFAULTS,
+    });
     expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({
       experimental: true,
       enhanced: false,
+      toggles: {},
+      ...ONLINE_DEFAULTS,
     });
 
     setFeatureSettings({ enhanced: true });
-    expect(getFeatureSettings()).toEqual({ experimental: true, enhanced: true });
+    expect(getFeatureSettings()).toEqual({
+      experimental: true,
+      enhanced: true,
+      toggles: {},
+      ...ONLINE_DEFAULTS,
+    });
     expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({
       experimental: true,
       enhanced: true,
+      toggles: {},
+      ...ONLINE_DEFAULTS,
     });
     expect(listener).toHaveBeenCalledTimes(2);
 
@@ -66,10 +91,37 @@ describe('feature settings store', () => {
   });
 });
 
+describe('per-feature switches', () => {
+  it('start off, persist and only notify on a real change', () => {
+    expect(getFeatureSettings().toggles).toEqual({});
+    const listener = vi.fn();
+    const unsubscribe = subscribeFeatureSettings(listener);
+    setEnhancedToggle('volumetricClouds', true);
+    expect(getFeatureSettings().toggles.volumetricClouds).toBe(true);
+    expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEY) ?? '{}').toggles).toEqual({
+      volumetricClouds: true,
+    });
+    setEnhancedToggle('volumetricClouds', true);
+    expect(listener).toHaveBeenCalledTimes(1);
+    // On only counts while Enhanced is on too.
+    expect(isEnhancedToggleOn(getFeatureSettings(), 'volumetricClouds')).toBe(false);
+    setFeatureSettings({ enhanced: true });
+    expect(isEnhancedToggleOn(getFeatureSettings(), 'volumetricClouds')).toBe(true);
+    unsubscribe();
+  });
+});
+
 describe('Settings dialog', () => {
   it('shows both switches off and turns them on independently', async () => {
     const user = userEvent.setup();
-    renderWithTheme(<SettingsDialog open onClose={() => undefined} />);
+    renderWithTheme(
+      <SettingsDialog
+        open
+        onClose={() => undefined}
+        themePreference="system"
+        onThemeChange={() => undefined}
+      />,
+    );
 
     const experimental = screen.getByRole('checkbox', {
       name: 'Enable experimental features',
@@ -81,16 +133,33 @@ describe('Settings dialog', () => {
     await user.click(experimental);
     expect(experimental).toBeChecked();
     expect(enhanced).not.toBeChecked();
-    expect(getFeatureSettings()).toEqual({ experimental: true, enhanced: false });
+    expect(getFeatureSettings()).toEqual({
+      experimental: true,
+      enhanced: false,
+      toggles: {},
+      ...ONLINE_DEFAULTS,
+    });
 
     await user.click(enhanced);
-    expect(getFeatureSettings()).toEqual({ experimental: true, enhanced: true });
+    expect(getFeatureSettings()).toEqual({
+      experimental: true,
+      enhanced: true,
+      toggles: {},
+      ...ONLINE_DEFAULTS,
+    });
   });
 
-  it('describes what Enhanced unlocks, including the smooth shading toggle', () => {
-    renderWithTheme(<SettingsDialog open onClose={() => undefined} />);
-    expect(screen.getByText(/Unlocks the Enhanced feature set/)).toBeInTheDocument();
-    expect(screen.getByText(/smooth shading toggle/)).toBeInTheDocument();
+  it('explains that each Enhanced feature has its own switch', () => {
+    renderWithTheme(
+      <SettingsDialog
+        open
+        onClose={() => undefined}
+        themePreference="system"
+        onThemeChange={() => undefined}
+      />,
+    );
+    expect(screen.getByText(/Makes the Enhanced switches available/)).toBeInTheDocument();
+    expect(screen.getByText(/own switch in the panel it affects/)).toBeInTheDocument();
   });
 });
 

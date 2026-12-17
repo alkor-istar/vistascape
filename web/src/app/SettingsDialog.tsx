@@ -2,13 +2,15 @@
  * File ▸ Settings…: the app-level feature switches.
  *
  * A switch here gates UI availability, never scene data. Experimental is the
- * one with an effect today (the OhMyGod landscape tier); Enhanced is reserved
- * for the Enhanced feature set and intentionally has no visible effect yet.
+ * one with an effect today (the OhMyGod landscape tier); Enhanced only shows the
+ * per-feature switches, which live in the panel each feature affects.
  */
 import styled from 'styled-components';
 
 import { setFeatureSettings, useFeatureSettings } from '@/app/featureSettings';
-import { Button, Dialog, Toggle } from '@/app/ui';
+import { DEFAULT_TILE_TEMPLATE, TERRAIN_TILES_ATTRIBUTION } from '@/io/onlineTiles';
+import { themeOptions, type ThemePreference } from '@/app/theme';
+import { Button, Dialog, SelectField, TextField, Toggle } from '@/app/ui';
 
 const Section = styled.section`
   display: grid;
@@ -38,9 +40,16 @@ const Note = styled.p`
 export interface SettingsDialogProps {
   open: boolean;
   onClose: () => void;
+  themePreference: ThemePreference;
+  onThemeChange: (next: ThemePreference) => void;
 }
 
-export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
+export function SettingsDialog({
+  open,
+  onClose,
+  themePreference,
+  onThemeChange,
+}: SettingsDialogProps) {
   const settings = useFeatureSettings();
 
   return (
@@ -52,6 +61,16 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
       footer={<Button onClick={onClose}>Close</Button>}
     >
       <div data-testid="settings-dialog">
+        <Section aria-label="Appearance">
+          <Heading>Appearance</Heading>
+          <SelectField<ThemePreference>
+            ariaLabel="Theme"
+            value={themePreference}
+            options={themeOptions}
+            onChange={onThemeChange}
+            width={200}
+          />
+        </Section>
         <Section aria-label="Experimental features">
           <Heading>Experimental</Heading>
           <Toggle
@@ -72,9 +91,40 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
             label="Enable enhanced features"
           />
           <Note>
-            Unlocks the Enhanced feature set (tone mapping, continuous LOD, shadows and more). The
-            smooth shading toggle on the Shading screen's 3D surface detail group appears only while
-            this is on.
+            Makes the Enhanced switches available. Nothing changes until you turn on an individual
+            feature, and each feature has its own switch in the panel it affects (for example
+            volumetric clouds on the Sky screen). A feature's settings appear only while its switch
+            is on.
+          </Note>
+        </Section>
+        <Section aria-label="Online elevation tiles">
+          <Heading>Online elevation tiles</Heading>
+          <Toggle
+            checked={settings.onlineDem}
+            onChange={(onlineDem) => setFeatureSettings({ onlineDem })}
+            label="Allow fetching elevation tiles from the internet"
+          />
+          <TextField
+            ariaLabel="Tile URL template"
+            value={settings.demTileTemplate}
+            onChange={(demTileTemplate) => setFeatureSettings({ demTileTemplate })}
+            placeholder={DEFAULT_TILE_TEMPLATE}
+            disabled={!settings.onlineDem}
+          />
+          <div>
+            <Button
+              disabled={!settings.onlineDem || settings.demTileTemplate === DEFAULT_TILE_TEMPLATE}
+              onClick={() => setFeatureSettings({ demTileTemplate: DEFAULT_TILE_TEMPLATE })}
+            >
+              Use AWS Terrain Tiles
+            </Button>
+          </div>
+          <Note>
+            File ▸ Import ▸ Online Elevation Tiles… downloads Terrarium tiles from this template (
+            {'{z}'}, {'{x}'}, {'{y}'}); the default is the public AWS Terrain Tiles dataset. Nothing
+            is requested until you run that import. The tile server sees which tiles you ask for (so
+            roughly where) and your IP address, and must allow cross-origin requests.{' '}
+            {TERRAIN_TILES_ATTRIBUTION}
           </Note>
         </Section>
       </div>

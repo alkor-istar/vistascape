@@ -441,6 +441,8 @@ export class WaterReflectionTarget {
   readonly texture: WebGLTexture;
   width = 0;
   height = 0;
+  /** True when the colour texture is `RGBA16F` (an `HDR_PIPELINE` frame). */
+  halfFloat = false;
   private framebuffer: WebGLFramebuffer | null = null;
   private depth: WebGLRenderbuffer | null = null;
   private readonly gl: WebGL2RenderingContext;
@@ -452,23 +454,34 @@ export class WaterReflectionTarget {
     this.texture = texture;
   }
 
-  /** Allocate (or resize) the colour texture, depth buffer and framebuffer. */
-  ensure(width: number, height: number): boolean {
+  /**
+   * Allocate (or resize) the colour texture, depth buffer and framebuffer.
+   * `halfFloat` asks for an `RGBA16F` colour texture: an `HDR_PIPELINE` frame
+   * reflects linear radiance, which `RGBA8` would clip at 1 and band.
+   */
+  ensure(width: number, height: number, halfFloat = false): boolean {
     const edgeWidth = Math.max(1, Math.round(width));
     const edgeHeight = Math.max(1, Math.round(height));
-    if (this.width === edgeWidth && this.height === edgeHeight && this.framebuffer) return true;
+    if (
+      this.width === edgeWidth &&
+      this.height === edgeHeight &&
+      this.halfFloat === halfFloat &&
+      this.framebuffer
+    ) {
+      return true;
+    }
     const gl = this.gl;
     try {
       gl.bindTexture(gl.TEXTURE_2D, this.texture);
       gl.texImage2D(
         gl.TEXTURE_2D,
         0,
-        gl.RGBA8,
+        halfFloat ? gl.RGBA16F : gl.RGBA8,
         edgeWidth,
         edgeHeight,
         0,
         gl.RGBA,
-        gl.UNSIGNED_BYTE,
+        halfFloat ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,
         null,
       );
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -503,6 +516,7 @@ export class WaterReflectionTarget {
       if (status !== gl.FRAMEBUFFER_COMPLETE) return this.fail();
       this.width = edgeWidth;
       this.height = edgeHeight;
+      this.halfFloat = halfFloat;
       return true;
     } catch {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);

@@ -40,6 +40,7 @@ import { PER_FRAME_GLSL } from '../gpu/uniforms';
 import { AERIAL_GLSL } from './aerial';
 import { SHADOW_SAMPLE_GLSL } from './shadow';
 import { TEXEL_BLEND_GLSL } from './texelBlend';
+import { OUTPUT_ENCODING_GLSL } from './outputEncoding';
 import { TONE_MAP_GLSL } from './toneMap';
 
 /**
@@ -296,6 +297,7 @@ ${PER_FRAME_GLSL}
 
 ${SHADOW_SAMPLE_GLSL}
 ${TONE_MAP_GLSL}
+${OUTPUT_ENCODING_GLSL}
 ${AERIAL_GLSL}
 
 layout(location = 0) out vec4 fragColor;
@@ -401,11 +403,15 @@ void main() {
   }
 
   // The terrain's evaluator (docs/architecture.md rule 2), with rule 5's per-face shade.
-  vec3 ambient = floor(m * uAmbient.rgb / 256.0);
+#if HDR_PIPELINE
+  // Lit in linear light: the slot colour / texel is sRGB-encoded.
+  m = decodeAlbedo(m / 255.0) * 255.0;
+#endif
+  vec3 ambient = LIT_FLOOR(m * uAmbient.rgb / 256.0);
   // The shadow map (SHADOW_MAPS) attenuates the direct terms only: ambient
   // stays, and the specular highlight is lost where the sun is blocked.
   float shadow = shadowVisibility(vWorld, vGeomNormal);
-  vec3 diffuse = floor(m * vShade / 256.0) * uLight.rgb / 256.0 * shadow;
+  vec3 diffuse = LIT_FLOOR(m * vShade / 256.0) * uLight.rgb / 256.0 * shadow;
   vec3 specular = floor(uLight.rgb * spec / 65536.0) * shadow;
   vec3 v = ambient + diffuse + specular;
 
@@ -428,11 +434,16 @@ void main() {
   }
 #endif
 
-  v = floor(v * uLight.w / 128.0);
+  v = LIT_FLOOR(v * uLight.w / 128.0);
+#if HDR_PIPELINE
+  // Linear radiance; the resolve pass (render/post.ts) applies the curve.
+  fragColor = vec4(hdrRadiance(v / 255.0), 1.0);
+#else
 #if TONE_MAPPING
   fragColor = vec4(clamp(toneMap(v / 255.0), 0.0, 1.0), 1.0);
 #else
   fragColor = vec4(clamp(v / 255.0, 0.0, 1.0), 1.0);
+#endif
 #endif
   fragSlot = vec4(1.0 / 255.0, 0.0, 0.0, 1.0);
 }

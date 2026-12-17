@@ -13,15 +13,18 @@ use wasm_bindgen::prelude::*;
 
 pub mod api;
 pub mod atmosphere;
+pub mod cloud_noise;
 pub mod coloring;
 pub mod export;
 pub mod formats;
 pub mod generation;
 pub mod grid;
 pub mod objects;
+pub mod ocean;
 pub mod path;
 pub mod progress;
 pub mod shading;
+pub mod sky;
 pub mod terrain;
 pub mod textures;
 pub mod trees;

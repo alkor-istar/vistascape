@@ -194,8 +194,8 @@ describe('one WebGL viewport across layout swaps (S8)', { timeout: 20000 }, () =
     const drawer = await screen.findByTestId('drawer-left');
     expect(within(drawer).queryByTestId('viewport')).toBeNull();
 
-    // Swapping while the drawer is open visually moves the viewport into it.
-    await user.click(within(drawer).getByRole('button', { name: 'Swap views' }));
+    // Swapping (from the viewport's own toolbar) while the drawer is open moves the viewport into it.
+    await user.click(screen.getByRole('button', { name: 'Swap views' }));
     expect(within(drawer).getByTestId('viewport')).toBe(viewport);
     expect(within(drawer).getByTestId('viewport-slot')).toContainElement(viewport);
     expect(screen.getByTestId('topo-map')).toBeInTheDocument();

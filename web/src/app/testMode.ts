@@ -23,7 +23,17 @@ import {
   isAnimationExportError,
 } from '@/render/animationExport';
 import { expandAnimationFrames } from '@/render/animationLoop';
-import { currentFeatures, currentRenderMode } from '@/render/features';
+import {
+  allEnhancedToggles,
+  currentFeatures,
+  currentRenderMode,
+  setFeatureOverrides,
+  type FeatureFlags,
+} from '@/render/features';
+import type { QualityTier } from '@/render/gpu/device';
+import { setFinalTileOverride } from '@/render/renderer';
+import { setSkyTierOverride } from '@/render/sky';
+import { CLOUD_PREVIEW_PLANS, setCloudPlanOverride } from '@/render/volumetricClouds';
 import { resetAtmosphereAssets } from '@/scene/atmosphereAssets';
 import { cloudScriptHooks } from '@/scene/cloudPattern';
 import { resetColorMaps, whenColorMapsSettled } from '@/scene/colorMaps';
@@ -34,9 +44,18 @@ import {
   whenTextureAssetsSettled,
   type TextureAssets,
 } from '@/scene/textureAssets';
+import { resetOceanField } from '@/scene/oceanField';
 import { resetWaveField, whenWaveFieldSettled } from '@/scene/waterField';
+import {
+  getTerrainAnalysis,
+  resetTerrainAnalysis,
+  setAnalysisView,
+  whenTerrainAnalysisSettled,
+} from '@/scene/terrainAnalysis';
+import type { AnalysisView } from '@/render/terrainAux';
 import { createDefaultDocument, type SceneDocument } from '@/scene/document';
 import { runScript, type ScriptHook, type ScriptMessage } from '@/scene/script/interpreter';
+import { useMaterialUi } from '@/scene/materialUiState';
 import { useSceneStore } from '@/scene/store';
 import {
   getTerrainRuntime,
@@ -54,6 +73,8 @@ import {
   type RenderHook,
 } from './renderHook';
 import { setFeatureSettings } from './featureSettings';
+import { setQueueOutputFactory } from './renderQueue';
+import { createDirectoryFrameOutput } from '@/io/scriptOutput';
 import { readSceneDocument } from './useSceneFile';
 
 import type { RenderedFrame } from '@/render/final';
@@ -90,21 +111,66 @@ export interface TestBridge {
   /** Register the renderer — `null` unregisters it. */
   setRenderHook(hook: RenderHook | null): void;
   /**
+   * Send render queue output to an in-memory folder instead of a picker or a
+   * download; `queueFiles()` lists what was written (name and byte size).
+   */
+  collectQueueOutput(): void;
+  queueFiles(): { name: string; size: number }[];
+  /**
    * Flip File ▸ Settings ▸ Enhanced (and persist it) so a capture script can
    * exercise both render modes without touching localStorage. `Render` and
    * `renderAnimation` pick the switch up on their next frame.
    */
   setEnhanced(enabled: boolean): void;
+  /**
+   * Force individual Enhanced flags on top of the defaults (null clears), so
+   * a test can render Enhanced with one feature off. Enhanced off still
+   * renders Classic, whatever the overrides say.
+   */
+  setFeatureOverrides(overrides: Partial<FeatureFlags> | null): void;
+  /** The flags the next `Render` compiles with (the switch plus the overrides). */
+  featureFlags(): FeatureFlags;
+  /**
+   * Force the physical sky's quality tier (`null` = the device's own), so a
+   * capture can exercise the low-tier per-fragment fallback on any GPU.
+   */
+  setSkyTier(tier: QualityTier | null): void;
+  /**
+   * Force the volumetric clouds' march plan to a preview tier's (`null` = the
+   * normal plans), so a final render exercises the reduced buffer and the
+   * depth-aware upsample.
+   */
+  setCloudTier(tier: QualityTier | null): void;
+  /**
+   * Cap the final render's tile edge (`null` = the default), so a test can
+   * compare a tiled frame with a one-pass frame.
+   */
+  setFinalTileSize(limit: number | null): void;
   /** The last frame a `Render` command produced. */
   lastFrame(): RenderedFrame | null;
   document(): SceneDocument;
+  /** The Materials selection (the slots the panel and the toolbar edit). */
+  materialSelection(): number[];
   /** Wait for the bundled texture library, then report its status. */
   textures(): Promise<{ status: TextureAssets['status']; count: number; error: string | null }>;
   /**
    * Set one scene setting as a single undoable edit (for a large-render check).
    */
   setSetting(id: string, value: unknown): void;
+  /** Replace the document's texture table (one undoable edit). */
+  setTextures(textures: SceneDocument['textures']): void;
   terrain(): TerrainRuntimeState;
+  /** Pick the preview's Analysis view (Enhanced `terrainAux`). */
+  setAnalysisView(view: AnalysisView): void;
+  /**
+   * Wait for the terrain analysis, then summarise it: null without layers,
+   * otherwise their key, layer count, byte length and deposition source.
+   */
+  terrainAnalysis(): Promise<{
+    status: string;
+    error: string | null;
+    maps: { key: string; layers: number; bytes: number; deposition: string } | null;
+  }>;
   /** Wait until the derived grid matches the document. */
   settled(): Promise<void>;
   /**
@@ -151,6 +217,7 @@ declare global {
 }
 
 let lastFrame: RenderedFrame | null = null;
+let queueCollected: { name: string; size: number }[] = [];
 
 let readyResolve: () => void = () => {};
 const ready = new Promise<void>((resolve) => {
@@ -234,7 +301,9 @@ function createBridge(): TestBridge {
       useSceneStore.getState().replaceDocument(createDefaultDocument());
       resetTerrainRuntime();
       resetColorMaps();
+      resetTerrainAnalysis();
       resetWaveField();
+      resetOceanField();
       resetAtmosphereAssets();
       resetTextureAssets();
       resetImageAssets();
@@ -258,11 +327,35 @@ function createBridge(): TestBridge {
       return { ...result, frame: lastFrame };
     },
     setRenderHook,
+    collectQueueOutput: () => {
+      queueCollected = [];
+      setQueueOutputFactory(async () =>
+        createDirectoryFrameOutput({
+          name: 'memory',
+          writeFile: async (name, bytes) => {
+            queueCollected.push({ name, size: bytes.length });
+          },
+        }),
+      );
+    },
+    queueFiles: () => queueCollected.map((file) => ({ ...file })),
     setEnhanced: (enabled) => {
-      setFeatureSettings({ enhanced: enabled });
+      setFeatureSettings({ enhanced: enabled, toggles: enabled ? allEnhancedToggles() : {} });
+    },
+    setFeatureOverrides,
+    featureFlags: currentFeatures,
+    setSkyTier: (tier) => {
+      setSkyTierOverride(tier);
+    },
+    setCloudTier: (tier) => {
+      setCloudPlanOverride(tier ? CLOUD_PREVIEW_PLANS[tier] : null);
+    },
+    setFinalTileSize: (limit) => {
+      setFinalTileOverride(limit);
     },
     lastFrame: () => lastFrame,
     document: () => useSceneStore.getState().document,
+    materialSelection: () => [...useMaterialUi.getState().selection],
     textures: async () => {
       await whenTextureAssetsSettled();
       const state = getTextureAssets();
@@ -273,7 +366,30 @@ function createBridge(): TestBridge {
         (draft.settings as unknown as Record<string, unknown>)[id] = value;
       });
     },
+    setTextures: (textures) => {
+      useSceneStore.getState().update((draft) => {
+        draft.textures = textures;
+      });
+    },
     terrain: () => getTerrainRuntime(),
+    setAnalysisView,
+    terrainAnalysis: async () => {
+      await whenTerrainAnalysisSettled();
+      const state = getTerrainAnalysis();
+      const maps = state.maps;
+      return {
+        status: state.status,
+        error: state.error,
+        maps: maps
+          ? {
+              key: maps.key,
+              layers: maps.layers,
+              bytes: maps.data.length,
+              deposition: maps.deposition,
+            }
+          : null,
+      };
+    },
     settled: () => whenTerrainSettled(),
     renderAnimation: async (options) => {
       const document = useSceneStore.getState().document;

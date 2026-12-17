@@ -21,6 +21,12 @@ export interface BundledTexture {
   width: number;
   height: number;
   alpha: boolean;
+  /**
+   * The derived relief (height) map of a ground map, at half its resolution
+   * (`optimize-textures.py --normals`); the Enhanced material splatting's
+   * height and normal source (`render/textureRelief.ts`).
+   */
+  relief?: { file: string; width: number; height: number };
 }
 
 export const BUNDLED_TEXTURES = manifest as readonly BundledTexture[];

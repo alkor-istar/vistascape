@@ -21,6 +21,9 @@
  * Spec: `docs/formats/dem.md` § *Region assembly (T3)*.
  */
 
+import type { MercatorTile } from '@/io/heightImage';
+import { srtmSideOf } from '@/io/srtm';
+
 /** The no-data sentinel the kernel and renderer skip (`-0x8000`). */
 export const NODATA_SAMPLE = -0x8000;
 
@@ -28,10 +31,11 @@ export const NODATA_SAMPLE = -0x8000;
 export const MAX_REGION_SAMPLES = 4097;
 
 /** The multi-file picker's accept list: every supported tile format. */
-export const REGION_ACCEPT = '.dem,.v4s,.asc,.txt,.png,.tif,.tiff';
+export const REGION_ACCEPT = '.dem,.v4s,.asc,.txt,.png,.tif,.tiff,.hgt';
 
 /** The formats the region picker sniffs; `vista` is a Vista/V4S container. */
-export type RegionFileKind = 'vista' | 'esri-ascii' | 'usgs-ascii' | 'png16' | 'geotiff';
+export type RegionFileKind =
+  'vista' | 'esri-ascii' | 'usgs-ascii' | 'png16' | 'geotiff' | 'srtm' | 'terrarium';
 
 /** One tile's sample raster, row 0 = south, column 0 = west. */
 export interface RegionTile {
@@ -54,6 +58,23 @@ export interface RegionTile {
   /** Human label for the status bar. */
   format: string;
   warnings: string[];
+  /** Real-world location of the tile's centre, when the source carries one. */
+  geo?: RegionGeo;
+  /**
+   * True when neighbours abut instead of sharing one edge row/column (Terrarium
+   * tiles): the lattice step is the full tile size and there is no seam to check.
+   */
+  abutting?: boolean;
+  /** The Terrarium tile address (so a set can be given one spacing). */
+  mercator?: MercatorTile;
+}
+
+/** A tile's or region's location (WGS84 degrees at the centre of the extent). */
+export interface RegionGeo {
+  lat: number;
+  lon: number;
+  crs: string;
+  source: string;
 }
 
 /** How the tile grid was determined. */
@@ -88,6 +109,8 @@ export interface AssembledRegion {
   layout: RegionLayout;
   min: number;
   max: number;
+  /** The region's centre, averaged over the tiles that carry a location. */
+  geo?: RegionGeo;
 }
 
 /** A path's file name without its extension. */
@@ -138,7 +161,8 @@ export function sniffHeightFile(bytes: Uint8Array): RegionFileKind | null {
     bytes[6] === 0x1a &&
     bytes[7] === 0x0a
   ) {
-    return 'png16';
+    // An 8-bit RGB/RGBA PNG is a Terrarium tile; heightmaps are 16-bit grey.
+    return bytes[24] === 8 && (bytes[25] === 2 || bytes[25] === 6) ? 'terrarium' : 'png16';
   }
   if (
     bytes.length >= 4 &&
@@ -147,6 +171,7 @@ export function sniffHeightFile(bytes: Uint8Array): RegionFileKind | null {
   ) {
     return 'geotiff';
   }
+  if (srtmSideOf(bytes.length) !== null) return 'srtm';
   if (startsWithAscii(bytes, 'Vista DEM File') || startsWithAscii(bytes, 'VP4 DEM File')) {
     return 'vista';
   }
@@ -227,6 +252,15 @@ function validateTiles(tiles: readonly RegionTile[]): void {
   }
 }
 
+/** The origin spacing of adjacent tiles: one edge shared, or abutting. */
+function latticeStep(tile: RegionTile): { stepX: number; stepY: number } {
+  const overlap = tile.abutting ? 0 : 1;
+  return {
+    stepX: (tile.width - overlap) * tile.cellX,
+    stepY: (tile.height - overlap) * tile.cellY,
+  };
+}
+
 interface NamedTile {
   tile: RegionTile;
   row: number;
@@ -295,8 +329,7 @@ function layoutFromNames(tiles: readonly RegionTile[]): RegionLayout | null {
 /** The layout from the tiles' origins on a `(tileSize − 1) × spacing` lattice. */
 function layoutFromOrigins(tiles: readonly RegionTile[]): RegionLayout | null {
   const first = tiles[0]!;
-  const stepX = (first.width - 1) * first.cellX;
-  const stepY = (first.height - 1) * first.cellY;
+  const { stepX, stepY } = latticeStep(first);
   if (!(stepX > 0) || !(stepY > 0)) return null;
   const minX = Math.min(...tiles.map((tile) => tile.originX));
   const minY = Math.min(...tiles.map((tile) => tile.originY));
@@ -346,7 +379,8 @@ export function inferRegionLayout(tiles: readonly RegionTile[]): RegionLayout {
       base: match?.[1] ?? name,
     };
   }
-  const fromNames = layoutFromNames(tiles);
+  // Abutting (Terrarium) names are `z_x_y`, not `base_row_col`: origins decide.
+  const fromNames = tiles[0]!.abutting ? null : layoutFromNames(tiles);
   const layout = fromNames ?? layoutFromOrigins(tiles);
   if (!layout) {
     const origins = tiles
@@ -371,8 +405,9 @@ export function inferRegionLayout(tiles: readonly RegionTile[]): RegionLayout {
  */
 function validateOriginsAgainstLayout(layout: RegionLayout): void {
   const first = layout.grid[0]![0]!;
-  const toleranceX = Math.max(1e-6, Math.abs((first.width - 1) * first.cellX) * 1e-6);
-  const toleranceY = Math.max(1e-6, Math.abs((first.height - 1) * first.cellY) * 1e-6);
+  const { stepX, stepY } = latticeStep(first);
+  const toleranceX = Math.max(1e-6, Math.abs(stepX) * 1e-6);
+  const toleranceY = Math.max(1e-6, Math.abs(stepY) * 1e-6);
   const allSame = layout.grid.every((row) =>
     row.every(
       (tile) =>
@@ -384,8 +419,8 @@ function validateOriginsAgainstLayout(layout: RegionLayout): void {
   for (let row = 0; row < layout.rows; row += 1) {
     for (let col = 0; col < layout.cols; col += 1) {
       const tile = layout.grid[row]![col]!;
-      const expectedX = first.originX + col * (first.width - 1) * first.cellX;
-      const expectedY = first.originY + row * (first.height - 1) * first.cellY;
+      const expectedX = first.originX + col * stepX;
+      const expectedY = first.originY + row * stepY;
       if (
         !closeEnough(tile.originX, expectedX, toleranceX) ||
         !closeEnough(tile.originY, expectedY, toleranceY)
@@ -408,6 +443,7 @@ function validateOriginsAgainstLayout(layout: RegionLayout): void {
  */
 function validateSeams(layout: RegionLayout): void {
   const { rows, cols, grid } = layout;
+  if (grid[0]![0]!.abutting) return; // abutting tiles share no samples
   for (let row = 0; row < rows; row += 1) {
     for (let col = 1; col < cols; col += 1) {
       const west = grid[row]![col - 1]!;
@@ -470,8 +506,9 @@ export function assembleRegion(tiles: readonly RegionTile[]): AssembledRegion {
   const layout = inferRegionLayout(tiles);
   const { rows, cols, grid } = layout;
   const first = grid[0]![0]!;
-  const stepX = first.width - 1;
-  const stepY = first.height - 1;
+  const abutting = first.abutting === true;
+  const stepX = abutting ? first.width : first.width - 1;
+  const stepY = abutting ? first.height : first.height - 1;
   const width = (cols - 1) * stepX + first.width;
   const height = (rows - 1) * stepY + first.height;
   if (width > MAX_REGION_SAMPLES || height > MAX_REGION_SAMPLES) {
@@ -488,8 +525,8 @@ export function assembleRegion(tiles: readonly RegionTile[]): AssembledRegion {
       const tile = grid[row]![col]!;
       // Drop the duplicated last row/column between tiles; keep the region's
       // far north/east edge.
-      const copyCols = col === cols - 1 ? tile.width : tile.width - 1;
-      const copyRows = row === rows - 1 ? tile.height : tile.height - 1;
+      const copyCols = col === cols - 1 || abutting ? tile.width : tile.width - 1;
+      const copyRows = row === rows - 1 || abutting ? tile.height : tile.height - 1;
       const targetRow = row * stepY;
       const targetCol = col * stepX;
       for (let y = 0; y < copyRows; y += 1) {
@@ -520,6 +557,18 @@ export function assembleRegion(tiles: readonly RegionTile[]): AssembledRegion {
   }
   const formats = new Set(tiles.map((tile) => tile.format));
   const name = layout.base ?? fileBase(tiles[0]!.name);
+  const located = tiles.filter((tile) => tile.geo);
+  // The tiles sit on a regular lattice, so the mean of their centres is the
+  // region's centre.
+  const geo: RegionGeo | undefined =
+    located.length === tiles.length
+      ? {
+          lat: located.reduce((sum, tile) => sum + tile.geo!.lat, 0) / located.length,
+          lon: located.reduce((sum, tile) => sum + tile.geo!.lon, 0) / located.length,
+          crs: located[0]!.geo!.crs,
+          source: located.length === 1 ? located[0]!.geo!.source : `${located[0]!.geo!.source} …`,
+        }
+      : undefined;
   return {
     name,
     width,
@@ -540,6 +589,7 @@ export function assembleRegion(tiles: readonly RegionTile[]): AssembledRegion {
     layout,
     min,
     max,
+    ...(geo ? { geo } : {}),
   };
 }
 

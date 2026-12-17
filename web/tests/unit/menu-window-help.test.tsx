@@ -88,61 +88,6 @@ afterEach(() => {
   useSceneStore.getState().replaceDocument(createDefaultDocument());
 });
 
-describe('Window menu (S1)', { timeout: 20000 }, () => {
-  it('Next and Previous move the active screen section, wrapping at the ends', async () => {
-    renderWithTheme(<App />);
-    await screen.findByRole('menubar');
-    // A fresh session opens on Terrain ▸ Creation.
-    expect(currentSection()).toBe('creation');
-    expect(screen.getByRole('button', { name: 'Creation' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
-
-    await choose('Window', 'Next');
-    await waitFor(() => expect(currentSection()).toBe('manipulation'));
-
-    await choose('Window', 'Previous');
-    await waitFor(() => expect(currentSection()).toBe('creation'));
-
-    // Creation is first, so Previous wraps to the last section (Animation)
-    // and switches to the Render page.
-    await choose('Window', 'Previous');
-    await waitFor(() => expect(currentSection()).toBe('animation'));
-    expect(screen.getByRole('tab', { name: 'Render' })).toHaveAttribute('aria-selected', 'true');
-
-    // Next wraps from Animation back to Creation on the Terrain page.
-    await choose('Window', 'Next');
-    await waitFor(() => expect(currentSection()).toBe('creation'));
-    expect(screen.getByRole('tab', { name: 'Terrain' })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  it('focuses the topographic map and the screen panel', async () => {
-    renderWithTheme(<App />);
-    await screen.findByRole('menubar');
-
-    await choose('Window', 'Topographic Map');
-    await waitFor(() => expect(screen.getByTestId('topo-map')).toHaveFocus());
-
-    await choose('Window', '3D View');
-    await waitFor(() => expect(screen.getByTestId('viewport-slot')).toHaveFocus());
-
-    await choose('Window', 'Screen Panel');
-    await waitFor(() => expect(screen.getByTestId('right-column')).toHaveFocus());
-  });
-
-  it('opens and raises the Image window (empty until a render)', async () => {
-    renderWithTheme(<App />);
-    await screen.findByRole('menubar');
-    expect(screen.queryByTestId('image-window')).toBeNull();
-
-    await choose('Window', 'Image Window');
-    const window = await screen.findByTestId('image-window');
-    expect(window).toHaveFocus();
-    expect(within(window).getByText(/No image yet/)).toBeInTheDocument();
-  });
-});
-
 describe('File ▸ New Landscape (web port)', { timeout: 20000 }, () => {
   it('resets a dirty scene to the bundled startup scene after confirmation', async () => {
     useSceneStore.getState().update((draft) => {
@@ -151,10 +96,6 @@ describe('File ▸ New Landscape (web port)', { timeout: 20000 }, () => {
     renderWithTheme(<App />);
     await screen.findByRole('menubar');
     expect(useSceneStore.getState().isDirty()).toBe(true);
-
-    // Move away from the default section so the reset is observable.
-    await choose('Window', 'Next');
-    await waitFor(() => expect(currentSection()).toBe('manipulation'));
 
     await choose('File', 'New Landscape');
     const dialog = await screen.findByRole('dialog');
@@ -256,16 +197,6 @@ describe('Help menu (S1)', { timeout: 20000 }, () => {
     }
     // The global Escape row is documented as the stop shortcut.
     expect(within(dialog).getByText(/Stop the running landscape generation/)).toBeInTheDocument();
-  });
-
-  it('File ▸ Exit shows the accelerator from the shortcut registry', async () => {
-    renderWithTheme(<App />);
-    await screen.findByRole('menubar');
-
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('menuitem', { name: 'File' }));
-    const menu = await screen.findByRole('menu', { name: 'File' });
-    expect(within(menu).getByText('Alt-X')).toBeInTheDocument();
   });
 
   it('About Landscape reports the current grid, spacing and source', async () => {

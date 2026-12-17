@@ -166,6 +166,25 @@ export function sunVector(azimuth: number, declination: number, distance: number
 }
 
 /**
+ * The inverse of `sunVector`: the azimuth and declination (degrees) of the sun
+ * when it lies along `direction` (any non-zero length). The declination is
+ * clamped to 0-90 (a sun below the horizon is not a sun-drag target); the
+ * azimuth is in (-180, 180]. A vertical direction keeps `fallbackAzimuth`.
+ */
+export function sunFromRay(
+  direction: readonly [number, number, number],
+  fallbackAzimuth = 0,
+): { azimuth: number; declination: number } {
+  const length = Math.hypot(direction[0], direction[1], direction[2]);
+  if (!(length > 0)) return { azimuth: fallbackAzimuth, declination: 0 };
+  const declination = Math.min(90, Math.max(0, Math.asin(direction[2] / length) * DEG));
+  const horizontal = Math.hypot(direction[0], direction[1]);
+  const azimuth =
+    horizontal < 1e-9 ? fallbackAzimuth : Math.atan2(-direction[0], direction[1]) * DEG;
+  return { azimuth, declination };
+}
+
+/**
  * Tree and snow line of a landscape loaded without a settings block
  * (parameters.md "Conventions"): a third and two thirds of the elevation range.
  */

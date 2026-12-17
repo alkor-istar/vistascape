@@ -1,8 +1,11 @@
 export { Accordion, type AccordionProps } from './Accordion';
 export { Button, type ButtonProps } from './Button';
 export { ColorSlot, type ColorSlotProps } from './ColorSlot';
+export { ColourPicker, type ColourPickerProps } from './ColourPicker';
 export { Dialog, type DialogProps } from './Dialog';
+export { FloatingPanel, type FloatingPanelProps } from './FloatingPanel';
 export { Field, type FieldProps } from './Field';
+export { KeyButton, type KeyableTarget } from './KeyButton';
 export { NumberField, type NumberFieldProps } from './NumberField';
 export { Panel, type PanelProps } from './Panel';
 export { PolarPicker, type PolarPickerProps } from './PolarPicker';
@@ -25,3 +28,13 @@ export {
 } from './toasts';
 export { Toggle, type ToggleProps } from './Toggle';
 export { Vec3Field, type Vec3, type Vec3FieldProps } from './Vec3Field';
+export {
+  clampFloat,
+  DOCK_SNAP_PX,
+  dockForDrop,
+  PANEL_DOCKS,
+  readPanelLayout,
+  writePanelLayout,
+  type PanelDock,
+  type PanelLayout,
+} from './panelLayout';

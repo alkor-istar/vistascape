@@ -16,7 +16,7 @@ import type { AtmosphereAssets } from '@/scene/atmosphereAssets';
 import type { DerivedMaps } from '@/scene/colorMaps';
 import type { SceneDocument } from '@/scene/document';
 import type { ImageAsset, ImageAssets } from '@/scene/imageAssets';
-import { effectiveGridSpacing, type TerrainGrid } from '@/scene/terrain';
+import { activeEdits, effectiveGridSpacing, type TerrainGrid } from '@/scene/terrain';
 import { HOUSE_INSTANCE_STRIDE, type HouseLayer } from '@/scene/houseLayer';
 import { TREE_INSTANCE_STRIDE, type TreeLayer } from '@/scene/treeLayer';
 import type { TextureAsset, TextureAssets } from '@/scene/textureAssets';
@@ -37,10 +37,11 @@ import {
 } from './camera';
 import { GpuDevice } from './gpu/device';
 import { ProgramCache, type Program } from './gpu/program';
+import { SlotFrame } from './slotFrame';
 import { createRenderTarget, Texture2D, type RenderTarget } from './gpu/resources';
 import { TEXTURE_CLASS_LIMIT, TextureArraySet } from './gpu/textures';
 import { PER_FRAME_BINDING, UniformBlock, PER_FRAME_FIELDS } from './gpu/uniforms';
-import type { BoundTextureArrays } from './gpu/textures';
+import type { BoundTextureArrays, TextureReliefLayers } from './gpu/textures';
 import {
   disc,
   solidDiscTexture,
@@ -67,6 +68,17 @@ import {
   type CloudInputs,
 } from './clouds';
 import { HeightTexture, diffGridRect } from './heightTexture';
+import { skyAmbientUniform } from './skyAmbient';
+import { atmosphereParams as skyAtmosphereParams } from './skyModel';
+import {
+  ANALYSIS_LAYERS,
+  analysisViewUniform,
+  HORIZON_LAYERS,
+  TERRAIN_AUX_UNIT,
+  TerrainAuxTexture,
+  type AnalysisView,
+  type TerrainAuxMaps,
+} from './terrainAux';
 import {
   FOREGROUND_BLACK_KEY,
   ImageQuad,
@@ -103,10 +115,76 @@ import {
   STAR_VERTEX,
 } from './shaders/atmosphere';
 import { TERRAIN_COLOR_FRAGMENT, TERRAIN_FRAGMENT, TERRAIN_VERTEX } from './shaders/terrain';
+import { surfaceParams, type SurfaceParams } from './terrainSurface';
+import {
+  MATERIAL_PATCH_FRAGMENT,
+  MATERIAL_PATCH_VERTEX,
+  MaterialPatchTarget,
+  patchKindOf,
+  patchProgramDefines,
+  setPatchUniforms,
+  skyChip,
+  type MaterialPatch,
+  type PatchLighting,
+} from './materialPatch';
+import { materialRulesOf, splatUniforms } from './materialSplat';
 import { HOUSE_FRAGMENT, HOUSE_VERTEX } from './shaders/houses';
 import { IMAGE_FRAGMENT, IMAGE_VERTEX } from './shaders/image';
 import { TREE_FRAGMENT, TREE_VERTEX } from './shaders/trees';
+import { TREE_IMPOSTOR_FRAGMENT, TREE_IMPOSTOR_VERTEX } from './shaders/treeImpostors';
 import { toneMapParams } from './shaders/toneMap';
+import { decodeColour255 } from './shaders/outputEncoding';
+import {
+  BLOOM_DOWNSAMPLE_FRAGMENT,
+  BLOOM_PREFILTER_FRAGMENT,
+  BLOOM_UPSAMPLE_FRAGMENT,
+  RESOLVE_FRAGMENT,
+  RESOLVE_VERTEX,
+} from './shaders/post';
+import {
+  PostChain,
+  RESOLVE_DITHER_LEVELS,
+  hdrSupported,
+  resolveSettingsOf,
+  withoutHdr,
+  type BloomPrograms,
+  type ResolveBloom,
+} from './post';
+import {
+  BLOOM_MAX_GPU_FACTOR,
+  BloomBaseBuilder,
+  bloomFactor,
+  bloomMips,
+  bloomParamsOf,
+  bloomPyramid,
+  bloomSampleScale,
+  flareGainTable,
+  type BloomParams,
+} from './bloom';
+import {
+  FloatFrameReducer,
+  frameTileHalves,
+  placeDisplayTile,
+  type FloatFrame,
+} from './floatFrame';
+import {
+  SampleAccumulator,
+  accumulatePasses,
+  jitterSunDirection,
+  jitterViewProjection,
+  progressiveParamsOf,
+  progressiveSample,
+  type ProgressiveParams,
+} from './progressive';
+import { SKY_ATLAS_UNIT } from './shaders/sky';
+import {
+  SkyAtlas,
+  devicePlan,
+  physicalSkyFrame,
+  setSkyUniforms,
+  skyFrameKey,
+  type PhysicalSkyFrame,
+} from './sky';
 import {
   CHUNK_EDGES,
   CHUNK_QUADS,
@@ -147,15 +225,27 @@ import { applyFlare, flareTableFromSlots, type FlareTable } from './flare';
 import { DEFAULT_FAR, sceneNearPlane } from './depthRange';
 import { HouseRenderer } from './houses';
 import { TreeRenderer, type TreeBillboard, type TreeDrawParams } from './trees';
+import { windUniform } from './treeWind';
+import { IMPOSTOR_PREVIEW_PX, impostorLayout, TreeImpostorAtlas } from './treeImpostors';
 import type { HouseDrawParams } from './houses';
 import {
+  CASCADE_BLEND_BAND,
+  CASCADE_TREE_CASTERS,
+  CascadedShadowMap,
+  DEFAULT_CASCADE_DISTANCE,
   DEFAULT_SHADOW_RADIUS,
+  MAX_CASCADES,
+  MAX_CASCADE_DISTANCE,
   MAX_SHADOW_RADIUS,
   SHADOW_OBJECT_HEIGHT,
+  SUN_ANGULAR_RADIUS_RAD,
   ShadowMap,
+  cascadeLayout,
   clipShadowBounds,
   fitShadowCamera,
+  fitShadowCascades,
   type ShadowCamera,
+  type ShadowCascade,
   shadowMapSize,
   terrainShadowBounds,
 } from './shadow';
@@ -167,6 +257,28 @@ import {
   TREE_SHADOW_VERTEX,
 } from './shaders/shadow';
 import { currentFeatures, featureDefines, resolveFeatures, type FeatureFlags } from './features';
+import {
+  oceanBandSlack,
+  prepareWaterSurface,
+  setWaterUniforms,
+  WaterSurfaceTexture,
+} from './waterShading';
+import { getOceanField } from '@/scene/oceanField';
+import { CloudPass } from './cloudPass';
+import {
+  CLOUD_NOISE_METRES,
+  CLOUD_NOISE_SIZE,
+  CLOUD_SHADOW_SIZE,
+  CloudShadowCache,
+  cloudCoverageBytes,
+  cloudFade,
+  cloudFractalAmount,
+  cloudMarchPlan,
+  cloudSlab,
+  type CloudField,
+  type CloudMarchPlan,
+  type CloudShadowFrame,
+} from './volumetricClouds';
 import {
   WATER_PLANE_Z,
   WaterReflectionTarget,
@@ -223,6 +335,23 @@ function nextTask(): Promise<void> {
 export const DEFAULT_FINAL_TILE_LIMIT = 800;
 
 /**
+ * A tile-edge override for the app's final renders, set only by the dev test
+ * bridge (`?test=1`) so an end-to-end test can compare a tiled render with an
+ * untiled one. Null in normal use.
+ */
+let finalTileOverride: number | null = null;
+
+/** Set (or clear, with null) the test bridge's final-render tile edge. */
+export function setFinalTileOverride(limit: number | null): void {
+  finalTileOverride = limit !== null && limit > 0 ? Math.round(limit) : null;
+}
+
+/** The test bridge's final-render tile edge, or undefined for the default. */
+export function finalTileSize(): number | undefined {
+  return finalTileOverride ?? undefined;
+}
+
+/**
  * Stable ids for the objects a cache key names (a grid, a map set, a wave
  * field), so the key compares identity without holding the objects alive.
  */
@@ -274,6 +403,11 @@ export interface RenderRequest {
   supersample?: number;
 }
 
+/** A usable wind time: finite seconds, else 0. */
+function finiteWindTime(time: number | undefined): number {
+  return typeof time === 'number' && Number.isFinite(time) ? time : 0;
+}
+
 /**
  * A program's define table: the pass's own defines (`CLASSIC`, `MESH`) plus the
  * frame's Enhanced feature flags. The feature names never collide with the
@@ -317,8 +451,26 @@ export interface RenderImageOptions {
    * frame's point index so each frame gets its own (but reproducible) noise.
    */
   ditherSeed?: number;
+  /**
+   * The tree wind's time in seconds (Enhanced `treeWind`, render/treeWind.ts).
+   * Stills leave it at 0; the animation loop passes the frame's time.
+   */
+  windTime?: number;
   /** Enhanced feature flags to compile into every program (all off when omitted). */
   features?: FeatureFlags;
+  /**
+   * Keep the HDR frame's linear radiance on the result (`RenderedImage.float`)
+   * for a float export. Only an `HDR_PIPELINE` render has one; off by default,
+   * so the 8 B per pixel buffer is released as soon as the frame is resolved.
+   */
+  keepFloat?: boolean;
+  /**
+   * Return the material-slot frame on the result (`RenderedImage.slots`):
+   * one slot byte per output pixel, the nearest sample of the drawn frame.
+   * Off by default (the slot attachment is otherwise read only for the flare
+   * and bloom passes).
+   */
+  keepSlots?: boolean;
 }
 
 /** A finished final render, as top-down RGBA rows. */
@@ -329,6 +481,25 @@ export interface RenderedImage {
   rgba: Uint8Array;
   /** True when `isCancelled` stopped the render before the last tile. */
   cancelled: boolean;
+  /**
+   * The HDR frame (linear, scene-referred, before EV, bloom and the tone
+   * curve), when the render took the float path and `keepFloat` asked for it.
+   */
+  float?: FloatFrame;
+  /**
+   * Top-down material-slot bytes, `width × height`, when `keepSlots` asked
+   * for them. The foreground overlay is not part of it.
+   */
+  slots?: Uint8Array;
+}
+
+/** The float final path's setup (`floatFrame.ts`): flags and bloom inputs. */
+interface FloatSetup {
+  features: FeatureFlags;
+  /** The bloom settings and box factor, or null when the frame has no bloom. */
+  bloom: { params: BloomParams; factor: number; gains: Float32Array | null } | null;
+  /** The progressive passes (`PROGRESSIVE_RENDER`), or null for one pass per tile. */
+  progressive: ProgressiveParams | null;
 }
 
 /** The frame's fitted shadow camera and its sampling parameters. */
@@ -337,6 +508,23 @@ interface ShadowView {
   texel: number;
   bias: number;
   fit: [number, number, number];
+  /**
+   * Enhanced `cascadedShadows`: every cascade's matrix (16 floats each) and
+   * fit (half size, half depth, texel, bias), and the lookup's
+   * (count, tan penumbra angle, filter taps, blend band).
+   */
+  cascades?: {
+    viewProj: Float32Array;
+    fit: Float32Array;
+    params: [number, number, number, number];
+  };
+}
+
+/** What `planShadowPass` fitted: the single map's camera, or the cascades. */
+interface ShadowPlan {
+  fitted: ShadowCamera;
+  size: number;
+  cascades: ShadowCascade[] | null;
 }
 
 /** What `renderImage` decided to draw (see `Renderer.renderPlan`). */
@@ -358,6 +546,8 @@ interface RenderPlan {
   foregroundPlacement: ImagePlacement;
   /** The per-slot flare table, or null when the pass is off. */
   flare: FlareTable | null;
+  /** The slot frame collector when the render keeps slots, else null. */
+  slotFrame: SlotFrame | null;
   tiles: RenderTile[];
 }
 
@@ -403,6 +593,16 @@ const SLOT_SUN = 0x4d;
 const SLOT_AMBIENT = 0x4e;
 const SLOT_MOON = 0x4f;
 
+/** A frame's volumetric clouds (`Renderer.volumetricCloudFrame`). */
+interface VolumetricCloudFrame {
+  field: CloudField;
+  target: RenderTarget;
+  plan: CloudMarchPlan;
+  shadow: CloudShadowFrame | null;
+  /** The cloud colour slot, linear 0..1. */
+  albedo: [number, number, number];
+}
+
 /** The scene snapshot the renderer draws. */
 interface SceneSnapshot {
   document: SceneDocument;
@@ -440,6 +640,14 @@ interface SceneSnapshot {
   };
   /** The atmosphere inputs and per-pass switches (frame order rule 1). */
   atmosphere: AtmosphereInputs;
+  /**
+   * The shadow map's sun direction when it differs from the lighting's: a
+   * progressive pass's point on the solar disc (`progressive.ts`). Absent
+   * everywhere else, so the shadow fit uses `atmosphere.sunDir`.
+   */
+  shadowSunDir?: Vec3;
+  /** The Enhanced physical sky (`sky_model` 1 with its kernel tables), or null. */
+  sky: PhysicalSkyFrame | null;
   slots: {
     sky: SlotColour;
     horizon: SlotColour;
@@ -526,6 +734,13 @@ const TREE_TEXTURE_UNIT = 4;
  */
 const TREE_ATTRIBUTES_UNIT = 9;
 /**
+ * Texture units the Enhanced impostor pass reads its atlas from (material,
+ * normal + depth). The tree pass uses 2–9, 12 and the sky atlas's 14, so 10
+ * and 11 are free.
+ */
+const IMPOSTOR_MATERIAL_UNIT = 10;
+const IMPOSTOR_NORMAL_UNIT = 11;
+/**
  * Texture units the house pass binds at: the four size-class arrays at 4..7
  * plus the slot index at 8 (the tree pass's units — the two passes share no
  * draw), and the colour-slot attributes at 9. The shade map is at 2 and the
@@ -593,7 +808,7 @@ function zoneRangeOf(
   if (
     loader &&
     document.terrain.source.kind === 'imported' &&
-    document.terrain.edits.length === 0 &&
+    activeEdits(document.terrain.edits).length === 0 &&
     untouchedBySea
   ) {
     return loader;
@@ -707,8 +922,16 @@ interface GpuResources {
   strata: DataTexture;
   /** The wave height field, one float per buffer sample. */
   wave: FloatTexture;
+  /**
+   * Enhanced water (`waterShading` / `fftWaves`): the wave field plus the
+   * water depth and the FFT tile, bound on the wave unit instead
+   * (`waterShading.ts`).
+   */
+  waterSurface: WaterSurfaceTexture;
   /** The ground/water texture arrays and the slot index. */
   textures: TextureArraySet;
+  /** The Materials panel's swatch framebuffer and meshes (`materialPatch.ts`). */
+  materialPatch: MaterialPatchTarget;
   mesh: TerrainMesh;
   /** The adaptive final-render mesh (`detailMesh.ts`). */
   detailMesh: DetailMeshBuffer;
@@ -725,7 +948,11 @@ interface GpuResources {
   clouds: DynamicColourMesh;
   /** The Enhanced tiled cloud layer (built lazily when `CLOUD_DETAIL` is on). */
   tiledClouds: DynamicColourMesh;
+  /** The Enhanced volumetric clouds' pass (`cloudPass.ts`). */
+  cloudVolume: CloudPass;
   trees: TreeRenderer;
+  /** The Enhanced far-tree impostor atlas (render/treeImpostors.ts). */
+  treeImpostors: TreeImpostorAtlas;
   houses: HouseRenderer;
   /**
    * The direction-light depth maps (Enhanced `shadowMaps`): one per target
@@ -734,26 +961,42 @@ interface GpuResources {
    */
   shadow: ShadowMap;
   shadowFinal: ShadowMap;
+  /** Enhanced `cascadedShadows`: the cascade arrays, one per target (shadow unit). */
+  cascades: CascadedShadowMap;
+  cascadesFinal: CascadedShadowMap;
   /** The Image screen's background/foreground overlays. */
   background: Texture2D;
   foreground: Texture2D;
   imageQuad: ImageQuad;
   /** The Enhanced `waterReflection` half-resolution colour+depth target. */
   waterReflection: WaterReflectionTarget;
+  /** The `HDR_PIPELINE` float targets and resolve pass (`post.ts`). */
+  post: PostChain;
+  /** The Enhanced `physicalSky` LUT atlas (render/sky.ts). */
+  sky: SkyAtlas;
+  /** The Enhanced `terrainAux` analysis layers (render/terrainAux.ts). */
+  terrainAux: TerrainAuxTexture;
 }
 
 function createResources(gl: WebGL2RenderingContext): GpuResources {
   return {
-    programs: new ProgramCache(gl, { PerFrame: PER_FRAME_BINDING }),
+    programs: new ProgramCache(
+      gl,
+      { PerFrame: PER_FRAME_BINDING },
+      { uSkyAtlas: SKY_ATLAS_UNIT, uTerrainAux: TERRAIN_AUX_UNIT },
+    ),
     uniforms: new UniformBlock(gl, PER_FRAME_FIELDS, PER_FRAME_BINDING),
     heights: new HeightTexture(gl),
+    terrainAux: new TerrainAuxTexture(gl),
     colorMap: new MapTexture(gl, 'r8'),
     shadeMap: new MapTexture(gl, 'r16'),
     colorTable: new DataTexture(gl, 'rgba8'),
     attributes: new DataTexture(gl, 'rgba8'),
     strata: new DataTexture(gl, 'r8ui'),
     wave: new FloatTexture(gl),
+    waterSurface: new WaterSurfaceTexture(gl),
     textures: new TextureArraySet(gl),
+    materialPatch: new MaterialPatchTarget(gl),
     mesh: new TerrainMesh(gl),
     detailMesh: new DetailMeshBuffer(gl),
     previewDetailMesh: new DetailMeshBuffer(gl),
@@ -766,14 +1009,20 @@ function createResources(gl: WebGL2RenderingContext): GpuResources {
     moonTexture: new Texture2D(gl),
     clouds: new DynamicColourMesh(gl, true),
     tiledClouds: new DynamicColourMesh(gl, true),
+    cloudVolume: new CloudPass(gl),
     trees: new TreeRenderer(gl),
+    treeImpostors: new TreeImpostorAtlas(gl),
     houses: new HouseRenderer(gl),
     shadow: new ShadowMap(gl),
     shadowFinal: new ShadowMap(gl),
+    cascades: new CascadedShadowMap(gl),
+    cascadesFinal: new CascadedShadowMap(gl),
     background: new Texture2D(gl),
     foreground: new Texture2D(gl),
     imageQuad: new ImageQuad(gl),
     waterReflection: new WaterReflectionTarget(gl),
+    post: new PostChain(gl),
+    sky: new SkyAtlas(gl),
   };
 }
 
@@ -795,6 +1044,22 @@ export function effectiveSupersample(antialiasing: boolean, requestedSupersample
   const requested = Number.isFinite(requestedSupersample) ? Math.round(requestedSupersample) : 1;
   const base = antialiasing ? 2 : 1;
   return Math.max(1, Math.min(4, Math.max(base, requested)));
+}
+
+/** `Renderer.saveGlState`'s snapshot. */
+interface SavedGlState {
+  framebuffer: WebGLFramebuffer | null;
+  viewport: Int32Array | number[] | null;
+  program: WebGLProgram | null;
+  vao: WebGLVertexArrayObject | null;
+  activeTexture: number;
+  blend: boolean;
+  scissor: boolean;
+  cull: boolean;
+  depthTest: boolean;
+  depthMask: boolean;
+  depthFunc: number;
+  clearColour: Float32Array | number[] | null;
 }
 
 export class Renderer {
@@ -825,6 +1090,25 @@ export class Renderer {
   private targetSize = { width: 0, height: 0 };
   /** The colour-format option the cached target was created with. */
   private targetHalfFloat = false;
+  /**
+   * True while a frame draws linear radiance (`HDR_PIPELINE` on a float
+   * target): the haze colour is uploaded decoded and the water reflection
+   * target is float too.
+   */
+  private frameHdr = false;
+  /**
+   * Enhanced `shAmbient`: the frame's sky irradiance SH (`uShAmbient`, 27
+   * floats, render/skyAmbient.ts), or null when the flag is off.
+   */
+  private frameShAmbient: Float32Array | null = null;
+  /** The preview's float frame target while an HDR preview frame draws. */
+  private previewHdr: RenderTarget | null = null;
+  /** The volumetric clouds of the frame being drawn (null: flat layer or none). */
+  private cloudFrame: VolumetricCloudFrame | null = null;
+  private readonly cloudShadows = new CloudShadowCache();
+  /** The coverage bytes for the last pattern/table pair (by identity). */
+  private cloudCoverage: { pattern: Uint8Array; table: Uint8Array; bytes: Uint8Array } | null =
+    null;
   /** Cache keys for the chunk bounds (see `setScene`). */
   private boundsGrid: TerrainGrid | null = null;
   private boundsKey = '';
@@ -849,6 +1133,13 @@ export class Renderer {
   private lastStrata: Uint8Array | null = null;
   /** The wave field last uploaded. */
   private lastWave: WaveField | null = null;
+  /** The analysis layers pushed by `setTerrainAux`, and the set on the GPU. */
+  private terrainAux: TerrainAuxMaps | null = null;
+  private uploadedAux: TerrainAuxMaps | null = null;
+  /** The preview's Analysis view (`setAnalysisView`). */
+  private analysisView: AnalysisView = 'off';
+  /** The ground maps' relief layers pushed by `setTextureRelief` (`MATERIAL_SPLAT`). */
+  private textureRelief: TextureReliefLayers | null = null;
   /** The texture assets last uploaded. */
   private lastTextures: TextureAssets | null = null;
   /** The sun/moon slot map last uploaded per disc: asset id or solid colour. */
@@ -901,13 +1192,16 @@ export class Renderer {
    */
   private shadowView: ShadowView | null = null;
   /** The map `shadowView` was drawn into (preview and final have their own). */
-  private activeShadow: ShadowMap | null = null;
+  private activeShadow: ShadowMap | CascadedShadowMap | null = null;
   /**
    * What each map currently holds: the key of the inputs it was drawn from and
    * the view it produced. A static preview frame, or the next tile of a tiled
    * final render, finds its key unchanged and skips the whole depth pass.
    */
-  private readonly shadowCache = new WeakMap<ShadowMap, { key: string; view: ShadowView }>();
+  private readonly shadowCache = new WeakMap<
+    ShadowMap | CascadedShadowMap,
+    { key: string; view: ShadowView }
+  >();
   private readonly identities = new WeakMap<object, number>();
   private nextIdentity = 1;
   /** Set after a context loss; every draw is a no-op until restored. */
@@ -919,6 +1213,8 @@ export class Renderer {
    * grid, GPU maps and atmosphere meshes the render started with.
    */
   private finalRenderDepth = 0;
+  /** The tree wind's time for the frame being drawn (`RenderImageOptions.windTime`). */
+  private windTime = 0;
   /** Tiles currently awaiting their GPU readback (see `readbackPending`). */
   private readbacksPending = 0;
   /** The latest `setScene` call made while a final render ran. */
@@ -987,6 +1283,7 @@ export class Renderer {
     this.lastColours = null;
     this.lastStrata = null;
     this.lastWave = null;
+    this.uploadedAux = null;
     this.lastTextures = null;
     this.lastDiscTextureKeys = ['', ''];
     this.lastImages = null;
@@ -1226,16 +1523,32 @@ export class Renderer {
     );
     const gain = exposureGain(settings.exposure, settings.auto_exposure !== 0, reference);
     const sunDir = sunVector(settings.sun_azimuth, settings.sun_declination);
+    const classicHazeLit = hazeLit(hazeColour, coefficients.sun, coefficients.ambient);
+    const classicSkyHazeLit = hazeLit(skyHazeColour, coefficients.sun, coefficients.ambient);
+    // The Enhanced physical sky (sky_model 1, once its kernel tables exist).
+    // Its lighting reddens the sun toward the horizon; `drawFrame` swaps the
+    // two lightings when a request's flags differ from the settings'.
+    const sky = physicalSkyFrame(settings, camera[2], assets?.skyTables, {
+      sun: coefficients.sun,
+      ambient: coefficients.ambient,
+      hazeLit: classicHazeLit,
+      skyHazeLit: classicSkyHazeLit,
+      haze: hazeColour,
+      skyHaze: skyHazeColour,
+    });
+    const physicalSky =
+      sky !== null && currentFeatures().physicalSky && currentFeatures().aerialPerspective;
+    const lighting = physicalSky ? sky.physical : sky?.classic;
     const atmosphere: AtmosphereInputs = {
       camera,
       minElevation: this.gridMinElevation,
       maxElevation: this.gridMaxElevation,
       hazeDensity: settings.haze,
       sunDir,
-      sun: coefficients.sun,
+      sun: lighting?.sun ?? coefficients.sun,
       ambient: coefficients.ambient,
-      hazeLit: hazeLit(hazeColour, coefficients.sun, coefficients.ambient),
-      skyHazeLit: hazeLit(skyHazeColour, coefficients.sun, coefficients.ambient),
+      hazeLit: lighting?.hazeLit ?? classicHazeLit,
+      skyHazeLit: lighting?.skyHazeLit ?? classicSkyHazeLit,
       gain,
       reference,
       phong: settings.phong !== 0,
@@ -1249,6 +1562,7 @@ export class Renderer {
       aerialPerspective: currentFeatures().aerialPerspective,
       // Likewise the star field chooses the catalogue or the procedural table.
       starCatalogue: currentFeatures().starCatalogue,
+      physicalSky,
     };
     const slots = {
       sky: slotMaterial(document, SLOT_SKY),
@@ -1356,6 +1670,7 @@ export class Renderer {
         groundHigh: slotColour(document, SLOT_GROUND_HIGH),
       },
       atmosphere,
+      sky,
       slots,
       ...switches,
       wavesOn: settings.waves !== 0 && activeWave !== null,
@@ -1402,13 +1717,311 @@ export class Renderer {
     const height = Math.max(1, Math.round(request.height));
     const stats = emptyStats(width, height);
     if (this.disposed || this.suspended || !this.gpu) return stats;
+    // The context can be lost before its `webglcontextlost` event arrives
+    // (the event is queued): skip the frame instead of compiling programs
+    // against a dead context, which fails with an empty info log.
+    if (this.gl.isContextLost()) return stats;
     if (request.target === 'preview') this.device.resize(width, height);
-    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
-    this.drawFrame(request, width, height, stats, this.scene);
+    // HDR_PIPELINE: the preview draws linear radiance into its own float
+    // target and resolves it onto the canvas. Without a scene (the plain
+    // clear) or a half-float target, the frame drops the flag instead and
+    // tone-maps in the fragment shaders as before.
+    const features =
+      request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced');
+    const hdrTarget =
+      request.target === 'preview' &&
+      this.scene !== null &&
+      hdrSupported(features, this.device.capabilities.halfFloatRenderable)
+        ? this.gpu.post.previewTarget(width, height)
+        : null;
+    const frameRequest: RenderRequest = {
+      ...request,
+      features: hdrTarget ? features : withoutHdr(features),
+    };
+    this.previewHdr = hdrTarget;
+    try {
+      if (hdrTarget) hdrTarget.bind();
+      else this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
+      this.drawFrame(frameRequest, width, height, stats, this.scene);
+      if (hdrTarget && this.scene) {
+        this.resolvePreview(this.gpu, this.scene, frameRequest, hdrTarget, width, height);
+      }
+    } finally {
+      this.previewHdr = null;
+    }
     return stats;
   }
 
+  /**
+   * Resolve the preview's float frame onto the canvas (`post.ts`), then draw
+   * the foreground overlay over the display pixels with a flag-off program:
+   * the final render composites the foreground after the frame is finished,
+   * so it must never pass through the tone curve.
+   */
+  private resolvePreview(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    source: RenderTarget,
+    width: number,
+    height: number,
+  ): void {
+    const gl = this.gl;
+    const bloom = this.previewBloom(gpu, scene, request, source);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+    this.drawResolve(gpu, scene, request, source.color, { x: 0, y: 0 }, bloom);
+    const display: RenderRequest = { ...request, features: withoutHdr(request.features!) };
+    this.setFrameViewport(display, width, height);
+    this.drawForeground(gpu, scene, display, width, height);
+  }
+
+  /**
+   * The preview's bloom (`BLOOM`): the pyramid built on the GPU from the
+   * float frame, or null when the flag is off or the intensity is 0.
+   */
+  private previewBloom(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    source: RenderTarget,
+  ): ResolveBloom | null {
+    if (!request.features?.bloom) return null;
+    const settings = scene.document.settings;
+    const params = bloomParamsOf(settings.bloom);
+    if (params.intensity <= 0) return null;
+    const factor = Math.min(BLOOM_MAX_GPU_FACTOR, bloomFactor(source.width, source.height));
+    const glow = settings.flare !== 0 && flareGainTable(scene.document.colours.slots) !== null;
+    const { exposure } = resolveSettingsOf(settings);
+    const result = gpu.post.bloom(
+      this.bloomPrograms(gpu),
+      { kind: 'frame', target: source, factor, attributes: glow ? gpu.attributes.texture : null },
+      {
+        exposure,
+        threshold: params.threshold,
+        radius: params.radius,
+        mips: bloomMips(this.device.qualityTier),
+      },
+    );
+    return {
+      texture: result.texture,
+      intensity: params.intensity,
+      scale: bloomSampleScale(result.base, 1, factor),
+    };
+  }
+
+  /** The bloom pyramid's programs (no feature defines: they read none). */
+  private bloomPrograms(gpu: GpuResources): BloomPrograms {
+    return {
+      prefilter: gpu.programs.get('bloom-prefilter', RESOLVE_VERTEX, BLOOM_PREFILTER_FRAGMENT),
+      downsample: gpu.programs.get('bloom-down', RESOLVE_VERTEX, BLOOM_DOWNSAMPLE_FRAGMENT),
+      upsample: gpu.programs.get('bloom-up', RESOLVE_VERTEX, BLOOM_UPSAMPLE_FRAGMENT),
+    };
+  }
+
+  /**
+   * One resolve draw from `source` into the bound framebuffer and viewport.
+   * The program compiles `BLOOM` exactly when a bloom is passed, so a frame
+   * without one keeps the R3a resolve.
+   */
+  private drawResolve(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    source: WebGLTexture,
+    origin: { x: number; y: number },
+    bloom: ResolveBloom | null = null,
+  ): void {
+    const features =
+      request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced');
+    const program = gpu.programs.get(
+      'resolve',
+      RESOLVE_VERTEX,
+      RESOLVE_FRAGMENT,
+      programDefines({ ...request, features: { ...features, bloom: bloom !== null } }),
+    );
+    const { exposure, curve } = resolveSettingsOf(scene.document.settings);
+    gpu.post.resolve(program, {
+      source,
+      exposure,
+      curve,
+      dither: RESOLVE_DITHER_LEVELS,
+      origin,
+      bloom,
+    });
+  }
+
+  /**
+   * A final frame's flags for the target it draws into: `hdrPipeline` needs a
+   * float target, so an `RGBA8` one (no half-float support, or
+   * `halfFloat: false`) drops it and tone-maps in the fragment shaders.
+   */
+  private finalFeatures(
+    mode: RenderMode,
+    features: FeatureFlags | undefined,
+    target: RenderTarget,
+  ): FeatureFlags {
+    const resolved = features ?? resolveFeatures(mode === 'enhanced');
+    return target.format === 'rgba16f' ? resolved : withoutHdr(resolved);
+  }
+
+  /**
+   * The target a final frame's colour is read from: the drawn target itself,
+   * or, for an HDR frame, an `RGBA8` target the resolve pass writes. `origin`
+   * is the tile's place in the whole frame (the dither's coordinates). The
+   * material-slot attachment is always read from the drawn target.
+   */
+  private finalColourTarget(
+    target: RenderTarget,
+    features: FeatureFlags,
+    scene: SceneSnapshot | null,
+    origin: { x: number; y: number },
+  ): RenderTarget {
+    const gpu = this.gpu;
+    if (!features.hdrPipeline || !gpu || !scene) return target;
+    const display = gpu.post.displayTarget(target.width, target.height);
+    display.bind();
+    this.drawResolve(
+      gpu,
+      scene,
+      { width: target.width, height: target.height, target: 'final', features },
+      target.color,
+      origin,
+    );
+    return display;
+  }
+
   // --- the preview's adaptive detail mesh ------------------------------------
+
+  /**
+   * Draw one lit swatch per slot for the Materials panel (`materialPatch.ts`),
+   * on this context, with the scene's current sun, ambient, haze, exposure and
+   * texture arrays. `enhanced` picks the Classic or Enhanced evaluator. Every
+   * piece of GL state the pass touches is restored, so it is safe between
+   * preview frames. Returns null while there is no scene or the context is
+   * unavailable; sky slots never touch GL.
+   */
+  renderMaterialPatches(
+    slots: readonly number[],
+    size: number,
+    enhanced = false,
+  ): MaterialPatch[] | null {
+    const gpu = this.gpu;
+    const scene = this.scene;
+    if (!gpu || !scene || this.disposed || this.suspended || this.gl.isContextLost()) return null;
+    const px = Math.max(8, Math.round(size));
+    const atmosphere = scene.atmosphere;
+    const lighting: PatchLighting = {
+      sunDir: atmosphere.sunDir,
+      sun: atmosphere.sun,
+      ambient: atmosphere.ambient,
+      hazeLit: atmosphere.hazeLit,
+      hazeDensity: scene.document.settings.haze,
+      gain: atmosphere.gain,
+      reference: atmosphere.reference,
+      horizon: scene.colours.horizon,
+      zenith: scene.colours.sky,
+      texturesOn: scene.texturesOn,
+      enhanced,
+    };
+    const result: MaterialPatch[] = [];
+    const lit = slots.filter((slot) => patchKindOf(slot) !== 'sky');
+    for (const slot of slots) {
+      if (patchKindOf(slot) !== 'sky') continue;
+      const rgb = slotRgb(scene.document, slot);
+      result.push({
+        slot,
+        size: px,
+        rgba: skyChip(px, lighting.horizon, lighting.zenith, slot, rgb),
+      });
+    }
+    if (lit.length === 0) return result;
+    const gl = this.gl;
+    const saved = this.saveGlState();
+    try {
+      if (!gpu.materialPatch.ensure(px)) return result;
+      const program = gpu.programs.get(
+        'materialPatch',
+        MATERIAL_PATCH_VERTEX,
+        MATERIAL_PATCH_FRAGMENT,
+        patchProgramDefines(enhanced),
+      );
+      program.use();
+      gl.disable(gl.BLEND);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+      gl.depthFunc(gl.LESS);
+      // The same arrays the terrain samples, on the same units (7..11).
+      this.bindTextureArrays(gpu, program, 7);
+      for (const slot of lit) {
+        const kind = patchKindOf(slot);
+        setPatchUniforms(
+          gl,
+          program,
+          lighting,
+          slot,
+          slotRgb(scene.document, slot),
+          kind,
+          scene.texturesOn,
+        );
+        result.push({
+          slot,
+          size: px,
+          rgba: gpu.materialPatch.draw(kind === 'water', px),
+        });
+      }
+    } finally {
+      this.restoreGlState(saved);
+    }
+    return result;
+  }
+
+  /** The GL state `renderMaterialPatches` changes, so it can put it back. */
+  private saveGlState(): SavedGlState {
+    const gl = this.gl;
+    return {
+      framebuffer: gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null,
+      viewport: gl.getParameter(gl.VIEWPORT) as Int32Array | number[] | null,
+      program: gl.getParameter(gl.CURRENT_PROGRAM) as WebGLProgram | null,
+      vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject | null,
+      activeTexture: gl.getParameter(gl.ACTIVE_TEXTURE) as number,
+      blend: gl.isEnabled(gl.BLEND),
+      scissor: gl.isEnabled(gl.SCISSOR_TEST),
+      cull: gl.isEnabled(gl.CULL_FACE),
+      depthTest: gl.isEnabled(gl.DEPTH_TEST),
+      depthMask: gl.getParameter(gl.DEPTH_WRITEMASK) as boolean,
+      depthFunc: gl.getParameter(gl.DEPTH_FUNC) as number,
+      clearColour: gl.getParameter(gl.COLOR_CLEAR_VALUE) as Float32Array | number[] | null,
+    };
+  }
+
+  private restoreGlState(saved: SavedGlState): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, saved.framebuffer);
+    if (saved.viewport && saved.viewport.length >= 4) {
+      gl.viewport(saved.viewport[0]!, saved.viewport[1]!, saved.viewport[2]!, saved.viewport[3]!);
+    }
+    gl.useProgram(saved.program);
+    gl.bindVertexArray(saved.vao);
+    const setEnabled = (cap: number, on: boolean) => (on ? gl.enable(cap) : gl.disable(cap));
+    setEnabled(gl.BLEND, saved.blend);
+    setEnabled(gl.SCISSOR_TEST, saved.scissor);
+    setEnabled(gl.CULL_FACE, saved.cull);
+    setEnabled(gl.DEPTH_TEST, saved.depthTest);
+    gl.depthMask(saved.depthMask);
+    if (typeof saved.depthFunc === 'number') gl.depthFunc(saved.depthFunc);
+    if (saved.clearColour && saved.clearColour.length >= 4) {
+      gl.clearColor(
+        saved.clearColour[0]!,
+        saved.clearColour[1]!,
+        saved.clearColour[2]!,
+        saved.clearColour[3]!,
+      );
+    }
+    gl.activeTexture(saved.activeTexture);
+  }
 
   /**
    * Start building the viewport's adaptive detail mesh for the camera the last
@@ -1538,8 +2151,25 @@ export class Renderer {
     mode: RenderMode = 'classic',
     options: RenderImageOptions = {},
   ): RenderedImage | null {
+    // The wind time holds for this frame only; the preview always draws t = 0.
+    this.windTime = finiteWindTime(options.windTime);
+    try {
+      return this.renderImageBlocking(width, height, mode, options);
+    } finally {
+      this.windTime = 0;
+    }
+  }
+
+  private renderImageBlocking(
+    width: number,
+    height: number,
+    mode: RenderMode,
+    options: RenderImageOptions,
+  ): RenderedImage | null {
     const plan = this.renderPlan(width, height, options);
     if (!plan) return null;
+    const float = this.floatSetup(plan, mode, options);
+    if (float) return this.renderFloat(plan, mode, options, float);
     if (plan.tiles.length === 1) return this.renderSinglePass(plan, mode, options);
     const scene = this.scene;
     const halfFloat = options.halfFloat !== false;
@@ -1557,12 +2187,13 @@ export class Renderer {
         scene,
         halfFloat,
         plan.supersample,
-        plan.flare !== null,
+        plan.flare !== null || plan.slotFrame !== null,
         options.features,
       );
       // A context lost mid-draw reads back garbage: fail, not a sky-only frame.
       if (this.gl.isContextLost()) return null;
       reducer.addTile(tile, pixels, sources);
+      if (sources) plan.slotFrame?.addTile(tile, sources);
       done += 1;
       options.onProgress?.(done / plan.tiles.length);
     }
@@ -1591,10 +2222,14 @@ export class Renderer {
     // same GL context (and, on a software device, block the event loop the
     // polled readback is trying to keep free — measured at ~2 s at 2048 px).
     this.finalRenderDepth += 1;
+    this.windTime = finiteWindTime(options.windTime);
     try {
+      const float = this.floatSetup(plan, mode, options);
+      if (float) return await this.renderFloatAsync(plan, mode, options, float);
       if (plan.tiles.length === 1) return await this.renderSinglePassAsync(plan, mode, options);
       return await this.renderTilesAsync(plan, mode, options);
     } finally {
+      this.windTime = 0;
       this.endFinalRender();
     }
   }
@@ -1644,7 +2279,7 @@ export class Renderer {
         scene,
         halfFloat,
         plan.supersample,
-        plan.flare !== null,
+        plan.flare !== null || plan.slotFrame !== null,
         options.isCancelled,
         options.features,
       );
@@ -1655,6 +2290,7 @@ export class Renderer {
       const { pixels, sources } = drawn;
       if (!intact()) return null;
       reducer.addTile(tile, pixels, sources);
+      if (sources) plan.slotFrame?.addTile(tile, sources);
       done += 1;
       options.onProgress?.(done / plan.tiles.length);
       // Yield long enough for a frame *and* the input pipeline: the browser
@@ -1725,6 +2361,7 @@ export class Renderer {
       foreground,
       foregroundPlacement,
       flare,
+      slotFrame: options.keepSlots ? new SlotFrame(outWidth, outHeight, supersample) : null,
       tiles: tileGrid(frameWidth, frameHeight, limit),
     };
   }
@@ -1740,6 +2377,7 @@ export class Renderer {
       plan.frameHeight,
       options.halfFloat !== false,
     );
+    const features = this.finalFeatures(mode, options.features, target);
     target.bind();
     this.drawFrame(
       {
@@ -1747,7 +2385,7 @@ export class Renderer {
         height: plan.frameHeight,
         target: 'final',
         mode,
-        features: options.features,
+        features,
         supersample: plan.supersample,
       },
       plan.frameWidth,
@@ -1755,9 +2393,13 @@ export class Renderer {
       emptyStats(plan.frameWidth, plan.frameHeight),
       this.scene,
     );
-    const bottomUp = target.readPixels();
+    const bottomUp = this.finalColourTarget(target, features, this.scene, {
+      x: 0,
+      y: 0,
+    }).readPixels();
     // The material-slot attachment, only when the flare pass will read it.
-    const slotBytes = plan.flare ? target.readSlotPixels() : null;
+    const slotBytes = plan.flare || plan.slotFrame ? target.readSlotPixels() : null;
+    if (slotBytes && plan.tiles[0]) plan.slotFrame?.addTile(plan.tiles[0], slotBytes);
     this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
     // A context lost mid-draw reads back garbage: fail rather than succeed.
     if (this.gl.isContextLost()) return null;
@@ -1767,6 +2409,45 @@ export class Renderer {
       flipRows(bottomUp, plan.frameWidth, plan.frameHeight),
       slotBytes ? flipBytes(slotBytes, plan.frameWidth, plan.frameHeight) : null,
     );
+  }
+
+  /**
+   * The material slot under one pixel of a `width × height` frame (`x`, `y`
+   * top-down, as a pointer reports them): a 1×1 tile of the frame is drawn
+   * into the slot attachment and read back. Null when nothing can be drawn
+   * (no scene, a final render in progress, a lost context) or the pixel is
+   * outside the frame. Sky and unlit pixels return whatever slot the pass
+   * wrote there (0 when nothing did).
+   *
+   * Cheap enough to call on a click, not per frame. Pass the preview's own
+   * `mode` and `features` so the pick sees the same geometry the user sees.
+   */
+  pickSlot(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    mode: RenderMode = 'classic',
+    features?: FeatureFlags,
+  ): number | null {
+    const frameWidth = Math.max(1, Math.round(width));
+    const frameHeight = Math.max(1, Math.round(height));
+    const px = Math.floor(x);
+    const py = Math.floor(y);
+    if (px < 0 || py < 0 || px >= frameWidth || py >= frameHeight) return null;
+    if (this.disposed || this.suspended || !this.gpu || !this.scene) return null;
+    if (this.finalRenderDepth > 0 || this.gl.isContextLost()) return null;
+    const tile: RenderTile = {
+      frameWidth,
+      frameHeight,
+      x: px,
+      y: frameHeight - 1 - py,
+      width: 1,
+      height: 1,
+    };
+    const { sources } = this.drawTile(tile, mode, this.scene, false, 1, true, features);
+    if (this.gl.isContextLost()) return null;
+    return sources ? (sources[0] ?? null) : null;
   }
 
   /**
@@ -1783,6 +2464,7 @@ export class Renderer {
     features: FeatureFlags | undefined,
   ): { pixels: Uint8Array; sources: Uint8Array | null } {
     const target = this.ensureTarget(tile.width, tile.height, halfFloat);
+    const frameFeatures = this.finalFeatures(mode, features, target);
     target.bind();
     this.drawFrame(
       {
@@ -1790,7 +2472,7 @@ export class Renderer {
         height: tile.frameHeight,
         target: 'final',
         mode,
-        features,
+        features: frameFeatures,
         tile,
         supersample,
       },
@@ -1799,7 +2481,7 @@ export class Renderer {
       emptyStats(tile.frameWidth, tile.frameHeight),
       scene,
     );
-    const pixels = target.readPixels();
+    const pixels = this.finalColourTarget(target, frameFeatures, scene, tile).readPixels();
     const sources = readSlots ? target.readSlotPixels() : null;
     this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
     return { pixels, sources };
@@ -1820,6 +2502,7 @@ export class Renderer {
       plan.frameHeight,
       options.halfFloat !== false,
     );
+    const features = this.finalFeatures(mode, options.features, target);
     target.bind();
     this.drawFrame(
       {
@@ -1827,7 +2510,7 @@ export class Renderer {
         height: plan.frameHeight,
         target: 'final',
         mode,
-        features: options.features,
+        features,
         supersample: plan.supersample,
       },
       plan.frameWidth,
@@ -1836,10 +2519,12 @@ export class Renderer {
       this.scene,
     );
     const generation = this.generation;
-    const bottomUp = await this.awaitPixels(target, options.isCancelled);
+    const colour = this.finalColourTarget(target, features, this.scene, { x: 0, y: 0 });
+    const bottomUp = await this.awaitPixels(colour, options.isCancelled);
     if (!bottomUp) return options.isCancelled?.() ? cancelledImage(plan) : null;
     // The read above waited for the tile, so the slot attachment is ready too.
-    const slotBytes = plan.flare ? target.readSlotPixels() : null;
+    const slotBytes = plan.flare || plan.slotFrame ? target.readSlotPixels() : null;
+    if (slotBytes && plan.tiles[0]) plan.slotFrame?.addTile(plan.tiles[0], slotBytes);
     // A context lost (or lost and restored, or a dispose) while the read was
     // pending reads back garbage: fail rather than succeed.
     if (this.gl.isContextLost() || this.disposed || this.generation !== generation) return null;
@@ -1870,6 +2555,7 @@ export class Renderer {
     features: FeatureFlags | undefined,
   ): Promise<{ pixels: Uint8Array; sources: Uint8Array | null } | null> {
     const target = this.ensureTarget(tile.width, tile.height, halfFloat);
+    const frameFeatures = this.finalFeatures(mode, features, target);
     target.bind();
     this.drawFrame(
       {
@@ -1877,7 +2563,7 @@ export class Renderer {
         height: tile.frameHeight,
         target: 'final',
         mode,
-        features,
+        features: frameFeatures,
         tile,
         supersample,
       },
@@ -1886,7 +2572,8 @@ export class Renderer {
       emptyStats(tile.frameWidth, tile.frameHeight),
       scene,
     );
-    const pixels = await this.awaitPixels(target, isCancelled);
+    const colour = this.finalColourTarget(target, frameFeatures, scene, tile);
+    const pixels = await this.awaitPixels(colour, isCancelled);
     if (!pixels) return null;
     const sources = readSlots ? target.readSlotPixels() : null;
     return { pixels, sources };
@@ -1929,6 +2616,311 @@ export class Renderer {
       this.readbacksPending -= 1;
       this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
     }
+  }
+
+  // --- the float final path (HDR_PIPELINE; floatFrame.ts) -------------------
+
+  /**
+   * The float path's setup when this render takes it: the frame's flags ask
+   * for `hdrPipeline` and the tile target really is `RGBA16F`. Null keeps the
+   * 8-bit path (Classic, the flag off, or no half-float target).
+   */
+  private floatSetup(
+    plan: RenderPlan,
+    mode: RenderMode,
+    options: RenderImageOptions,
+  ): FloatSetup | null {
+    const scene = this.scene;
+    const first = plan.tiles[0];
+    if (!scene || !first) return null;
+    const requested = options.features ?? resolveFeatures(mode === 'enhanced');
+    if (!requested.hdrPipeline || options.halfFloat === false) return null;
+    const target = this.ensureTarget(first.width, first.height, true);
+    const features = this.finalFeatures(mode, options.features, target);
+    if (!features.hdrPipeline) return null;
+    const settings = scene.document.settings;
+    const params = bloomParamsOf(settings.bloom);
+    const bloom =
+      features.bloom && params.intensity > 0
+        ? {
+            params,
+            factor: bloomFactor(plan.frameWidth, plan.frameHeight),
+            gains: settings.flare !== 0 ? flareGainTable(scene.document.colours.slots) : null,
+          }
+        : null;
+    const passes = features.progressiveRender
+      ? progressiveParamsOf(settings.progressive_samples, settings.dof, this.device.qualityTier)
+      : null;
+    const progressive = passes && passes.samples > 1 ? passes : null;
+    return { features, bloom, progressive };
+  }
+
+  /** The float reducer (and bloom base builder) for a float render. */
+  private floatReducer(plan: RenderPlan, setup: FloatSetup): FloatFrameReducer {
+    const bloom = setup.bloom
+      ? new BloomBaseBuilder(
+          plan.frameWidth,
+          plan.frameHeight,
+          setup.bloom.factor,
+          setup.bloom.gains,
+        )
+      : null;
+    return new FloatFrameReducer({
+      width: plan.width,
+      height: plan.height,
+      factor: plan.supersample,
+      filter: plan.filter,
+      bloom,
+    });
+  }
+
+  /** Draw one HDR tile into the float target; returns the target to read. */
+  private drawFloatTile(
+    plan: RenderPlan,
+    tile: RenderTile,
+    mode: RenderMode,
+    scene: SceneSnapshot | null,
+    features: FeatureFlags,
+  ): RenderTarget {
+    const target = this.ensureTarget(tile.width, tile.height, true);
+    target.bind();
+    const single = plan.tiles.length === 1;
+    this.drawFrame(
+      {
+        width: tile.frameWidth,
+        height: tile.frameHeight,
+        target: 'final',
+        mode,
+        features,
+        tile: single ? undefined : tile,
+        supersample: plan.supersample,
+      },
+      tile.width,
+      tile.height,
+      emptyStats(tile.frameWidth, tile.frameHeight),
+      scene,
+    );
+    return target;
+  }
+
+  /** The float path, blocking (`renderImage`). */
+  private renderFloat(
+    plan: RenderPlan,
+    mode: RenderMode,
+    options: RenderImageOptions,
+    setup: FloatSetup,
+  ): RenderedImage | null {
+    const scene = this.scene;
+    const reducer = this.floatReducer(plan, setup);
+    const readSlots = setup.bloom?.gains != null || plan.slotFrame !== null;
+    const progressive = setup.progressive;
+    let done = 0;
+    for (const tile of plan.tiles) {
+      if (options.isCancelled?.()) return cancelledImage(plan);
+      if (progressive && scene) {
+        // N jittered passes of this tile, averaged in float (`progressive.ts`).
+        const accumulator = new SampleAccumulator(tile.width * tile.height * 4);
+        let slots: Uint8Array | null = null;
+        const result = accumulatePasses(
+          accumulator,
+          progressive.samples,
+          (index) => {
+            const pass = progressivePassScene(scene, plan, progressive, index);
+            const target = this.drawFloatTile(plan, tile, mode, pass, setup.features);
+            const halves = target.readHalfRows();
+            // The slot bytes (emissive flare) come from the centred pass 0.
+            if (index === 0 && readSlots) slots = target.readSlotPixels();
+            this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
+            options.onProgress?.((done + (index + 1) / progressive.samples) / plan.tiles.length);
+            return this.gl.isContextLost() ? null : halves;
+          },
+          options.isCancelled,
+        );
+        if (result.cancelled) return cancelledImage(plan);
+        if (result.failed) return null;
+        reducer.addTile(tile, accumulator.meanHalves(), setup.bloom?.gains != null ? slots : null);
+        if (slots) plan.slotFrame?.addTile(tile, slots);
+        done += 1;
+        continue;
+      }
+      const target = this.drawFloatTile(plan, tile, mode, scene, setup.features);
+      const halves = target.readHalfRows();
+      const slots = readSlots ? target.readSlotPixels() : null;
+      this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
+      if (this.gl.isContextLost()) return null;
+      reducer.addTile(tile, halves, setup.bloom?.gains != null ? slots : null);
+      if (slots) plan.slotFrame?.addTile(tile, slots);
+      done += 1;
+      options.onProgress?.(done / plan.tiles.length);
+    }
+    const image = this.finishFloat(plan, reducer, setup, options);
+    if (image) options.onProgress?.(1);
+    return image;
+  }
+
+  /** The float path with polled readbacks (`renderImageAsync`). */
+  private async renderFloatAsync(
+    plan: RenderPlan,
+    mode: RenderMode,
+    options: RenderImageOptions,
+    setup: FloatSetup,
+  ): Promise<RenderedImage | null> {
+    const scene = this.scene;
+    const grid = this.grid;
+    const gpu = this.gpu;
+    const generation = this.generation;
+    const live = () =>
+      !this.disposed &&
+      !this.suspended &&
+      this.gpu === gpu &&
+      this.generation === generation &&
+      this.scene === scene &&
+      this.grid === grid &&
+      !this.gl.isContextLost();
+    const reducer = this.floatReducer(plan, setup);
+    const readSlots = setup.bloom?.gains != null || plan.slotFrame !== null;
+    const progressive = setup.progressive;
+    const passes = progressive?.samples ?? 1;
+    let done = 0;
+    for (const tile of plan.tiles) {
+      if (options.isCancelled?.()) return cancelledImage(plan);
+      if (!live()) return null;
+      // One pass, or `PROGRESSIVE_RENDER`'s N jittered passes averaged in
+      // float (`progressive.ts`); a cancel lands between passes too.
+      const accumulator = progressive ? new SampleAccumulator(tile.width * tile.height * 4) : null;
+      let halves: Uint16Array | null = null;
+      let slots: Uint8Array | null = null;
+      for (let index = 0; index < passes; index += 1) {
+        if (index > 0) {
+          if (options.isCancelled?.()) return cancelledImage(plan);
+          if (!live()) return null;
+          // Let the progress bar paint and the input land between passes.
+          await nextTask();
+        }
+        const pass =
+          progressive && scene ? progressivePassScene(scene, plan, progressive, index) : scene;
+        const target = this.drawFloatTile(plan, tile, mode, pass, setup.features);
+        const read = target.beginReadHalfRows();
+        this.readbacksPending += 1;
+        try {
+          for (;;) {
+            if (!live()) return null;
+            halves = read.poll();
+            if (halves) break;
+            if (options.isCancelled?.()) return cancelledImage(plan);
+            await nextTask();
+          }
+        } finally {
+          read.dispose();
+          this.readbacksPending -= 1;
+          this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
+        }
+        if (!live()) return null;
+        // The read above waited for the tile, so the slot attachment is ready
+        // too; a progressive tile takes it from the centred pass 0.
+        if (index === 0 && readSlots) slots = target.readSlotPixels();
+        if (accumulator) {
+          accumulator.add(halves);
+          options.onProgress?.((done + (index + 1) / passes) / plan.tiles.length);
+        }
+      }
+      if (accumulator) halves = accumulator.meanHalves();
+      reducer.addTile(tile, halves!, setup.bloom?.gains != null ? slots : null);
+      if (slots) plan.slotFrame?.addTile(tile, slots);
+      done += 1;
+      options.onProgress?.(done / plan.tiles.length);
+      if (plan.tiles.length > 1) {
+        await new Promise<void>((resolve) => setTimeout(resolve, TILE_YIELD_MS));
+      }
+    }
+    if (!live()) return null;
+    const image = this.finishFloat(plan, reducer, setup, options);
+    if (image) options.onProgress?.(1);
+    return image;
+  }
+
+  /**
+   * After the last tile: the bloom pyramid from the whole frame's base, then
+   * the resolve of the float frame one output tile at a time, the pixel
+   * dither on the display rows and the foreground overlay.
+   */
+  private finishFloat(
+    plan: RenderPlan,
+    reducer: FloatFrameReducer,
+    setup: FloatSetup,
+    options: RenderImageOptions,
+  ): RenderedImage | null {
+    const gpu = this.gpu;
+    const scene = this.scene;
+    const gl = this.gl;
+    if (!gpu || !scene || gl.isContextLost()) return null;
+    if (!reducer.complete) throw new Error('tiled render: the tiles did not cover the frame');
+    reducer.releaseBands();
+    const { exposure, curve } = resolveSettingsOf(scene.document.settings);
+    let bloom: ResolveBloom | null = null;
+    let cpuBloom: FloatFrame['bloom'];
+    if (setup.bloom && reducer.bloom) {
+      const { params, factor } = setup.bloom;
+      const base = reducer.bloom.finish(exposure, params.threshold);
+      const result = gpu.post.bloom(
+        this.bloomPrograms(gpu),
+        { kind: 'base', base },
+        {
+          exposure,
+          threshold: params.threshold,
+          radius: params.radius,
+          mips: bloomMips(this.device.qualityTier),
+        },
+      );
+      bloom = {
+        texture: result.texture,
+        intensity: params.intensity,
+        scale: bloomSampleScale(result.base, plan.supersample, factor),
+      };
+      // The same pyramid on the CPU, for a display-referred export of the frame.
+      if (options.keepFloat) {
+        cpuBloom = {
+          image: bloomPyramid(base, bloomMips(this.device.qualityTier), params.radius),
+          intensity: params.intensity,
+          scale: bloom.scale,
+        };
+      }
+    }
+    const request: RenderRequest = {
+      width: plan.width,
+      height: plan.height,
+      target: 'final',
+      features: setup.features,
+    };
+    const rgba = new Uint8Array(plan.width * plan.height * 4);
+    const limit = plan.tiles[0] ? Math.max(plan.tiles[0].width, plan.tiles[0].height) : plan.width;
+    let scratch: Uint16Array | undefined;
+    for (const tile of tileGrid(plan.width, plan.height, Math.max(1, limit))) {
+      scratch = frameTileHalves(reducer.output, plan.width, plan.height, tile, scratch);
+      const source = gpu.post.uploadFrameTile(tile.width, tile.height, scratch);
+      const display = gpu.post.displayTarget(tile.width, tile.height);
+      display.bind();
+      this.drawResolve(gpu, scene, request, source, { x: tile.x, y: tile.y }, bloom);
+      placeDisplayTile(rgba, plan.width, plan.height, tile, display.readPixels());
+    }
+    gpu.post.releaseFrameTile();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (gl.isContextLost()) return null;
+    // The scene's pixel dither, after the tone curve and at the output size:
+    // the float path has no 8-bit supersampled frame to dither.
+    const dithered = plan.dither ? applyDither(rgba, plan.width, plan.height, plan.dither) : rgba;
+    const image = withSlots(overlaidImage(plan, dithered), plan);
+    if (options.keepFloat) {
+      image.float = {
+        width: plan.width,
+        height: plan.height,
+        rgba: reducer.output,
+        exposure,
+        curve,
+        ...(cpuBloom ? { bloom: cpuBloom } : {}),
+      };
+    }
+    return image;
   }
 
   /** The offscreen target, reallocated when its size or format changes. */
@@ -2009,6 +3001,10 @@ export class Renderer {
           tile,
         )
       : withIntegerFrame(scene.viewProj, width, height);
+    // HDR_PIPELINE (the callers drop the flag when the target is not float).
+    this.frameHdr = (
+      request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced')
+    ).hdrPipeline;
     this.uploadFrameUniforms(gpu, scene, frameViewProj);
     // Frame order (rule 1): [background], sky dome, stars, sun, moon,
     // [clouds when the camera is below the layer], horizon, terrain,
@@ -2030,14 +3026,39 @@ export class Renderer {
     this.shadowView = null;
     const wantShadows =
       requested.shadowMaps && scene.document.settings.shadows !== 0 && this.grid !== null;
-    const shadowPlan = wantShadows ? this.planShadowPass(gpu, scene, request) : null;
+    const shadowPlan = wantShadows
+      ? this.planShadowPass(gpu, scene, request, requested.cascadedShadows)
+      : null;
     // Planning may allocate the depth map (`ShadowMap.ensure`), which leaves
     // the default framebuffer bound: re-bind the frame's own target before the
     // sky and anything else draws, or the first frame's first tile is lost.
     if (wantShadows) this.restoreFrameTarget(request, width, height);
     const shadowsOn = shadowPlan !== null;
-    const features = shadowsOn ? requested : { ...requested, shadowMaps: false };
-    const frameRequest: RenderRequest = shadowsOn ? request : { ...request, features };
+    // The physical sky needs the scene's sky_model 1 (its kernel tables) and
+    // rides on the aerial-perspective hook; otherwise the frame compiles
+    // without PHYSICAL_SKY, exactly the slot-sky frame.
+    const physicalSky = requested.physicalSky && requested.aerialPerspective && scene.sky !== null;
+    // Volumetric clouds need the HDR frame target (their pass reads its
+    // depth and blends linear radiance), the clouds on with a thickness and
+    // their assets; otherwise the frame keeps the flat layer.
+    this.cloudFrame = requested.volumetricClouds ? this.volumetricCloudFrame(scene, request) : null;
+    const volumetricClouds = this.cloudFrame !== null;
+    // Cascades (and their horizon far field) only when the cascaded pass was fitted.
+    const cascadedShadows = shadowsOn && shadowPlan!.cascades !== null;
+    const features = {
+      ...requested,
+      shadowMaps: shadowsOn && requested.shadowMaps,
+      cascadedShadows,
+      physicalSky,
+      volumetricClouds,
+    };
+    const frameRequest: RenderRequest =
+      shadowsOn &&
+      physicalSky === requested.physicalSky &&
+      cascadedShadows === requested.cascadedShadows &&
+      volumetricClouds === requested.volumetricClouds
+        ? request
+        : { ...request, features };
     // The CPU-generated atmosphere colours are baked into one mesh per frame
     // with the same feature table the shaders compile with. A request whose
     // flags differ from the settings the scene was applied under (a preview and
@@ -2045,10 +3066,20 @@ export class Renderer {
     if (
       this.atmosphereParams !== null &&
       (scene.atmosphere.aerialPerspective !== features.aerialPerspective ||
-        scene.atmosphere.starCatalogue !== features.starCatalogue)
+        scene.atmosphere.starCatalogue !== features.starCatalogue ||
+        (scene.atmosphere.physicalSky ?? false) !== features.physicalSky)
     ) {
       scene.atmosphere.aerialPerspective = features.aerialPerspective;
       scene.atmosphere.starCatalogue = features.starCatalogue;
+      scene.atmosphere.physicalSky = features.physicalSky;
+      if (scene.sky) {
+        // The sun light (and the lit haze colours) follow the sky model.
+        const lighting = features.physicalSky ? scene.sky.physical : scene.sky.classic;
+        scene.atmosphere.sun = lighting.sun;
+        scene.atmosphere.hazeLit = lighting.hazeLit;
+        scene.atmosphere.skyHazeLit = lighting.skyHazeLit;
+        this.uploadFrameUniforms(gpu, scene, frameViewProj);
+      }
       this.buildAtmosphere(scene.atmosphere, scene.slots, this.atmosphereParams);
     }
     // Enhanced triplanar ground textures ask the arrays for trilinear +
@@ -2056,24 +3087,51 @@ export class Renderer {
     // call is a no-op when the mode did not change, and re-applies the filter
     // to every class array when the flag flips (no re-upload needed).
     gpu.textures.setFiltering(features.triplanar ? 'trilinear' : 'nearest');
+    // Enhanced material splatting: the relief layers join the class arrays
+    // (a no-op unless they changed; without the flag the plain upload stays).
+    gpu.textures.setRelief(features.materialSplat ? this.textureRelief : null);
+    // Enhanced `shAmbient`: the sky (physical when this frame draws it, else
+    // the slot gradient) as SH irradiance, scaled to the ambient coefficient.
+    this.frameShAmbient = features.shAmbient
+      ? skyAmbientUniform({
+          ambient: scene.atmosphere.ambient,
+          albedo: skyAtmosphereParams(scene.document.settings.atmosphere).groundAlbedo,
+          physical: features.physicalSky ? scene.sky : null,
+          horizon: scene.colours.horizon,
+          zenith: scene.colours.sky,
+        })
+      : null;
+    if (features.physicalSky && scene.sky) {
+      // Fill the sky atlas (kernel tables, and the GPU sky-view/aerial
+      // tables when the sun or altitude moved), then bind it for the frame.
+      const plan = this.skyPlan();
+      const drew = gpu.sky.prepare(gpu.programs, plan, {
+        tables: scene.sky.tables,
+        frameKey: skyFrameKey(scene.sky, plan),
+      });
+      if (drew) this.restoreFrameTarget(request, width, height);
+      gpu.sky.bind();
+    }
     this.drawBackground(gpu, scene, frameRequest, width, height);
     // The dome, stars, sun and moon all belong to the sky pass: with the sky
     // switched off the renderer draws none of them (`sky-off-b2` is black).
     if (scene.skyOn) {
-      this.drawAtmosphereMesh(gpu, gpu.dome, features);
+      this.drawAtmosphereMesh(gpu, gpu.dome, features, 1);
       if (scene.starsMoon) {
         const supersample =
           request.target === 'final' ? Math.max(1, Math.round(request.supersample ?? 1)) : 1;
         this.drawStars(gpu, scene, frameRequest, supersample);
       }
-      if (scene.sunSize !== 0) this.drawDisc(gpu, scene, 'sun', features);
+      // A physical sun below the horizon (twilight) draws no disc.
+      const sunUp = !features.physicalSky || (scene.sky?.sunVisible ?? true);
+      if (scene.sunSize !== 0 && sunUp) this.drawDisc(gpu, scene, 'sun', features);
       if (scene.starsMoon && scene.moonSize !== 0) this.drawDisc(gpu, scene, 'moon', features);
     }
     const cloudPass = cloudDrawPass(mode, features.cloudDetail, scene.cloudsBeforeTerrain);
-    if (scene.cloudsOn && cloudPass === 'before-terrain') {
+    if (scene.cloudsOn && cloudPass === 'before-terrain' && !volumetricClouds) {
       this.drawClouds(gpu, true, mode, features);
     }
-    if (scene.horizonOn) this.drawAtmosphereMesh(gpu, gpu.horizon, features);
+    if (scene.horizonOn) this.drawAtmosphereMesh(gpu, gpu.horizon, features, 2);
 
     // The shadow map is filled before the lit terrain pass (and before the
     // objects, whose depth it needs). It draws into its own framebuffer, so
@@ -2110,7 +3168,20 @@ export class Renderer {
       // being painted over it, and its own faces never bleed through each other.
       this.drawHouses(gpu, scene, stats, features);
     }
-    if (scene.cloudsOn && cloudPass !== 'before-terrain') {
+    if (this.cloudFrame) {
+      // Enhanced volumetric clouds: ray-marched over the finished opaque
+      // scene, before the foreground and the resolve (cloudPass.ts).
+      this.drawVolumetricClouds(
+        gpu,
+        this.cloudFrame,
+        frameViewProj,
+        request,
+        width,
+        height,
+        features,
+      );
+      this.restoreFrameTarget(request, width, height);
+    } else if (scene.cloudsOn && cloudPass !== 'before-terrain') {
       const tiled = cloudPass === 'depth-tested';
       // The Enhanced layer is built/uploaded on demand: only a frame with
       // CLOUD_DETAIL pays for it, and small camera moves reuse its cells.
@@ -2119,6 +3190,109 @@ export class Renderer {
     }
     // The foreground is overlaid after the whole sweep (docs/architecture.md rule 10).
     this.drawForeground(gpu, scene, frameRequest, width, height);
+  }
+
+  /**
+   * The frame's volumetric clouds, or null when it keeps the flat layer: no
+   * HDR target, clouds off, `cloud_thickness` 0, or an asset not ready yet.
+   * Uploads the coverage and noise textures and (re)computes the shadow map
+   * when its inputs changed.
+   */
+  private volumetricCloudFrame(
+    scene: SceneSnapshot,
+    request: RenderRequest,
+  ): VolumetricCloudFrame | null {
+    const gpu = this.gpu;
+    if (!gpu || !this.frameHdr || !scene.cloudsOn) return null;
+    const settings = scene.document.settings;
+    const slab = cloudSlab(settings);
+    const assets = this.cloudAssets;
+    const pattern = assets?.cloudPattern ?? null;
+    const table = assets?.cloudTable ?? null;
+    const noise = assets?.cloudNoise ?? null;
+    const target = request.target === 'final' ? this.target : this.previewHdr;
+    if (!slab || !pattern || !table || !noise || !target || target.format !== 'rgba16f') {
+      return null;
+    }
+    if (
+      !this.cloudCoverage ||
+      this.cloudCoverage.pattern !== pattern ||
+      this.cloudCoverage.table !== table
+    ) {
+      this.cloudCoverage = { pattern, table, bytes: cloudCoverageBytes(pattern, table) };
+    }
+    gpu.cloudVolume.setCoverage(this.cloudCoverage.bytes);
+    gpu.cloudVolume.setNoise(noise, CLOUD_NOISE_SIZE);
+    const camera = settings.camera_position as Vec3;
+    const field: CloudField = {
+      coverage: this.cloudCoverage.bytes,
+      noise,
+      noiseSize: CLOUD_NOISE_SIZE,
+      ...slab,
+      fractal: cloudFractalAmount(settings.cloud_detail[0]),
+      spacingX: scene.dx,
+      spacingY: scene.dy,
+      fade: cloudFade(camera, scene.dx, scene.dy),
+    };
+    const pass = request.target === 'final' ? 'final' : 'preview';
+    let shadow: CloudShadowFrame | null = null;
+    const sun = scene.atmosphere.sunDir;
+    if (this.grid && sun[2] > 0) {
+      const scale = scene.verticalScale || 1;
+      const lo = Math.min(scene.minElevation, scene.minElevation * scale, 0);
+      const hi = Math.max(scene.maxElevation, scene.maxElevation * scale);
+      shadow = this.cloudShadows.get(
+        field,
+        [sun[0], sun[1], sun[2]],
+        {
+          extentX: this.grid.width * scene.dx,
+          extentY: this.grid.height * scene.dy,
+          minZ: lo,
+          maxZ: hi,
+        },
+        CLOUD_SHADOW_SIZE[pass],
+      );
+    }
+    return {
+      field,
+      target,
+      plan: cloudMarchPlan(pass, this.device.qualityTier),
+      shadow,
+      albedo: decodeColour255(scene.slots.clouds.rgb).map((v) => v / 255) as [
+        number,
+        number,
+        number,
+      ],
+    };
+  }
+
+  /** Draw the frame's volumetric clouds onto its target (`cloudPass.ts`). */
+  private drawVolumetricClouds(
+    gpu: GpuResources,
+    cloud: VolumetricCloudFrame,
+    viewProj: Mat4,
+    request: RenderRequest,
+    width: number,
+    height: number,
+    features: FeatureFlags,
+  ): void {
+    const viewport = request.tile
+      ? { x: 0, y: 0, width: request.tile.width, height: request.tile.height }
+      : integerFrame(width, height).viewport;
+    gpu.cloudVolume.draw(gpu.programs, {
+      target: cloud.target,
+      viewProj,
+      viewport,
+      plan: cloud.plan,
+      slab: { base: cloud.field.base, top: cloud.field.top, sigma: cloud.field.sigma },
+      noiseMetres: CLOUD_NOISE_METRES,
+      fractal: cloud.field.fractal ?? 0,
+      fade: cloud.field.fade?.range ?? [1e9, 2e9],
+      cell: [16 * (cloud.field.spacingX || 1), 16 * (cloud.field.spacingY || 1)],
+      albedo: cloud.albedo,
+      jitter: true,
+      defines: featureDefines(features),
+    });
   }
 
   /** The `gl.viewport` of the frame being drawn (a tile has its own). */
@@ -2144,6 +3318,11 @@ export class Renderer {
       // `bind()` sets the whole target's viewport; a single-pass final frame
       // draws the M×M square (cropped by `withIntegerFrame`), so the frame
       // viewport has to be re-applied here. A tile's two viewports are equal.
+      this.setFrameViewport(request, width, height);
+      return;
+    }
+    if (this.previewHdr) {
+      this.previewHdr.bind();
       this.setFrameViewport(request, width, height);
       return;
     }
@@ -2196,8 +3375,10 @@ export class Renderer {
     // The foreground is painted after the frame is rendered, i.e. on the
     // reduced W×H image. Final renders composite it in
     // `finishedImage` (after the dither and the AA reduce); only the preview,
-    // which is always 1×, draws it here.
+    // which is always 1×, draws it here. An HDR preview draws it after the
+    // resolve instead (`resolvePreview`), so it is never tone-mapped.
     if (request.target === 'final') return;
+    if (request.features?.hdrPipeline) return;
     this.drawImagePass(
       gpu,
       gpu.foreground,
@@ -2345,7 +3526,10 @@ export class Renderer {
     );
     uniforms.setVec4('uLight', ...atmosphere.sun, atmosphere.gain);
     uniforms.setVec4('uAmbient', ...atmosphere.ambient, settings.haze);
-    uniforms.setVec4('uHazeColour', ...atmosphere.hazeLit, scene.minElevation);
+    // The haze colour is mixed into lit colour: under HDR_PIPELINE it is lit
+    // in linear light too, so it is decoded from sRGB like the slot colours.
+    const haze = this.frameHdr ? decodeColour255(atmosphere.hazeLit) : atmosphere.hazeLit;
+    uniforms.setVec4('uHazeColour', haze[0], haze[1], haze[2], scene.minElevation);
     uniforms.setVec4(
       'uCliff',
       settings.cliff_threshold,
@@ -2407,6 +3591,10 @@ export class Renderer {
     // inputs live in the existing block: uAmbient.w (Haze), uHazeColour.rgb/w,
     // uLight, uAmbient and uSunDir.
     uniforms.setVec4('uAerialParams', ...AERIAL_PARAMS);
+    // Enhanced physical sky (zeros for the slot sky; flag-off programs never
+    // read them). An HDR frame takes the sky's linear radiance as is; the
+    // 8-bit path display-encodes it (uSkyParams.y).
+    setSkyUniforms(uniforms, scene.sky, this.skyPlan(), this.frameHdr);
     uniforms.bind();
   }
 
@@ -2467,6 +3655,8 @@ export class Renderer {
       atmosphere.aerialPerspective,
       // The catalogue swap changes the star positions/colours/sizes.
       atmosphere.starCatalogue,
+      // The physical sky drops the CPU haze from the horizon plane.
+      atmosphere.physicalSky ?? false,
       // The lens factor sets the disc tessellation and the cloud cull.
       atmosphere.factor,
       slots,
@@ -2741,11 +3931,21 @@ export class Renderer {
     this.endFlatPass();
   }
 
-  /** Draw a vertex-coloured atmosphere mesh (dome, horizon). */
+  /** The physical sky's plan for this device (render/sky.ts). */
+  private skyPlan() {
+    return devicePlan(this.device.qualityTier, this.device.capabilities.halfFloatRenderable);
+  }
+
+  /**
+   * Draw a vertex-coloured atmosphere mesh (dome, horizon). `skyPass` tells
+   * the physical sky which it is: 1 the dome (sky radiance), 2 the horizon
+   * plane (aerial perspective), 0 neither.
+   */
   private drawAtmosphereMesh(
     gpu: GpuResources,
     mesh: DynamicColourMesh,
     features: FeatureFlags,
+    skyPass: 0 | 1 | 2 = 0,
   ): void {
     if (mesh.empty) return;
     const program = gpu.programs.get(
@@ -2755,6 +3955,7 @@ export class Renderer {
       featureDefines(features),
     );
     program.use();
+    if (features.physicalSky) this.gl.uniform1f(program.uniform('uSkyPass'), skyPass);
     this.beginFlatPass('off');
     mesh.draw(program);
     this.endFlatPass();
@@ -2986,9 +4187,15 @@ export class Renderer {
     gpu: GpuResources,
     scene: SceneSnapshot,
     request: RenderRequest,
-  ): { fitted: ShadowCamera; size: number } | null {
+    cascaded = false,
+  ): ShadowPlan | null {
     const grid = this.grid;
     if (!grid) return null;
+    if (cascaded) {
+      const plan = this.planCascades(gpu, scene, request);
+      if (plan) return plan;
+      // A refused array or a failed fit falls back to the single map.
+    }
     const size = shadowMapSize(request.target);
     const shadow = request.target === 'final' ? gpu.shadowFinal : gpu.shadow;
     if (!shadow.ensure(size)) return null;
@@ -3010,12 +4217,60 @@ export class Renderer {
     );
     const region = clipShadowBounds(bounds, [camera[0], camera[1]], radius);
     const fitted = fitShadowCamera({
-      sunDir: scene.atmosphere.sunDir,
+      sunDir: scene.shadowSunDir ?? scene.atmosphere.sunDir,
       bounds: region,
       resolution: size,
       terrainBounds: bounds,
     });
-    return fitted ? { fitted, size } : null;
+    return fitted ? { fitted, size, cascades: null } : null;
+  }
+
+  /**
+   * Enhanced `cascadedShadows`: the tier's cascade layout (`cascadeLayout`:
+   * low 2, mid 3, high 4) fitted along the camera's view axis out to the
+   * RenderRange (or `DEFAULT_CASCADE_DISTANCE`). The fit uses the shadow-map
+   * sun (`shadowSunDir`, a progressive pass's point on the solar disc).
+   */
+  private planCascades(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+  ): ShadowPlan | null {
+    const grid = this.grid;
+    if (!grid) return null;
+    const layout = cascadeLayout(
+      this.device.qualityTier,
+      request.target,
+      this.device.capabilities.maxTextureSize,
+    );
+    const map = request.target === 'final' ? gpu.cascadesFinal : gpu.cascades;
+    if (!map.ensure(layout.size, layout.count)) return null;
+    const bounds = terrainShadowBounds({
+      width: grid.width,
+      height: grid.height,
+      dx: scene.dx,
+      dy: scene.dy,
+      verticalScale: scene.verticalScale,
+      minElevation: this.gridMinElevation,
+      maxElevation: this.gridMaxElevation,
+      objectHeight: SHADOW_OBJECT_HEIGHT,
+    });
+    if (!bounds) return null;
+    const cascades = fitShadowCascades({
+      sunDir: scene.shadowSunDir ?? scene.atmosphere.sunDir,
+      camera: scene.document.settings.camera_position as Vec3,
+      forward: scene.frame.forward,
+      factor: scene.factor,
+      terrainBounds: bounds,
+      count: layout.count,
+      resolution: layout.size,
+      distance: Math.min(
+        scene.renderRange > 0 ? scene.renderRange : DEFAULT_CASCADE_DISTANCE,
+        MAX_CASCADE_DISTANCE,
+      ),
+    });
+    if (!cascades) return null;
+    return { fitted: cascades[cascades.length - 1]!, size: layout.size, cascades };
   }
 
   private drawShadowPass(
@@ -3023,12 +4278,14 @@ export class Renderer {
     scene: SceneSnapshot,
     request: RenderRequest,
     maxdim: number,
-    plan: { fitted: ShadowCamera; size: number },
+    plan: ShadowPlan,
   ): void {
-    const gl = this.gl;
+    if (plan.cascades) {
+      this.drawCascadePass(gpu, scene, request, maxdim, plan.cascades, plan.size);
+      return;
+    }
     const { fitted, size } = plan;
     const shadow = request.target === 'final' ? gpu.shadowFinal : gpu.shadow;
-    const camera = scene.document.settings.camera_position as Vec3;
     // The light's own frustum: casters behind the camera but inside the map
     // must still be drawn.
     const planes = frustumPlanes(fitted.viewProj);
@@ -3047,6 +4304,53 @@ export class Renderer {
     }
 
     shadow.begin();
+    this.drawShadowCasters(
+      gpu,
+      scene,
+      request,
+      fitted.viewProj,
+      planes,
+      treeParams,
+      houseParams,
+      true,
+    );
+    shadow.end();
+    // Constant depth bias of two shadow texels (normalised by the depth range),
+    // not slope-multiplied: the caster is the smooth fine mesh while the lit
+    // surface is the noise-displaced detail mesh, and a smaller constant
+    // (measured at 0.15 texel) shows contour stripes on plains and dark
+    // blotches on lit rock. The lit shaders add a normal offset of ~1.25
+    // texels scaled by (1 - N.L) and a receiver-plane slope per PCF tap
+    // (`shadowVisibility`), which keep contact shadows attached at low sun.
+    const span = Math.max(fitted.far - fitted.near, 1e-3);
+    const bias = Math.max(0.3, 2.0 * fitted.texelSize) / span;
+    this.shadowView = {
+      viewProj: fitted.viewProj,
+      texel: 1 / size,
+      bias,
+      fit: [fitted.halfSize, span / 2, fitted.texelSize],
+    };
+    this.activeShadow = shadow;
+    this.shadowCache.set(shadow, { key: cacheKey, view: this.shadowView });
+  }
+
+  /**
+   * Clear the bound depth target and draw the shadow casters into it: the
+   * terrain's fine chunk mesh, then (with `withTrees`) the tree instances and
+   * the houses, each culled by the light frustum `planes`.
+   */
+  private drawShadowCasters(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    viewProj: Mat4,
+    planes: Float32Array,
+    treeParams: TreeDrawParams,
+    houseParams: HouseDrawParams,
+    withTrees: boolean,
+  ): void {
+    const gl = this.gl;
+    const camera = scene.document.settings.camera_position as Vec3;
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.BLEND);
     gl.enable(gl.DEPTH_TEST);
@@ -3066,8 +4370,22 @@ export class Renderer {
       programDefines(request),
     );
     terrain.use();
-    gl.uniformMatrix4fv(terrain.uniform('uLightViewProj'), false, fitted.viewProj);
+    gl.uniformMatrix4fv(terrain.uniform('uLightViewProj'), false, viewProj);
     gl.uniform1f(terrain.uniform('uHeightScale'), scene.verticalScale);
+    // SMOOTH_TERRAIN: the caster is the lit pass's smooth surface (and its
+    // low-tier bilinear heights), so receiver and caster agree.
+    const features =
+      request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced');
+    if (features.smoothTerrain) {
+      const surface = surfaceParams(scene.document.settings.surface_smoothness);
+      gl.uniform4f(
+        terrain.uniform('uSurface'),
+        surface.smoothness,
+        surface.sharpness,
+        surface.steep,
+        this.device.qualityTier === 'low' ? 1 : 0,
+      );
+    }
     this.bindTiled(terrain, gpu.heights, 0, 'uHeights');
     const mesh = gpu.mesh;
     // The fine mesh (7.5 m facets at 4x per cell), not the coarse 30 m chunk
@@ -3090,7 +4408,7 @@ export class Renderer {
     // still shadows visible ground. The lit pass later culls with the camera
     // frustum (a different frame key), so it re-prepares its own buffers.
     const trees = scene.trees;
-    if (trees && trees.count > 0 && scene.treeTemplates) {
+    if (withTrees && trees && trees.count > 0 && scene.treeTemplates) {
       const program = gpu.programs.get(
         'trees-depth',
         TREE_SHADOW_VERTEX,
@@ -3098,13 +4416,15 @@ export class Renderer {
         programDefines(request),
       );
       program.use();
-      gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, fitted.viewProj);
+      gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, viewProj);
       const heading = (scene.document.settings.heading * Math.PI) / 180;
       gl.uniform2f(program.uniform('uBillboardRight'), Math.cos(heading), Math.sin(heading));
       gl.uniform2f(program.uniform('uTreeLod'), scene.treeDraw.focal, scene.treeDraw.maxdim);
+      this.bindTreeWind(program, scene);
       // The billboards' alpha test samples the lit pass's texture arrays.
       this.bindTextureArrays(gpu, program, TREE_TEXTURE_UNIT);
-      const params: TreeDrawParams = { ...treeParams, planes };
+      // Far trees cast through their blade fans, as without impostors.
+      const params: TreeDrawParams = { ...treeParams, planes, impostors: null };
       gpu.trees.draw(program, trees, params, { skipDraw: true });
       gpu.trees.drawUploaded(program, params);
       gl.bindVertexArray(null);
@@ -3121,32 +4441,94 @@ export class Renderer {
         programDefines(request),
       );
       program.use();
-      gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, fitted.viewProj);
+      gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, viewProj);
       const params: HouseDrawParams = { ...houseParams, planes };
       gpu.houses.draw(program, houses, params, { skipDraw: true });
       gpu.houses.drawUploaded(program);
       gl.bindVertexArray(null);
       gl.disable(gl.CULL_FACE);
     }
+  }
 
-    shadow.end();
-    // Constant depth bias of two shadow texels (normalised by the depth range),
-    // not slope-multiplied: the caster is the smooth fine mesh while the lit
-    // surface is the noise-displaced detail mesh, and a smaller constant
-    // (measured at 0.15 texel) shows contour stripes on plains and dark
-    // blotches on lit rock. The lit shaders add a normal offset of ~1.25
-    // texels scaled by (1 - N.L) and a receiver-plane slope per PCF tap
-    // (`shadowVisibility`), which keep contact shadows attached at low sun.
-    const span = Math.max(fitted.far - fitted.near, 1e-3);
-    const bias = Math.max(0.3, 2.0 * fitted.texelSize) / span;
-    this.shadowView = {
-      viewProj: fitted.viewProj,
+  /**
+   * Enhanced `cascadedShadows`: draw every cascade into its layer of the
+   * cascade array (trees in the first `CASCADE_TREE_CASTERS` only), then
+   * publish the per-cascade matrices, fits and the PCSS parameters. The
+   * whole array is cached like the single map.
+   */
+  private drawCascadePass(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    maxdim: number,
+    cascades: readonly ShadowCascade[],
+    size: number,
+  ): void {
+    const map = request.target === 'final' ? gpu.cascadesFinal : gpu.cascades;
+    const treeParams = this.treeDrawParams(scene, request, maxdim);
+    const houseParams = this.houseDrawParams(scene);
+    const matrices = new Float32Array(16 * MAX_CASCADES);
+    const fit = new Float32Array(4 * MAX_CASCADES);
+    cascades.forEach((cascade, i) => {
+      matrices.set(cascade.viewProj, 16 * i);
+      // The single map's bias rule, per cascade (`drawShadowPass`).
+      const span = Math.max(cascade.far - cascade.near, 1e-3);
+      fit.set(
+        [
+          cascade.halfSize,
+          span / 2,
+          cascade.texelSize,
+          Math.max(0.3, 2.0 * cascade.texelSize) / span,
+        ],
+        4 * i,
+      );
+    });
+    const softness = Math.max(0, scene.document.settings.shadow_softness ?? 1);
+    const view: ShadowView = {
+      viewProj: cascades[cascades.length - 1]!.viewProj,
       texel: 1 / size,
-      bias,
-      fit: [fitted.halfSize, span / 2, fitted.texelSize],
+      bias: fit[4 * (cascades.length - 1) + 3]!,
+      fit: [
+        fit[4 * (cascades.length - 1)]!,
+        fit[4 * (cascades.length - 1) + 1]!,
+        fit[4 * (cascades.length - 1) + 2]!,
+      ],
+      cascades: {
+        viewProj: matrices,
+        fit,
+        params: [
+          cascades.length,
+          Math.tan(SUN_ANGULAR_RADIUS_RAD * Math.min(softness, 8)),
+          request.target === 'final' ? 32 : 16,
+          CASCADE_BLEND_BAND,
+        ],
+      },
     };
-    this.activeShadow = shadow;
-    this.shadowCache.set(shadow, { key: cacheKey, view: this.shadowView });
+    // The key covers the casters; the PCSS parameters are only uniforms.
+    const cacheKey = this.shadowCacheKey(scene, size, matrices, treeParams, houseParams);
+    const cached = this.shadowCache.get(map);
+    if (cached && cached.key === cacheKey) {
+      this.shadowView = view;
+      this.activeShadow = map;
+      return;
+    }
+    cascades.forEach((cascade, i) => {
+      map.begin(i);
+      this.drawShadowCasters(
+        gpu,
+        scene,
+        request,
+        cascade.viewProj,
+        frustumPlanes(cascade.viewProj),
+        treeParams,
+        houseParams,
+        i < CASCADE_TREE_CASTERS,
+      );
+    });
+    map.end();
+    this.shadowView = view;
+    this.activeShadow = map;
+    this.shadowCache.set(map, { key: cacheKey, view });
   }
 
   /** A stable small id for a GPU-side input object (reference identity). */
@@ -3174,7 +4556,7 @@ export class Renderer {
     trees: TreeDrawParams,
     houses: HouseDrawParams,
   ): string {
-    const { planes: _treePlanes, cellVisible: _mask, ...treeKey } = trees;
+    const { planes: _treePlanes, cellVisible: _mask, impostors: _impostors, ...treeKey } = trees;
     const { planes: _housePlanes, ...houseKey } = houses;
     return JSON.stringify([
       size,
@@ -3190,7 +4572,12 @@ export class Renderer {
       scene.verticalScale,
       scene.renderRange,
       scene.bbox,
+      // The SMOOTH_TERRAIN caster surface.
+      scene.document.settings.surface_smoothness,
       scene.document.settings.heading,
+      // The tree wind sways the casters (TREE_WIND).
+      scene.document.settings.wind,
+      this.windTime,
       { ...treeKey, billboards: trees.billboards.map((b) => (b ? [b.width, b.height] : null)) },
       houseKey,
     ]);
@@ -3232,12 +4619,16 @@ export class Renderer {
     const mirrored = mirrorCamera(camera, scene.frame, planeZ);
     if (!mirrored) return null;
     const settings = scene.document.settings;
-    const band = waterPlaneBand(settings.wave_amplitude, settings.wave_length);
+    // FFT waves raise the surface by up to the tile's height (both scales).
+    const oceanTile = features.fftWaves && settings.waves !== 0 ? getOceanField().tile : null;
+    const band =
+      waterPlaneBand(settings.wave_amplitude, settings.wave_length) +
+      oceanBandSlack(oceanTile?.maxHeight ?? 0);
     const drawWidth = tile ? tile.width : width;
     const drawHeight = tile ? tile.height : height;
     const size = reflectionTargetSize(drawWidth, drawHeight);
     const target = gpu.waterReflection;
-    if (!target.ensure(size.width, size.height)) return null;
+    if (!target.ensure(size.width, size.height, this.frameHdr)) return null;
     const mirroredProj = mirrorViewProjection(scene.viewProj, planeZ);
     const viewProj = tile
       ? tileViewProjection(withIntegerFrame(mirroredProj, tile.frameWidth, tile.frameHeight), tile)
@@ -3370,7 +4761,7 @@ export class Renderer {
     // so from it the disc is an overhead lid: drawing it paints the horizon
     // slot's green over the sky dome that the water should mirror. The main
     // pass keeps drawing it exactly as before.
-    if (scene.skyOn) this.drawAtmosphereMesh(gpu, gpu.dome, features);
+    if (scene.skyOn) this.drawAtmosphereMesh(gpu, gpu.dome, features, 1);
     if (this.grid) {
       // Counters go into a scratch object: the reflection is not part of the
       // frame's reported triangle count.
@@ -3391,6 +4782,17 @@ export class Renderer {
     if (!shadow || !gpu) return;
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE0 + SHADOW_TEXTURE_UNIT);
+    const cascades = shadow.cascades;
+    if (cascades) {
+      // Enhanced `cascadedShadows`: the cascade array on the same unit.
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, (this.activeShadow ?? gpu.cascades).texture);
+      gl.uniform1i(program.uniform('uShadowMap'), SHADOW_TEXTURE_UNIT);
+      gl.uniformMatrix4fv(program.uniform('uCascadeViewProj'), false, cascades.viewProj);
+      gl.uniform4fv(program.uniform('uCascadeFit'), cascades.fit);
+      gl.uniform4f(program.uniform('uCascadeParams'), ...cascades.params);
+      gl.uniform2f(program.uniform('uShadowTexel'), shadow.texel, shadow.texel);
+      return;
+    }
     gl.bindTexture(gl.TEXTURE_2D, (this.activeShadow ?? gpu.shadow).texture);
     gl.uniform1i(program.uniform('uShadowMap'), SHADOW_TEXTURE_UNIT);
     gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, shadow.viewProj);
@@ -3422,10 +4824,19 @@ export class Renderer {
     // feature define below: the shader's SMOOTH_SHADING branch only compiles
     // when the Enhanced feature is resolved *and* the scene asks for it, so
     // Classic and an Enhanced flag-off render keep the faceted shade exactly.
+    // Enhanced `smoothTerrain`: the sub-cell surface is the monotone bicubic of
+    // `terrainSurface.ts` (settings.surface_smoothness), on the detail mesh and
+    // in the chunk shader's SMOOTH_TERRAIN branch. It implies smooth shading.
+    const surface: SurfaceParams | null = (
+      request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced')
+    ).smoothTerrain
+      ? surfaceParams(scene.document.settings.surface_smoothness)
+      : null;
     const smoothShading =
-      scene.document.settings.smooth_shading !== 0 &&
-      (request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced'))
-        .smoothShading;
+      surface !== null ||
+      (scene.document.settings.smooth_shading !== 0 &&
+        (request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced'))
+          .smoothShading);
     // Final renders draw the renderer's adaptive quadtree (`detailMesh.ts`);
     // the preview draws its own bounded copy of it (`previewDetail.ts`)
     // once one is uploaded for exactly this camera and frame, and the shared
@@ -3466,6 +4877,7 @@ export class Renderer {
           maxTriangles: DEFAULT_PREVIEW_DETAIL_TRIANGLE_BUDGET,
           smoothNoise,
           smoothShading,
+          surface,
         });
         this.previewDetailInputs = inputs;
         this.previewDetailKey = detailMeshKey(inputs, 'preview');
@@ -3484,6 +4896,20 @@ export class Renderer {
     // define) and set every uniform and sampler both paths read. A final
     // render whose detail mesh cannot be drawn (an upload the driver refused)
     // calls this again without `MESH` and draws those chunks coarse.
+    // Enhanced water: the surface texture (wave field + depth + FFT tile) and
+    // its uniforms; null keeps the classic wave texture (Classic, flags off).
+    const water = prepareWaterSurface(gpu.waterSurface, {
+      features: request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced'),
+      grid: this.grid,
+      color: scene.maps?.color ?? null,
+      wave: scene.wavesOn ? (this.lastWave?.heights ?? null) : null,
+      document: scene.document,
+      maxTextureSize: this.device.capabilities.maxTextureSize,
+      tier: this.device.qualityTier,
+      ocean: getOceanField().tile,
+      cloudShadow: this.cloudFrame?.shadow?.map ?? null,
+    });
+    const cloudShadow = this.cloudFrame?.shadow ?? null;
     const setupProgram = (meshDefine: boolean): Program => {
       const defines = programDefines(request, {
         CLASSIC: (request.mode ?? 'classic') === 'classic',
@@ -3520,8 +4946,30 @@ export class Renderer {
       // texture is legal to bind — it samples as 0 — so no stand-in is needed.
       gpu.colorMap.bind(1);
       gl.uniform1i(program.uniform('uColorMap'), 1);
-      gpu.wave.bind(6);
+      if (water?.surfaceBound) gpu.waterSurface.bind(6);
+      else gpu.wave.bind(6);
       gl.uniform1i(program.uniform('uWave'), 6);
+      if (water) setWaterUniforms(gl, (name) => program.uniform(name), water);
+      if (this.cloudFrame) {
+        // Volumetric cloud shadows: the map's region of the surface texture.
+        const region = cloudShadow?.region;
+        const texels = water?.cloud ?? null;
+        gl.uniform4f(
+          program.uniform('uCloudShadow'),
+          region?.originX ?? 0,
+          region?.originY ?? 0,
+          1 / (region?.spanX ?? 1),
+          1 / (region?.spanY ?? 1),
+        );
+        gl.uniform4f(
+          program.uniform('uCloudShadowMap'),
+          texels?.x ?? 0,
+          texels?.y ?? 0,
+          region && texels ? texels.size : 0,
+          this.cloudFrame.field.base,
+        );
+        gl.uniform1f(program.uniform('uCloudShadowTop'), this.cloudFrame.field.top);
+      }
       if (coloured) {
         gpu.shadeMap.bind(2);
         gl.uniform1i(program.uniform('uShadeMap'), 2);
@@ -3546,6 +4994,17 @@ export class Renderer {
       // with the real radii below.
       gl.uniform2f(program.uniform('uLodMorph'), 0, 0);
       gl.uniform1f(program.uniform('uSubdiv'), 1);
+      // SMOOTH_TERRAIN's surface parameters; the low tier keeps bilinear
+      // heights in the chunk shader and takes only the bicubic normals.
+      if (surface) {
+        gl.uniform4f(
+          program.uniform('uSurface'),
+          surface.smoothness,
+          surface.sharpness,
+          surface.steep,
+          this.device.qualityTier === 'low' ? 1 : 0,
+        );
+      }
 
       // RenderRange and the bounding box (terrain.md rule 4). The coarse
       // chunk mesh gates every fragment's *cell* with these (a shared chunk
@@ -3566,6 +5025,36 @@ export class Renderer {
       // (a no-op when the pass did not run, which is also when the compiled
       // variant has no shadow sampler at all).
       this.bindShadowMap(program);
+      // Enhanced `terrainAux`: the analysis layers on their fixed unit, and the
+      // preview's Analysis view (never a final render or the reflection pass).
+      const auxReady = this.bindTerrainAux(gpu);
+      const auxView: [number, number, number] =
+        auxReady && !reflectionPass && request.target === 'preview'
+          ? analysisViewUniform(this.analysisView)
+          : [0, 0, 0];
+      gl.uniform3i(program.uniform('uAuxView'), ...auxView);
+      // Enhanced `materialSplat`: the scene's rules and the tier/analysis state.
+      const splatFeatures =
+        request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced');
+      if (splatFeatures.materialSplat) {
+        const splat = splatUniforms(
+          materialRulesOf(scene.document.settings.material_rules),
+          this.device.qualityTier,
+          auxReady && splatFeatures.terrainAux,
+        );
+        gl.uniform4fv(program.uniform('uSplatRules'), splat.rules);
+        gl.uniform4f(program.uniform('uSplatParams'), ...splat.params);
+      }
+      // Enhanced `terrainAo` / `shAmbient` (shaders/ambient.ts): AO only once
+      // the bound layers carry the horizon bake; the frame's sky SH.
+      const aoOn = auxReady && (this.terrainAux?.layers ?? 0) >= ANALYSIS_LAYERS + HORIZON_LAYERS;
+      gl.uniform1f(program.uniform('uAoOn'), aoOn ? 1 : 0);
+      // Enhanced `cascadedShadows`: the horizon-map sun shadow past the last
+      // cascade, once the bound layers carry the horizon bake (w = 0 off).
+      this.setHorizonSun(program, scene, aoOn);
+      if (this.frameShAmbient) {
+        gl.uniform3fv(program.uniform('uShAmbient'), this.frameShAmbient);
+      }
       // Enhanced `waterReflection`: the reflected colour image and its
       // sampling parameters. A texture is bound even when the flag compiles
       // the sampler out: with the flag on the sampler exists, and leaving unit
@@ -3784,6 +5273,7 @@ export class Renderer {
         planes,
         smoothNoise,
         smoothShading,
+        surface,
       );
       if (missed.length === 0) {
         gl.bindVertexArray(null);
@@ -3855,6 +5345,18 @@ export class Renderer {
       return;
     }
     const gl = this.gl;
+    const params = this.treeDrawParams(scene, request, maxdim, gpu);
+    if (params.impostors) {
+      // Bake (or keep) the atlas for the layer's species and variants before
+      // the pass binds its own program and units.
+      params.impostors.ensure(
+        gpu.programs,
+        impostorLayout(this.device.qualityTier),
+        gpu.trees.impostorKeys(layer, draw.sizes),
+        scene.treeTemplateKey,
+        (species, variant) => gpu.trees.impostorSource(species, variant),
+      );
+    }
     const program = gpu.programs.get('trees', TREE_VERTEX, TREE_FRAGMENT, programDefines(request));
     program.use();
     this.bindShadeLookup(gpu, program);
@@ -3870,8 +5372,12 @@ export class Renderer {
     const heading = (scene.document.settings.heading * Math.PI) / 180;
     gl.uniform2f(program.uniform('uBillboardRight'), Math.cos(heading), Math.sin(heading));
     gl.uniform2f(program.uniform('uTreeLod'), draw.focal, draw.maxdim);
+    this.bindTreeWind(program, scene);
     this.bindShadowMap(program);
-    const result = gpu.trees.draw(program, layer, this.treeDrawParams(scene, request, maxdim));
+    const result = gpu.trees.draw(program, layer, params);
+    if (params.impostors && (result.impostors ?? 0) > 0) {
+      this.drawTreeImpostors(gpu, scene, request, draw);
+    }
     stats.trees += result.instances;
     stats.triangles += result.triangles;
     publish({
@@ -3887,6 +5393,7 @@ export class Renderer {
       cpuMs: result.cpuMs,
       uploadBytes: result.uploadBytes,
       phases: result.phases,
+      impostors: result.impostors ?? 0,
       sample: Array.from(layer.instances.slice(0, TREE_INSTANCE_STRIDE)),
     });
     gl.disable(gl.CULL_FACE);
@@ -3901,8 +5408,16 @@ export class Renderer {
     scene: SceneSnapshot,
     request: RenderRequest,
     maxdim: number,
+    gpu: GpuResources | null = this.gpu,
   ): TreeDrawParams {
     const draw = scene.treeDraw;
+    // Enhanced impostors: the preview's far 3D trees (render/treeImpostors.ts).
+    const features =
+      request.features ?? resolveFeatures((request.mode ?? 'classic') === 'enhanced');
+    const impostors =
+      features.treeImpostors && request.target === 'preview' && draw.threeD && gpu
+        ? gpu.treeImpostors
+        : null;
     // The per-cell gate (terrain.md rule 4, R6): the renderer tests each
     // placement cell's RenderRange/box before its code switch, so trees are
     // culled with their cell. Null (neither set) keeps the gate inactive.
@@ -3923,7 +5438,46 @@ export class Renderer {
       cellCols: cells?.cols ?? 0,
       cellRows: cells?.rows ?? 0,
       cellKey: cells?.key ?? '',
+      ...(impostors ? { impostors, impostorPx: IMPOSTOR_PREVIEW_PX } : {}),
     };
+  }
+
+  /**
+   * The impostor buckets `TreeRenderer.draw` filled: the lit tree material on
+   * a camera-facing quad per far tree, read from the baked atlas.
+   */
+  private drawTreeImpostors(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    request: RenderRequest,
+    draw: SceneSnapshot['treeDraw'],
+  ): void {
+    const gl = this.gl;
+    const program = gpu.programs.get(
+      'tree-impostors',
+      TREE_IMPOSTOR_VERTEX,
+      TREE_IMPOSTOR_FRAGMENT,
+      programDefines(request),
+    );
+    program.use();
+    this.bindShadeLookup(gpu, program);
+    gpu.attributes.bind(TREE_ATTRIBUTES_UNIT);
+    gl.uniform1i(program.uniform('uAttributes'), TREE_ATTRIBUTES_UNIT);
+    // The shared fragment declares the billboard's samplers; bind them like
+    // the mesh pass so no two sampler types share a unit.
+    this.bindTextureArrays(gpu, program, TREE_TEXTURE_UNIT);
+    gl.uniform1f(program.uniform('uFlat'), 0);
+    gl.uniform1f(program.uniform('uBillboard'), 0);
+    gl.uniform2f(program.uniform('uTreeLod'), draw.focal, draw.maxdim);
+    this.bindTreeWind(program, scene);
+    this.bindShadowMap(program);
+    const atlas = gpu.treeImpostors;
+    atlas.bind(IMPOSTOR_MATERIAL_UNIT, IMPOSTOR_NORMAL_UNIT);
+    gl.uniform1i(program.uniform('uImpostorMaterial'), IMPOSTOR_MATERIAL_UNIT);
+    gl.uniform1i(program.uniform('uImpostorNormal'), IMPOSTOR_NORMAL_UNIT);
+    gl.uniform1f(program.uniform('uImpostorGrid'), atlas.layout.grid);
+    gl.uniform1f(program.uniform('uImpostorView'), atlas.layout.viewPx);
+    gpu.trees.drawImpostors(program, draw.sizes);
   }
 
   /**
@@ -3998,6 +5552,70 @@ export class Renderer {
     };
   }
 
+  /**
+   * Push the terrain analysis layers (`scene/terrainAnalysis.ts`). They are
+   * uploaded lazily, at the next terrain draw, and only while they describe
+   * the grid on the GPU; null (or a stale set) leaves the Analysis view off.
+   */
+  setTerrainAux(maps: TerrainAuxMaps | null): void {
+    this.terrainAux = maps;
+  }
+
+  /**
+   * Push the ground maps' relief layers (`scene/textureRelief.ts`); they are
+   * uploaded with the texture arrays while `materialSplat` is on.
+   */
+  setTextureRelief(relief: TextureReliefLayers | null): void {
+    this.textureRelief = relief;
+  }
+
+  /**
+   * `uHorizonSun` (shaders/shadow.ts `HORIZON_SHADOW_GLSL`): the shadow-map
+   * sun and the soft edge's half-width in sine units (the sun disc scaled by
+   * `shadow_softness`, at least one 8-bit horizon step); w = 0 without the
+   * horizon layers or the cascades, which leaves the far field as before.
+   */
+  private setHorizonSun(program: Program, scene: SceneSnapshot, horizonBound: boolean): void {
+    const sun = scene.shadowSunDir ?? scene.atmosphere.sunDir;
+    const length = Math.hypot(sun[0], sun[1], sun[2]);
+    const on = horizonBound && this.shadowView?.cascades !== undefined && length > 0;
+    const softness = Math.min(8, Math.max(0, scene.document.settings.shadow_softness ?? 1));
+    const width = Math.max(1 / 255, Math.sin(SUN_ANGULAR_RADIUS_RAD * softness));
+    const k = length > 0 ? 1 / length : 0;
+    this.gl.uniform4f(
+      program.uniform('uHorizonSun'),
+      sun[0] * k,
+      sun[1] * k,
+      sun[2] * k,
+      on ? width : 0,
+    );
+  }
+
+  /** The preview's Analysis view (Enhanced `terrainAux`); 'off' draws normally. */
+  setAnalysisView(view: AnalysisView): void {
+    this.analysisView = view;
+  }
+
+  /**
+   * Upload the pushed analysis layers if they are new and match the grid, and
+   * bind the array on `TERRAIN_AUX_UNIT` (a fixed program binding, so the
+   * texture is bound even while it is empty). True when the bound layers
+   * describe the current grid.
+   */
+  private bindTerrainAux(gpu: GpuResources): boolean {
+    const maps = this.terrainAux;
+    const current = maps !== null && maps.grid === this.grid;
+    // Activate the aux unit first: the upload binds the array on the active
+    // unit, which must not be one of the other samplers' units.
+    gpu.terrainAux.bind(TERRAIN_AUX_UNIT);
+    if (current && maps !== this.uploadedAux) {
+      const ok = gpu.terrainAux.upload(maps, this.device.capabilities.maxArrayTextureLayers);
+      this.uploadedAux = ok ? maps : null;
+    }
+    gpu.terrainAux.bind(TERRAIN_AUX_UNIT);
+    return current && this.uploadedAux === maps;
+  }
+
   /** Bind a tiled grid texture at `unit` with the tile-lookup uniforms the shaders share. */
   private bindTiled(
     program: Program,
@@ -4015,6 +5633,17 @@ export class Renderer {
       Math.max(0, texture.gridWidth),
       Math.max(0, texture.gridHeight),
     );
+  }
+
+  /**
+   * The tree wind's uniforms (`TREE_WIND`; render/treeWind.ts). A program
+   * compiled without the flag has no such uniforms, and the calls are no-ops.
+   */
+  private bindTreeWind(program: Program, scene: SceneSnapshot): void {
+    const gl = this.gl;
+    const [x, y, speed, gust] = windUniform(scene.document.settings.wind);
+    gl.uniform4f(program.uniform('uWind'), x, y, speed, gust);
+    gl.uniform1f(program.uniform('uWindTime'), this.windTime);
   }
 
   /** The tree and house passes' shade map (unit 2) and colour table (unit 3). */
@@ -4070,6 +5699,7 @@ export class Renderer {
     planes: Float32Array,
     smoothNoise: boolean,
     smoothShading: boolean,
+    surface: SurfaceParams | null,
   ): readonly number[] {
     const grid = this.grid;
     if (!grid) return [];
@@ -4084,6 +5714,7 @@ export class Renderer {
       clipPlanes: tile ? planes : null,
       smoothNoise,
       smoothShading,
+      surface,
     });
     const key = detailMeshKey(inputs, scope);
     if (gpu.detailMesh.key !== key) {
@@ -4164,6 +5795,7 @@ export class Renderer {
       clipPlanes?: Float32Array | null;
       smoothNoise?: boolean;
       smoothShading?: boolean;
+      surface?: SurfaceParams | null;
     } = {},
   ): DetailMeshKeyInputs {
     const settings = scene.document.settings;
@@ -4217,6 +5849,7 @@ export class Renderer {
       irregularity: settings.lighting_roughness,
       smoothNoise: overrides.smoothNoise === true,
       smoothShading: overrides.smoothShading === true,
+      surface: overrides.surface ?? null,
       slotRoughness,
       zoneLines: {
         minElev: Math.trunc(scene.zoneRange[0] * scene.verticalScale),
@@ -4382,6 +6015,37 @@ function reportDetailFallback(triangles: number, chunks: number): void {
   );
 }
 
+/**
+ * The scene as progressive pass `index` draws it (`progressive.ts`): the
+ * camera matrix jittered by the pass's sub-pixel offset and lens point (its
+ * culling planes follow, so the tile's detail mesh is built for the moved
+ * frustum), and the shadow map's sun moved over the solar disc. Pass 0 is the
+ * unjittered scene.
+ */
+function progressivePassScene(
+  scene: SceneSnapshot,
+  plan: RenderPlan,
+  params: ProgressiveParams,
+  index: number,
+): SceneSnapshot {
+  if (index === 0) return scene;
+  const sample = progressiveSample(index);
+  const radius = params.aperture / 2;
+  const viewProj = jitterViewProjection(scene.viewProj, {
+    pixel: sample.pixel,
+    frameSide: Math.max(plan.frameWidth, plan.frameHeight),
+    factor: scene.factor,
+    lens: [sample.lens[0] * radius, sample.lens[1] * radius],
+    focus: params.focus,
+  });
+  return {
+    ...scene,
+    viewProj,
+    planes: frustumPlanes(viewProj),
+    shadowSunDir: jitterSunDirection(scene.atmosphere.sunDir, sample.sun),
+  };
+}
+
 /** The result of a render the caller cancelled before the last tile. */
 function cancelledImage(plan: RenderPlan): RenderedImage {
   return { width: plan.width, height: plan.height, rgba: new Uint8Array(0), cancelled: true };
@@ -4407,7 +6071,7 @@ function finishedImage(
     plan.supersample > 1
       ? downsampleFrame(samples, plan.width, plan.height, plan.supersample, plan.filter)
       : samples;
-  return overlaidImage(plan, reduced);
+  return withSlots(overlaidImage(plan, reduced), plan);
 }
 
 /**
@@ -4431,7 +6095,7 @@ function frameReducerFor(plan: RenderPlan): FrameReducer {
 /** The result of a tiled render whose tiles all went through `reducer`. */
 function reducedImage(plan: RenderPlan, reducer: FrameReducer): RenderedImage {
   if (!reducer.complete) throw new Error('tiled render: the tiles did not cover the frame');
-  return overlaidImage(plan, reducer.output);
+  return withSlots(overlaidImage(plan, reducer.output), plan);
 }
 
 /**
@@ -4456,6 +6120,12 @@ function overlaidImage(plan: RenderPlan, reduced: Uint8Array): RenderedImage {
     : reduced;
   for (let index = 3; index < pixels.length; index += 4) pixels[index] = 255;
   return { width: plan.width, height: plan.height, rgba: pixels, cancelled: false };
+}
+
+/** Attach the collected slot frame to a finished image, when the render keeps one. */
+function withSlots(image: RenderedImage, plan: RenderPlan): RenderedImage {
+  if (plan.slotFrame) image.slots = plan.slotFrame.output;
+  return image;
 }
 
 /** GL reads bottom-up; PNG/ImageData is top-down. */

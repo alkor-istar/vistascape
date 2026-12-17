@@ -286,8 +286,11 @@ describe('leaf colour re-pick (coloring.md rule 4)', () => {
     expect(TERRAIN_COLOR_FRAGMENT).toContain('} else if (fineLeaf) {');
     // The leaf slope is the rasterized facet's, not the cell corners'.
     expect(TERRAIN_COLOR_FRAGMENT).toContain('normalize(cross(dFdx(vWorld), dFdy(vWorld)))');
+    // The re-pick tests the facet normal; only Enhanced SMOOTH_TERRAIN swaps in
+    // the smooth surface's normal.
+    expect(TERRAIN_COLOR_FRAGMENT).toContain('vec3 pickNormal = leafNormal;\n#if SMOOTH_TERRAIN\n');
     expect(TERRAIN_COLOR_FRAGMENT).toContain(
-      'float leafAngle = floor(degrees(acos(clamp(abs(leafNormal.z), 0.0, 1.0))));',
+      'float leafAngle = floor(degrees(acos(clamp(abs(pickNormal.z), 0.0, 1.0))));',
     );
     // The zone picker runs at the displaced elevation, in the kernel's order:
     // snow first, then under-tree, then bare (coloring.rs zone_slot).

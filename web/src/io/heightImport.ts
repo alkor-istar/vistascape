@@ -17,14 +17,24 @@
  * elevations*).
  */
 import type { BlobStore } from '@/io/blobStore';
-import { decodeGeoTiffHeight, decodePngHeight } from '@/io/heightImage';
+import {
+  decodeGeoTiffHeight,
+  decodePngHeight,
+  type HeightRasterSamples,
+  type ImportGeo,
+  type MercatorTile,
+} from '@/io/heightImage';
 import { fileBase, MAX_REGION_SAMPLES, NODATA_SAMPLE } from '@/io/region';
+import { decodeSrtm } from '@/io/srtm';
+import { decodeTerrarium } from '@/io/terrarium';
 import { getKernelClient } from '@/kernel/singleton';
+import { formatLatLon } from '@/scene/geo';
 import { createDefaultDocument, type SceneDocument } from '@/scene/document';
 import { headingPitchFrom } from '@/scene/derived';
 
 /** The File ▸ Import height-data entries. */
-export type HeightImportFormat = 'esri-ascii' | 'usgs-ascii' | 'png16' | 'geotiff';
+export type HeightImportFormat =
+  'esri-ascii' | 'usgs-ascii' | 'png16' | 'geotiff' | 'srtm' | 'terrarium';
 
 export interface HeightImportDefinition {
   label: string;
@@ -53,6 +63,16 @@ export const HEIGHT_IMPORTS: Record<HeightImportFormat, HeightImportDefinition> 
     accept: '.tif,.tiff',
     description: 'GeoTIFF heightmap',
   },
+  srtm: {
+    label: 'SRTM Tile',
+    accept: '.hgt',
+    description: 'SRTM .hgt elevation tile',
+  },
+  terrarium: {
+    label: 'Terrarium Tile',
+    accept: '.png',
+    description: 'Terrarium elevation tile (8-bit RGB PNG)',
+  },
 };
 
 /** The kernel's JSON metadata for one parsed height grid. */
@@ -77,6 +97,12 @@ export interface ParsedHeight {
   /** The `(height+2)×(width+2)` int16 buffer. */
   data: Int16Array;
   meta: HeightImportMeta;
+  /** The real-world location (centre of the extent), when the file carries one. */
+  geo?: ImportGeo;
+  /** Tiles abut (no shared edge row/column), as Terrarium tiles do. */
+  abutting?: boolean;
+  /** The Terrarium tile address, so a tile set can be given one spacing. */
+  mercator?: MercatorTile;
 }
 
 interface KernelHeightResult {
@@ -95,17 +121,38 @@ function decodeKernelResult(result: KernelHeightResult): ParsedHeight {
   };
 }
 
-/** Parse one height file by its File ▸ Import entry. */
+/** The raster-decoding formats (everything the kernel's text parsers do not read). */
+async function decodeRaster(
+  bytes: Uint8Array,
+  format: 'png16' | 'geotiff' | 'srtm' | 'terrarium',
+  fileName: string,
+): Promise<HeightRasterSamples> {
+  switch (format) {
+    case 'png16':
+      return decodePngHeight(bytes);
+    case 'geotiff':
+      return decodeGeoTiffHeight(bytes);
+    case 'srtm':
+      return decodeSrtm(bytes, fileName);
+    case 'terrarium':
+      return decodeTerrarium(bytes, fileName);
+  }
+}
+
+/**
+ * Parse one height file by its File ▸ Import entry. `fileName` matters for the
+ * formats whose location is in the name (SRTM `N46E007.hgt`, Terrarium `z_x_y`).
+ */
 export async function parseHeightFile(
   bytes: Uint8Array,
   format: HeightImportFormat,
+  fileName = '',
 ): Promise<ParsedHeight> {
   const kernel = getKernelClient();
   if (format === 'esri-ascii' || format === 'usgs-ascii') {
     return decodeKernelResult(await kernel.parseHeightData(bytes, format));
   }
-  const raster =
-    format === 'png16' ? await decodePngHeight(bytes) : await decodeGeoTiffHeight(bytes);
+  const raster = await decodeRaster(bytes, format, fileName);
   const result = decodeKernelResult(
     await kernel.heightGridFromValues(
       raster.values,
@@ -125,6 +172,9 @@ export async function parseHeightFile(
     name: '',
     warnings: [...raster.warnings, ...result.meta.warnings],
   };
+  if (raster.geo) result.geo = raster.geo;
+  if (raster.abutting) result.abutting = true;
+  if (raster.mercator) result.mercator = raster.mercator;
   return result;
 }
 
@@ -132,6 +182,50 @@ export async function parseHeightFile(
 export function describeHeightImport(parsed: ParsedHeight): string {
   const { width, height, meta } = parsed;
   return `${meta.format}: ${width + 1} × ${height + 1} samples, ${meta.cellX} m spacing, ${meta.min} … ${meta.max} m`;
+}
+
+/** What the import summary step shows before a georeferenced raster is installed. */
+export interface HeightSummary {
+  fileName: string;
+  format: string;
+  samplesX: number;
+  samplesY: number;
+  cellX: number;
+  cellY: number;
+  /** Ground extent between the outer samples, metres. */
+  extentX: number;
+  extentY: number;
+  min: number;
+  max: number;
+  /** The landscape grid the raster becomes (working cells). */
+  cellsX: number;
+  cellsY: number;
+  /** `46.5000°N 7.5000°E` and the CRS label, or null when the file has no location. */
+  location: string | null;
+  crs: string | null;
+  warnings: string[];
+}
+
+/** Summarise a parsed raster for the import dialog (pure). */
+export function summariseHeight(parsed: ParsedHeight, fileName: string): HeightSummary {
+  const { width, height, meta, geo } = parsed;
+  return {
+    fileName,
+    format: meta.format,
+    samplesX: width + 1,
+    samplesY: height + 1,
+    cellX: meta.cellX,
+    cellY: meta.cellY,
+    extentX: width * meta.cellX,
+    extentY: height * meta.cellY,
+    min: meta.min,
+    max: meta.max,
+    cellsX: width,
+    cellsY: height,
+    location: geo ? formatLatLon(geo.lat, geo.lon) : null,
+    crs: geo ? geo.crs : null,
+    warnings: meta.warnings,
+  };
 }
 
 /** An in-memory int16 sample raster (row 0 = south) on its way to a grid. */
@@ -150,6 +244,8 @@ export interface HeightSamples {
   name?: string;
   format?: string;
   warnings?: string[];
+  /** The real-world location, carried through to `document.geo`. */
+  geo?: ImportGeo;
 }
 
 /**
@@ -190,6 +286,7 @@ export async function heightGridFromSamples(input: HeightSamples): Promise<Parse
     format: input.format ?? result.meta.format,
     warnings: [...(input.warnings ?? []), ...result.meta.warnings],
   };
+  if (input.geo) result.geo = input.geo;
   return result;
 }
 
@@ -430,6 +527,14 @@ export async function documentFromHeight(
     Math.max(meta.max, 0) + Math.max(100, Math.max(extentX, extentY) * 0.25),
   ];
   const target: [number, number, number] = [extentX / 2, extentY / 2, (meta.min + meta.max) / 2];
+  // The real-world location (optional, dropped on legacy export).
+  if (parsed.geo) {
+    document.geo = {
+      ...parsed.geo,
+      cellMetres: [meta.cellX, meta.cellY],
+      northUp: true,
+    };
+  }
   settings.camera_position = camera;
   settings.target_position = target;
   const { heading, pitch } = headingPitchFrom(camera, target);

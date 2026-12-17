@@ -18,6 +18,7 @@ import {
   type ColorMapsKernel,
 } from '@/scene/colorMaps';
 import { createDefaultDocument } from '@/scene/document';
+import { resetMaterialUi } from '@/scene/materialUiState';
 import { useSceneStore } from '@/scene/store';
 import { TREE_INSTANCE_STRIDE } from '@/scene/treeLayer';
 import { useUiStore } from '@/scene/uiState';
@@ -29,6 +30,7 @@ import {
 } from '@/scene/terrainRuntime';
 import type { TerrainGrid, TerrainKernel } from '@/scene/terrain';
 import { LightScreen } from '@/screens/LightScreen';
+import { MaterialsPanel } from '@/screens/materials/MaterialEditor';
 import { TerrainScreen } from '@/screens/TerrainScreen';
 import { strataAngles, strataVector } from '@/screens/terrain/strataDirection';
 
@@ -150,22 +152,39 @@ describe('Light screen', () => {
     expect(useSceneStore.getState().document.settings.contrast).toBe(96);
   });
 
-  it('shows the auto-exposure gain and opens the colour editor', async () => {
+  it('shows the auto-exposure gain and opens the Materials panel on the sky role', async () => {
     const user = userEvent.setup();
-    renderWithTheme(<LightScreen />);
+    resetMaterialUi();
+    renderWithTheme(
+      <>
+        <LightScreen />
+        <MaterialsPanel />
+      </>,
+    );
     expect(screen.getByText(/reference shade 181, gain 200/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Colors…' }));
-    expect(screen.getByRole('dialog', { name: 'Colors' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Materials' })).toBeInTheDocument();
     // The colour names come from the lazily loaded catalog chunk.
-    expect(await screen.findByLabelText('Colour sky_haze')).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: /^sky_haze \(/ })).toBeInTheDocument();
+    resetMaterialUi();
   });
 
-  it('writes a slot colour from the editor', async () => {
-    renderWithTheme(<LightScreen />);
+  it('writes a slot colour from the Materials panel', async () => {
+    const user = userEvent.setup();
+    resetMaterialUi();
+    renderWithTheme(
+      <>
+        <LightScreen />
+        <MaterialsPanel />
+      </>,
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Colors…' }));
-    const input = await screen.findByLabelText('Colour sky_haze');
-    fireEvent.change(input, { target: { value: '#123456' } });
+    await user.click(await screen.findByRole('option', { name: /^sky_haze \(/ }));
+    const hex = screen.getByRole('textbox', { name: 'sky_haze hex' });
+    await user.clear(hex);
+    await user.type(hex, '#123456');
     expect(useSceneStore.getState().document.colours.slots[25]?.rgb).toEqual([0x12, 0x34, 0x56]);
+    resetMaterialUi();
   });
 });
 

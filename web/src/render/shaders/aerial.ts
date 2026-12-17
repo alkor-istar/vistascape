@@ -10,6 +10,10 @@
  * base, `uLight.rgb` the sun coefficient, `uAmbient.rgb` the ambient one and
  * `uSunDir` the sun direction.
  *
+ * With \`PHYSICAL_SKY\` on, \`SKY_GLSL\` (prepended here) supplies the sky atlas
+ * and \`aerialPerspective\` returns \`aerialPhysical\` instead, so the lit passes
+ * need no change of their own.
+ *
  * The Classic arm stays outside this file; the callers select it with
  * `#if AERIAL_PERSPECTIVE` / `#else`, so the flag-off source contains no
  * aerial-perspective code at all and Classic remains byte-for-byte the same
@@ -22,7 +26,10 @@ import {
   AERIAL_MIN_DISTANCE,
 } from '../aerial';
 
-export const AERIAL_GLSL = `#if AERIAL_PERSPECTIVE
+import { SKY_GLSL } from './sky';
+
+export const AERIAL_GLSL = `${SKY_GLSL}
+#if AERIAL_PERSPECTIVE
 // Enhanced aerial perspective: the Classic haze term's replacement.
 const float AERIAL_MAX_OPTICAL_DEPTH = ${AERIAL_MAX_OPTICAL_DEPTH.toFixed(1)};
 const float AERIAL_MIN_DISTANCE = ${AERIAL_MIN_DISTANCE.toExponential(1)};
@@ -54,6 +61,11 @@ float aerialSegmentPath(vec3 from, vec3 to) {
 // \`hazeColour\` is the lit haze slot in 0..255 (the scene's haze slot on the
 // lit passes, the sky-haze slot on the disc), matching the CPU evaluator.
 vec3 aerialPerspective(vec3 lit, vec3 world, vec3 hazeColour) {
+#if PHYSICAL_SKY
+  // Enhanced physical sky: the atmosphere model's aerial perspective
+  // replaces this single-scatter term (shaders/sky.ts).
+  return aerialPhysical(lit, world);
+#endif
   float density = uAmbient.w;
   if (density <= 0.0) return lit;
   vec3 delta = world - uCameraPos.xyz;

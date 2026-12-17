@@ -168,6 +168,22 @@ describe('display formatting', () => {
 });
 
 describe('resolveShortcut', () => {
+  it('opens the command palette on Ctrl+K and Ctrl+Shift+P, outside fields and dialogs', () => {
+    expect(resolveShortcut(key('k', { ctrlKey: true }), NO_POPUPS)?.action).toBe('palette');
+    expect(resolveShortcut(key('k', { metaKey: true }), NO_POPUPS)?.action).toBe('palette');
+    expect(resolveShortcut(key('P', { ctrlKey: true, shiftKey: true }), NO_POPUPS)?.action).toBe(
+      'palette',
+    );
+    const input = document.createElement('input');
+    document.body.append(input);
+    expect(resolveShortcut(key('k', { ctrlKey: true }, { target: input }), NO_POPUPS)).toBeNull();
+    expect(resolveShortcut(key('k', { ctrlKey: true }), { dialog: true, menu: false })).toBeNull();
+    expect(
+      resolveShortcut(key('k', { ctrlKey: true }), { ...NO_POPUPS, sessionClosed: true }),
+    ).toBeNull();
+    expect(acceleratorFor('palette', false)).toBe('Ctrl+K / Ctrl+Shift+P');
+  });
+
   it('dispatches the global keys from the body', () => {
     expect(resolveShortcut(key('z', { ctrlKey: true }), NO_POPUPS)?.action).toBe('undo');
     expect(resolveShortcut(key('z', { metaKey: true, shiftKey: true }), NO_POPUPS)?.action).toBe(

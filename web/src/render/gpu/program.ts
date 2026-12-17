@@ -84,6 +84,7 @@ export function compileProgram(
   fragmentSource: string,
   defines: Record<string, string | number | boolean> = {},
   blockBindings: Readonly<Record<string, number>> = {},
+  samplerBindings: Readonly<Record<string, number>> = {},
 ): Program {
   const header = defineHeader(defines);
   const vertex = compileShader(gl, gl.VERTEX_SHADER, `${VERSION}${header}${vertexSource}`, key);
@@ -121,6 +122,17 @@ export function compileProgram(
     const index = gl.getUniformBlockIndex(program, name);
     if (index !== gl.INVALID_INDEX) gl.uniformBlockBinding(program, index, binding);
   }
+  // Fixed texture units for shared samplers (e.g. the sky atlas), set once:
+  // a sampler uniform keeps its unit for the program's lifetime. Programs
+  // that do not declare the sampler are left alone (and the current program
+  // is not changed for them).
+  const fixed = Object.entries(samplerBindings)
+    .map(([name, unit]) => [gl.getUniformLocation(program, name), unit] as const)
+    .filter(([location]) => location !== null);
+  if (fixed.length > 0) {
+    gl.useProgram(program);
+    for (const [location, unit] of fixed) gl.uniform1i(location, unit);
+  }
   return new Program(gl, key, program);
 }
 
@@ -152,11 +164,20 @@ export class ProgramCache {
   private readonly gl: WebGL2RenderingContext;
   private readonly programs = new Map<string, Program>();
   private readonly blockBindings: Readonly<Record<string, number>>;
+  private readonly samplerBindings: Readonly<Record<string, number>>;
 
-  /** `blockBindings` maps uniform-block names to binding points for every program. */
-  constructor(gl: WebGL2RenderingContext, blockBindings: Readonly<Record<string, number>> = {}) {
+  /**
+   * `blockBindings` maps uniform-block names to binding points for every
+   * program; `samplerBindings` maps sampler names to fixed texture units.
+   */
+  constructor(
+    gl: WebGL2RenderingContext,
+    blockBindings: Readonly<Record<string, number>> = {},
+    samplerBindings: Readonly<Record<string, number>> = {},
+  ) {
     this.gl = gl;
     this.blockBindings = blockBindings;
+    this.samplerBindings = samplerBindings;
   }
 
   get(
@@ -182,6 +203,7 @@ export class ProgramCache {
       fragmentSource,
       defines,
       this.blockBindings,
+      this.samplerBindings,
     );
     this.programs.set(cacheKey, program);
     return program;

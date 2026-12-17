@@ -387,9 +387,7 @@ describe('script MakeRiver', () => {
     // A mounted dialog would answer; the hook must not wait for one.
     setWaterToolPrompter({
       lakeLevel: () => Promise.reject(new Error('prompted')),
-      accept: () => Promise.reject(new Error('prompted')),
       eraseOld: () => Promise.reject(new Error('prompted')),
-      acceptSea: () => Promise.reject(new Error('prompted')),
     });
     await hooks.MakeRiver!(['35', '65'], { report });
     expect(reports).toEqual([]);
@@ -426,9 +424,7 @@ describe('script MakeLake', () => {
     const { hooks, kernel, report, reports } = await start();
     setWaterToolPrompter({
       lakeLevel: () => Promise.reject(new Error('prompted')),
-      accept: () => Promise.reject(new Error('prompted')),
       eraseOld: () => Promise.reject(new Error('prompted')),
-      acceptSea: () => Promise.reject(new Error('prompted')),
     });
     await hooks.MakeLake!(['35', '65'], { report });
     expect(reports).toEqual([]);

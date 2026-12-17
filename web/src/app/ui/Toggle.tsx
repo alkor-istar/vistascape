@@ -17,6 +17,8 @@ export interface ToggleProps {
   id?: string;
   /** Accessible name when the visible label is shared (e.g. a row of On/Off). */
   ariaLabel?: string;
+  /** Setting id the command palette focuses (`data-param`). */
+  dataParam?: string;
   className?: string;
 }
 
@@ -28,10 +30,11 @@ export function Toggle({
   disabled = false,
   id,
   ariaLabel,
+  dataParam,
   className,
 }: ToggleProps) {
   return (
-    <Wrap className={className}>
+    <Wrap className={className} data-param={dataParam}>
       <Checkbox
         id={id}
         aria-label={ariaLabel}

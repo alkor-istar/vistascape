@@ -35,6 +35,11 @@ export const PER_FRAME_FIELDS: readonly UniformField[] = [
   { name: 'uQuality', size: 4 },
   { name: 'uDetail', size: 4 },
   { name: 'uZoneParams', size: 4 },
+  { name: 'uSkySun', size: 4 },
+  { name: 'uSkyAtmos', size: 4 },
+  { name: 'uSkyParams', size: 4 },
+  { name: 'uSkyTint', size: 4 },
+  { name: 'uSkyLayout', size: 4 },
   { name: 'uToneParams', size: 4 },
   { name: 'uAerialParams', size: 4 },
   { name: 'uReflectCamera', size: 4 },
@@ -65,6 +70,17 @@ export const PER_FRAME_GLSL = `layout(std140) uniform PerFrame {
   vec4 uDetail;
   // The working-area elevation range (min, max) the leaf zone picker bands by.
   vec4 uZoneParams;
+  // Enhanced physical sky (PHYSICAL_SKY, render/sky.ts): the sky's sun
+  // direction (xyz, may be below the horizon) and the camera altitude in km
+  // (w); the atmosphere (Rayleigh scale, Mie density, Mie g, ozone scale);
+  // (radiance scale, linear output, LUT mode, aerial-perspective range km);
+  // the Mie tint (rgb); the atlas layout (sky-view w, h, AP slices, AP slice
+  // size).
+  vec4 uSkySun;
+  vec4 uSkyAtmos;
+  vec4 uSkyParams;
+  vec4 uSkyTint;
+  vec4 uSkyLayout;
   // Enhanced tone mapping: (exposure scale, knee, white point, reserved).
   vec4 uToneParams;
   // Enhanced aerial perspective: (scale height, extinction scale, sun glow,

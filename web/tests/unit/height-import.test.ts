@@ -299,24 +299,28 @@ describe('decodeGeoTiffHeight', () => {
     expect(Array.from(raster.values)).toEqual([40, 50, 60, 10, 20, 30]);
   });
 
-  it('rejects float32 samples', async () => {
+  it('reads float32 samples (ported: float used to be rejected; see geotiff-geo.test.ts)', async () => {
     const tiff = await buildTiff({ width: 2, height: 2, values: [1, 2, 3, 4], sampleFormat: 3 });
-    await expect(decodeGeoTiffHeight(tiff)).rejects.toThrow(/float32/);
+    const raster = await decodeGeoTiffHeight(tiff);
+    expect(Array.from(raster.values)).toEqual([3, 4, 1, 2]);
+    expect(raster.warnings.join(' ')).toContain('whole metres');
   });
 
-  it('rejects tiled GeoTIFFs', async () => {
+  it('rejects a tiled GeoTIFF that does not declare its tile length', async () => {
     const tiff = await buildTiff({ width: 2, height: 2, values: [1, 2, 3, 4], tiled: true });
-    await expect(decodeGeoTiffHeight(tiff)).rejects.toThrow(/tiled/);
+    await expect(decodeGeoTiffHeight(tiff)).rejects.toThrow(/tile/);
   });
 
-  it('rejects a geographic GeoKey directory', async () => {
+  it('reads a geographic GeoKey directory as degrees with a location', async () => {
     const tiff = await buildTiff({
       width: 2,
       height: 2,
       values: [1, 2, 3, 4],
       geoKeys: [1, 1, 0, 1, 1024, 0, 1, 2],
     });
-    await expect(decodeGeoTiffHeight(tiff)).rejects.toThrow(/geographic/);
+    const raster = await decodeGeoTiffHeight(tiff);
+    expect(raster.geo?.crs).toBe('EPSG:4326');
+    expect(raster.originX).toBe(0);
   });
 });
 
@@ -337,6 +341,9 @@ describe('File ▸ Import menu', () => {
       undefined, // USGS SDTS: disabled, "(excluded — import ASCII or a heightmap)"
       'import-png16',
       'import-geotiff',
+      'import-srtm',
+      'import-terrarium',
+      'import-online-tiles',
       undefined, // Elevations ▶ (F2 placeholders)
       undefined, // Ground Colors ▶ (F2 placeholders)
     ]);

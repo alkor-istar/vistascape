@@ -15,6 +15,7 @@ import {
 } from '@/scene/atmosphereAssets';
 import { createDefaultDocument } from '@/scene/document';
 import { useSceneStore } from '@/scene/store';
+import { CLOUD_NOISE_SEED, CLOUD_NOISE_SIZE } from '@/render/volumetricClouds';
 
 /** A fake kernel whose next `starMap` calls can be made to reject. */
 function fakeKernel() {
@@ -229,5 +230,77 @@ describe('atmosphere asset loader', () => {
     await whenAtmosphereAssetsSettled();
     expect(getAtmosphereAssets().assets?.cloudPattern?.[0]).toBe(7);
     expect(calls.cloudPattern).toBe(1);
+  });
+});
+
+describe('physical sky tables', () => {
+  it('loads the kernel tables only for the physical sky model, cached by atmosphere', async () => {
+    const { kernel } = fakeKernel();
+    const requests: number[][] = [];
+    kernel.skyLuts = async (atmosphere, tw, th, ms) => {
+      requests.push([...atmosphere, tw, th, ms]);
+      return new Uint16Array((tw * th + ms * ms) * 4).fill(requests.length);
+    };
+    setAtmosphereAssetsKernel(kernel);
+    setDocument((document) => {
+      document.settings.random_seed = 18;
+    });
+    await whenAtmosphereAssetsSettled();
+    expect(getAtmosphereAssets().assets?.skyTables ?? null).toBeNull();
+    expect(requests).toHaveLength(0);
+
+    useSceneStore.getState().update((draft) => {
+      draft.settings.sky_model = 1;
+    });
+    await whenAtmosphereAssetsSettled();
+    expect(requests).toEqual([[1, 1, 0.8, 1, 0.3, 256, 64, 32]]);
+    expect(getAtmosphereAssets().assets?.skyTables?.length).toBe((256 * 64 + 32 * 32) * 4);
+
+    useSceneStore.getState().update((draft) => {
+      draft.settings.atmosphere = [1, 4, 0.8, 1, 0.3];
+    });
+    await whenAtmosphereAssetsSettled();
+    expect(requests).toHaveLength(2);
+    expect(requests[1]![1]).toBe(4);
+
+    // Back to the first atmosphere: served from the cache.
+    useSceneStore.getState().update((draft) => {
+      draft.settings.atmosphere = [1, 1, 0.8, 1, 0.3];
+    });
+    await whenAtmosphereAssetsSettled();
+    expect(requests).toHaveLength(2);
+    expect(getAtmosphereAssets().assets?.skyTables?.[0]).toBe(1);
+  });
+});
+
+describe('volumetric cloud noise', () => {
+  it('loads once, only for clouds with a thickness, from the constant seed', async () => {
+    const { kernel } = fakeKernel();
+    const noiseCalls: [number, number][] = [];
+    kernel.cloudNoise = async (size, seed) => {
+      noiseCalls.push([size, seed]);
+      return new Uint8Array(size * size * size * 4);
+    };
+    setAtmosphereAssetsKernel(kernel);
+    setDocument((document) => {
+      document.settings.clouds = 0;
+    });
+    await whenAtmosphereAssetsSettled();
+    expect(getAtmosphereAssets().assets?.cloudNoise ?? null).toBeNull();
+    setDocument((document) => {
+      document.settings.clouds = 1;
+      document.settings.cloud_thickness = 0;
+    });
+    await whenAtmosphereAssetsSettled();
+    expect(getAtmosphereAssets().assets?.cloudNoise ?? null).toBeNull();
+    setDocument((document) => {
+      document.settings.clouds = 1;
+      document.settings.cloud_thickness = 1500;
+    });
+    await whenAtmosphereAssetsSettled();
+    expect(getAtmosphereAssets().assets?.cloudNoise?.length).toBe(CLOUD_NOISE_SIZE ** 3 * 4);
+    edit(70);
+    await whenAtmosphereAssetsSettled();
+    expect(noiseCalls).toEqual([[CLOUD_NOISE_SIZE, CLOUD_NOISE_SEED]]);
   });
 });

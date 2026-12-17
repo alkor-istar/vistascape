@@ -20,10 +20,12 @@ import { useSyncExternalStore } from 'react';
 
 import { getFeatureSettings, subscribeFeatureSettings } from '@/app/featureSettings';
 import { sceneBlobStore } from '@/io/blobStore';
+import { runsOnGenerationLane } from '@/kernel/editLanes';
 import { getKernelClient } from '@/kernel/singleton';
 import type { ElevationFormat } from '@/kernel/worker';
 import { resolveFeatures, type FeatureFlags } from '@/render/features';
 
+import type { DepositionMap } from './deposition';
 import type { GeneratedSource, SceneDocument, TerrainEdit, TerrainSource } from './document';
 import { generatedSourceFromSettings } from './document';
 import { bakeVerticalScale } from './v4s';
@@ -36,6 +38,8 @@ import {
   type SceneStoreState,
 } from './store';
 import {
+  activeEdits,
+  activeIndexOf,
   bufferSize,
   editLabel,
   effectiveGridSpacing,
@@ -51,11 +55,16 @@ import {
   terrainStateHash,
   withReplaySlot,
   type FeatureSize,
+  type RefineEdit,
+  type ThermalErosionEdit,
+  type HydraulicErosionEdit,
   type StretchParams,
+  type TerrainEntry,
   type TerrainGrid,
   type TerrainKernel,
   type ValleyParams,
 } from './terrain';
+import { setWaterDepth, waterDepthBytes } from './waterDepth';
 import {
   HEADLESS_WATER_PROMPTER,
   makeLakeAt,
@@ -71,20 +80,41 @@ export interface TerrainRuntimeState {
   grid: TerrainGrid | null;
   /** The applied source (mirrors `document.terrain.source`). */
   source: TerrainSource;
-  /** The applied edit log (mirrors `document.terrain.edits`). */
-  edits: readonly TerrainEdit[];
+  /**
+   * The stored edit log (mirrors `document.terrain.edits`), layer metadata and
+   * disabled entries included. Replays read it through `activeEdits`.
+   */
+  edits: readonly TerrainEntry[];
+  /**
+   * The layer stack's "Solo up to here" preview: the number of stored entries
+   * the displayed grid replays (the entries above are left out), or null. A
+   * transient view like `stretchPreview`: never written to the document.
+   */
+  solo: number | null;
   /**
    * The generation parameters the Creation fields edit. They only reach the
    * document when Generate is pressed, so typing a seed does not regenerate.
    */
   draft: GeneratedSource;
   status: TerrainStatus;
-  /** 0..1 while generating. */
+  /** 0..1 while generating or running a long edit, once it reports. */
   progress: number | null;
+  /**
+   * True while the running derive can be stopped with
+   * {@link cancelTerrainGeneration}: a generation, or a replay that includes a
+   * long-running edit (`kernel/editLanes.ts`, e.g. Refine).
+   */
+  cancellable: boolean;
   error: string | null;
   message: string;
   /** sha256 of the exported grid (the R6 golden hash). */
   hash: string | null;
+  /**
+   * The derive key of `grid`: its `terrainStateHash` plus the raw sea level
+   * and the imported colour map. Derived data keyed on the grid (the terrain
+   * analysis, `scene/terrainAnalysis.ts`) starts from it. Null with no grid.
+   */
+  stateKey: string | null;
   /** The user's base spacing in metres, x (`settings.grid_spacing[0]`). */
   baseSpacing: number;
   /** The user's base spacing in metres, y (`settings.grid_spacing[1]`). */
@@ -142,6 +172,15 @@ export interface TerrainRuntimeState {
    * on the colouring settings).
    */
   storedTreeCodes: Uint8Array | null;
+  /**
+   * The hydraulic erosion's deposition map that describes `grid`
+   * (`scene/deposition.ts`): derived, cached by state key next to the replay
+   * cache's grids, never stored in the document. Null when the log has no
+   * hydraulic edit, a later edit resized the grid, or the map is no longer
+   * cached. Same layout as `grid.data`, aligned with the raw and the sunk grid
+   * alike (the sea level shifts heights, not samples).
+   */
+  deposition: DepositionMap | null;
   /** Store history, so the tools' Undo/Redo buttons know when they are live. */
   canUndo: boolean;
   canRedo: boolean;
@@ -172,9 +211,11 @@ function initialState(document: SceneDocument): TerrainRuntimeState {
     draft: draftFrom(document),
     status: 'idle',
     progress: null,
+    cancellable: false,
     error: null,
-    message: 'No landscape yet — press Generate.',
+    message: 'No landscape yet — press Randomize and generate.',
     hash: null,
+    stateKey: null,
     baseSpacing,
     baseSpacingY,
     spacing: spacingX,
@@ -182,6 +223,7 @@ function initialState(document: SceneDocument): TerrainRuntimeState {
     spacingY,
     valley: valleyFrom(document, spacingX, spacingY),
     stretchPreview: null,
+    solo: null,
     stretch: document.terrain.stretch ?? null,
     stretchApplied: false,
     minElevation: 0,
@@ -189,6 +231,7 @@ function initialState(document: SceneDocument): TerrainRuntimeState {
     waterSlots: null,
     storedColorMap: null,
     storedTreeCodes: null,
+    deposition: null,
     canUndo: false,
     canRedo: false,
   };
@@ -207,6 +250,12 @@ let kernel: TerrainKernel | null = null;
 let cache = new TerrainReplayCache();
 let nextToken = 1;
 let activeToken: number | null = null;
+/**
+ * The store revision a just-appended long-running edit produced. If the derive
+ * that applies it is cancelled while the document is still at that revision,
+ * the edit is retracted, so a cancel leaves the document as it was.
+ */
+let pendingLongEdit: number | null = null;
 /** True once the current document's grid should be derived. */
 let armed = false;
 /** Bumped by `resetTerrainRuntime` so in-flight work cannot resurrect a state. */
@@ -252,6 +301,8 @@ let inFlight: Promise<void> | null = null;
  * not dirty the document, the undo history or a saved scene.
  */
 let stretchPreview: FeatureSize | null = null;
+/** The solo prefix length (`TerrainRuntimeState.solo`); transient like the preview. */
+let soloPrefix: number | null = null;
 /**
  * The Enhanced feature flags a test (or the UI's settings) resolves, or null
  * to read the live File ▸ Settings switch. `setTerrainFeatureOverride` is the
@@ -395,7 +446,8 @@ function syncFromStore(): void {
     // preview of the previous landscape must not follow it.
     armed = true;
     stretchPreview = null;
-    setState({ stretchPreview: null });
+    soloPrefix = null;
+    setState({ stretchPreview: null, solo: null });
   }
   const [baseSpacing, baseSpacingY] = gridSpacing(document.settings);
   const terrain = document.terrain;
@@ -417,8 +469,14 @@ function syncFromStore(): void {
   // when the pass actually runs (raw sink non-zero, W10).
   const seedChanged =
     document.settings.random_seed !== lastSeed &&
-    (terrain.edits.some(editUsesSeed) || rawSea !== 0);
+    (activeEdits(terrain.edits).some(editUsesSeed) || rawSea !== 0);
   lastSeed = document.settings.random_seed;
+  // Any change to the log (toggle, reorder, rename, new edit, undo) ends a solo
+  // preview: it described a prefix of the previous log.
+  if (soloPrefix !== null && terrain.edits !== state.edits) {
+    soloPrefix = null;
+    setState({ solo: null });
+  }
   const sameTerrain = !sourceChanged && !seedChanged && terrain.edits === state.edits;
   // The Enhanced Stretch parameter is derived state too: setting, changing or
   // clearing it re-derives (the log itself does not move).
@@ -524,7 +582,10 @@ async function derive(): Promise<void> {
   // not the viewer's setting); Classic simply cannot add a destructive Stretch
   // on top of it.
   const persistentEdit = persistentStretchEditFor(document);
-  const derivedEdits = effectiveEdits(document, persistentEdit);
+  // The edits that count: the active ones (disabled layers are skipped), cut to
+  // the solo prefix while one is shown.
+  const docEdits = soloEditsFor(document, soloPrefix);
+  const derivedEdits = effectiveEdits(document, persistentEdit, soloPrefix);
   // The armed Stretch preview is one extra edit at the end of the *replayed*
   // log (never the document's): appending it there is exactly what Apply does
   // (`stretchEditFor` is the one builder for both), so the preview grid and the
@@ -554,7 +615,12 @@ async function derive(): Promise<void> {
     // that newer derive is superseded, so clear its busy status here.
     if (state.status === 'generating' || state.status === 'editing') {
       activeToken = null;
-      setState({ status: 'idle', progress: null, message: 'Terrain unchanged' });
+      setState({
+        status: 'idle',
+        progress: null,
+        cancellable: false,
+        message: 'Terrain unchanged',
+      });
     }
     const applied = persistentEdit !== null && previewEdit === null;
     if (state.stretchApplied !== applied) setState({ stretchApplied: applied });
@@ -564,14 +630,18 @@ async function derive(): Promise<void> {
   // "Generating" is the fractal generator with no edits; everything else is
   // loading a blob or replaying a log. A Stretch (preview or persistent) is a
   // replay, never a generation (the landscape it stretches already exists).
-  const generating =
-    !stretchEdit && terrain.source.kind === 'generated' && terrain.edits.length === 0;
+  const generating = !stretchEdit && terrain.source.kind === 'generated' && docEdits.length === 0;
+  // A replay that includes a long-running edit (Refine, …) runs it on the
+  // generation lane under this token, so it can be cancelled like Generate. A
+  // cached state makes the replay quick anyway; the token then goes unused.
+  const longEdit = logEdits.some(runsOnGenerationLane);
   const token = nextToken;
   nextToken += 1;
-  activeToken = generating ? token : null;
+  activeToken = generating || longEdit ? token : null;
   setState({
     status: generating ? 'generating' : 'editing',
     progress: generating ? 0 : null,
+    cancellable: generating || longEdit,
     error: null,
     message: generating ? `Generating ${describeSource(terrain.source)}…` : 'Building the grid…',
   });
@@ -626,7 +696,7 @@ async function derive(): Promise<void> {
     // kernel pass actually ran (raw sink non-zero, W10): a sub-raw sea leaves
     // the imported grid untouched.
     const storedColorMap =
-      colormapBlobId && terrain.edits.length === 0 && rawSea === 0 && !stretchEdit
+      colormapBlobId && docEdits.length === 0 && rawSea === 0 && !stretchEdit
         ? await importedColorSlots(colormapBlobId, derived.grid)
         : null;
     // The file's stored auto trees travel with the colour map: the renderer
@@ -646,14 +716,19 @@ async function derive(): Promise<void> {
     if (startedAt !== epoch || seq !== deriveSeq) return;
     const range = gridRange(derived.grid);
     gridKey = key;
+    // The pending long edit (if any) has landed: a later cancel must not take it out.
+    pendingLongEdit = null;
     setState({
       grid: derived.grid,
       waterSlots: derived.slots,
       storedColorMap,
       storedTreeCodes,
+      deposition: result.deposition,
       hash,
+      stateKey: key,
       status: 'idle',
       progress: null,
+      cancellable: false,
       stretchApplied: persistentEdit !== null && previewEdit === null,
       minElevation: range.min,
       maxElevation: range.max,
@@ -664,13 +739,19 @@ async function derive(): Promise<void> {
           : persistentEdit
             ? `Non-destructive stretch (feature size ${persistentEdit.divisor})`
             : result.applied === 0
-              ? `Restored ${terrain.edits.length} edit${terrain.edits.length === 1 ? '' : 's'} from cache`
+              ? `Restored ${docEdits.length} edit${docEdits.length === 1 ? '' : 's'} from cache`
               : `Replayed ${result.applied} edit${result.applied === 1 ? '' : 's'}`,
     });
   } catch (error) {
     if (startedAt !== epoch || seq !== deriveSeq) return;
-    gridKey = null;
     const cancelled = errorMessage(error) === 'cancelled';
+    // A cancelled long edit the user just made is taken back out of the
+    // document: the grid on screen is still the state before it, so its key
+    // stays valid and the re-derive the retraction triggers is a no-op.
+    const retract =
+      cancelled && pendingLongEdit !== null && storeState().revision === pendingLongEdit;
+    pendingLongEdit = null;
+    if (!retract) gridKey = null;
     if (cancelled) {
       // A user cancel is not a failure. Return to idle so the tools accept
       // edits, undo and the Stretch preview again (they refuse while busy) and
@@ -679,14 +760,21 @@ async function derive(): Promise<void> {
       setState({
         status: 'idle',
         progress: null,
+        cancellable: false,
         error: null,
-        message: 'Generation cancelled — press Generate to try again.',
+        message: retract
+          ? 'Edit cancelled — the landscape is unchanged.'
+          : generating
+            ? 'Generation cancelled — press Randomize and generate to try again.'
+            : 'Cancelled — the landscape shows the last completed state.',
       });
+      if (retract) storeState().retract();
       return;
     }
     setState({
       status: 'error',
       progress: null,
+      cancellable: false,
       error: errorMessage(error),
       message: `Terrain failed: ${errorMessage(error)}`,
     });
@@ -705,13 +793,14 @@ async function derive(): Promise<void> {
 function importedColormapBlob(document: SceneDocument): string | null {
   const blobId = document.importV4s?.colormapBlobId ?? null;
   if (!blobId || document.terrain.source.kind !== 'imported') return null;
-  return document.terrain.edits.some(clearsColourMap) ? null : blobId;
+  return activeEdits(document.terrain.edits).some(clearsColourMap) ? null : blobId;
 }
 
 /** Edits after which the renderer's colour map no longer describes the grid. */
 function clearsColourMap(edit: TerrainEdit): boolean {
   return (
     edit.kind === 'enlargeAll' ||
+    edit.kind === 'refine' ||
     edit.kind === 'enlargeSection' ||
     (edit.kind === 'shrink' && edit.autoSize)
   );
@@ -827,6 +916,7 @@ async function applySeaLevel(
   const kernel = getKernel();
   let heights = grid;
   let slots: Uint8Array | null = null;
+  let depth: Uint8Array | null = null;
   // The level is world metres (W10): the kernel's  compares it with
   // heights and sizes its depth bands in the same units, so it gets the raw
   // sink the rows take — `round(sea / settings.vertical_scale)`.
@@ -849,6 +939,9 @@ async function applySeaLevel(
     // replay slot so a queued replay cannot copy it mid-call.
     const result = await withReplaySlot(() => seaLevel(grid, rawSea, seed >>> 0));
     heights = { width: grid.width, height: grid.height, data: result.heights };
+    // The sea's depth for the Enhanced water shading, from the raw heights
+    // the pass flattened (`grid.data` is back once the call settles).
+    depth = waterDepthBytes(grid.data, rawSea, scale);
     if (slots) {
       for (let index = 0; index < slots.length; index += 1) {
         const slot = result.slots[index] ?? 0;
@@ -885,6 +978,7 @@ async function applySeaLevel(
       if (index >= 0 && index < slots.length) slots[index] = slot;
     }
   }
+  setWaterDepth(heights, depth);
   return { grid: heights, slots };
 }
 
@@ -1036,10 +1130,9 @@ export interface SeaLevelOptions {
  * step. On a fresh document with no landscape only the value changes (no
  * generation starts).
  *
- *  asks "Erase old Rivers/Lakes/Seas?" (Yes clears the colour map)
- * and then, after applying, "Accept Sea?" (No restores the grid). VistaScape
- * asks only when the derived overlay actually holds old water (`hasOldWater`),
- * and answers both *before* the store update, so a "No" aborts with no
+ *  asks "Erase old Rivers/Lakes/Seas?" (Yes clears the colour map).
+ * VistaScape asks only when the derived overlay actually holds old water
+ * (`hasOldWater`), and answers *before* the store update, so a "No" aborts with no
  * document change and no redo entry. "Yes" to erase records the empty `water`
  * marker `waterMarks` treats as a colour-map clear.
  */
@@ -1062,7 +1155,6 @@ export async function setSeaLevel(sea: number, options: SeaLevelOptions): Promis
       if (!(await prompts.eraseOld())) return;
       erase = true;
     }
-    if (!(await prompts.acceptSea())) return;
     // A dialog is not modal to the store: if anything changed while it was up,
     // the level and lines computed here would be stale.
     if (storeState().revision !== startedAtRevision) return;
@@ -1232,11 +1324,24 @@ function persistentStretchEditFor(
 function effectiveEdits(
   document: SceneDocument,
   stretchEdit: Extract<TerrainEdit, { kind: 'stretch' }> | null,
+  solo: number | null = null,
 ): readonly TerrainEdit[] {
-  const edits = document.terrain.edits;
+  const stored = document.terrain.edits;
+  const edits = soloEditsFor(document, solo);
   if (!stretchEdit) return edits;
-  const at = Math.min(document.terrain.stretch?.afterEdit ?? edits.length, edits.length);
+  // `afterEdit` counts stored entries (disabled ones included); the replayed
+  // log only has the active ones. A solo prefix that ends before the stretch
+  // leaves the stretch out too.
+  const position = Math.min(document.terrain.stretch?.afterEdit ?? stored.length, stored.length);
+  if (solo !== null && position > solo) return edits;
+  const at = activeIndexOf(stored, position);
   return [...edits.slice(0, at), stretchEdit, ...edits.slice(at)];
+}
+
+/** The active edits, cut to the first `solo` stored entries when a solo is shown. */
+function soloEditsFor(document: SceneDocument, solo: number | null): readonly TerrainEdit[] {
+  const stored = document.terrain.edits;
+  return activeEdits(solo === null ? stored : stored.slice(0, solo));
 }
 
 /**
@@ -1255,6 +1360,40 @@ export function previewStretch(divisor: FeatureSize): void {
   stretchPreview = divisor;
   setState({ stretchPreview: divisor });
   if (armed) scheduleDerive();
+}
+
+/**
+ * Show the landscape as the first `count` stored entries of the log make it
+ * (the layer stack's "Solo up to here"), or the whole log again for null. The
+ * document, its undo history and its saved form are untouched; Apply is
+ * {@link applySolo}, Cancel is `setSolo(null)`.
+ */
+export function setSolo(count: number | null): void {
+  if (!state.grid || state.status !== 'idle') return;
+  const length = storeState().document.terrain.edits.length;
+  const next = count === null || count >= length ? null : Math.max(0, Math.trunc(count));
+  if (next === soloPrefix) return;
+  // A solo is a view of one prefix: it replaces a Classic stretch preview.
+  stretchPreview = null;
+  soloPrefix = next;
+  setState({ solo: next, stretchPreview: null });
+  if (armed) scheduleDerive();
+}
+
+/**
+ * Commit the solo: every entry above the prefix is disabled (one undo step), so
+ * the displayed grid stays and the layers remain available to re-enable.
+ */
+export function applySolo(): void {
+  const count = soloPrefix;
+  if (count === null || !state.grid || state.status !== 'idle') return;
+  soloPrefix = null;
+  setState({ solo: null });
+  storeState().update((document) => {
+    document.terrain.edits.forEach((entry, index) => {
+      if (index >= count) entry.disabled = true;
+    });
+  });
 }
 
 /** Discard the preview and show the applied grid again (a cache lookup). */
@@ -1317,9 +1456,10 @@ export function clearStretch(): void {
  * edits).
  */
 export async function settleAppliedTerrain(): Promise<void> {
-  if (stretchPreview !== null) {
+  if (stretchPreview !== null || soloPrefix !== null) {
     stretchPreview = null;
-    setState({ stretchPreview: null });
+    soloPrefix = null;
+    setState({ stretchPreview: null, solo: null });
     if (armed) scheduleDerive();
   }
   await whenTerrainSettled();
@@ -1341,6 +1481,10 @@ export function applyTerrainEdit(edit: TerrainEdit, options: { coalesce?: string
     stretchPreview = null;
     setState({ stretchPreview: null });
   }
+  if (soloPrefix !== null) {
+    soloPrefix = null;
+    setState({ solo: null });
+  }
   setState({ message: editLabel(edit) });
   storeState().update(
     (document) => {
@@ -1348,6 +1492,59 @@ export function applyTerrainEdit(edit: TerrainEdit, options: { coalesce?: string
     },
     options.coalesce === undefined ? undefined : { coalesce: options.coalesce },
   );
+  pendingLongEdit = runsOnGenerationLane(edit) ? storeState().revision : null;
+}
+
+/** The Refine controls; `spacing` is captured from the current grid. */
+export type RefineOptions = Omit<RefineEdit, 'kind' | 'spacing'>;
+
+/**
+ * Refine the landscape (Enhanced, `kernel/src/terrain/refine.rs`): one
+ * `refine` edit with the current cell spacing captured, so the replay stays a
+ * pure function of the log. It runs on the kernel's generation lane:
+ * {@link cancelTerrainGeneration} stops it and takes the edit back out.
+ */
+export function refineTerrain(options: RefineOptions): void {
+  applyTerrainEdit({ kind: 'refine', ...options, spacing: state.spacing });
+}
+
+/** The thermal erosion controls; `spacing` is captured from the current grid. */
+export type ThermalErosionOptions = Omit<ThermalErosionEdit, 'kind' | 'spacing'>;
+
+/**
+ * Thermal (talus) erosion (Enhanced, `kernel/src/terrain/erosion.rs`): one
+ * `thermalErosion` edit with the current cell spacing captured. It runs on the
+ * generation lane like Refine: {@link cancelTerrainGeneration} stops it and
+ * takes the edit back out.
+ */
+export function thermalErodeTerrain(options: ThermalErosionOptions): void {
+  applyTerrainEdit({ kind: 'thermalErosion', ...options, spacing: state.spacing });
+}
+
+/**
+ * The hydraulic erosion controls; `spacing` is captured from the current grid.
+ * The droplets' start positions hash the scene seed.
+ */
+export type HydraulicErosionOptions = Omit<HydraulicErosionEdit, 'kind' | 'spacing'>;
+
+/**
+ * Hydraulic (droplet) erosion (Enhanced, `kernel/src/terrain/erosion.rs`): one
+ * `hydraulicErosion` edit with the current cell spacing captured. It runs on
+ * the generation lane like Refine and Thermal: {@link cancelTerrainGeneration}
+ * stops it and takes the edit back out. Its deposition map then appears in
+ * `TerrainRuntimeState.deposition` ({@link getTerrainDeposition}).
+ */
+export function hydraulicErodeTerrain(options: HydraulicErosionOptions): void {
+  applyTerrainEdit({ kind: 'hydraulicErosion', ...options, spacing: state.spacing });
+}
+
+/**
+ * The deposition map that describes the derived grid, or null
+ * (`TerrainRuntimeState.deposition`, `scene/deposition.ts`). Subscribe with
+ * {@link subscribeTerrainRuntime} to follow it.
+ */
+export function getTerrainDeposition(): DepositionMap | null {
+  return state.deposition;
 }
 
 /**
@@ -1451,9 +1648,11 @@ export function resetTerrainRuntime(): void {
   deriveSeq += 1;
   cache = new TerrainReplayCache();
   activeToken = null;
+  pendingLongEdit = null;
   gridKey = null;
   armed = false;
   stretchPreview = null;
+  soloPrefix = null;
   lastDocument = useSceneStore.getState().document;
   lastLoads = useSceneStore.getState().loads;
   lastSea = lastDocument.settings.sea_level;
@@ -1469,9 +1668,10 @@ export async function refreshTerrain(): Promise<void> {
   armed = true;
   gridKey = null;
   // A forced derive is the document's landscape: never an armed preview.
-  if (stretchPreview !== null) {
+  if (stretchPreview !== null || soloPrefix !== null) {
     stretchPreview = null;
-    setState({ stretchPreview: null });
+    soloPrefix = null;
+    setState({ stretchPreview: null, solo: null });
   }
   lastDocument = storeState().document;
   await derive();

@@ -11,6 +11,7 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { MaterialsPanel } from '@/screens/materials/MaterialEditor';
 import { PlacementScreen } from '@/screens/PlacementScreen';
 import { strataAngles } from '@/screens/terrain/strataDirection';
 import { createDefaultDocument } from '@/scene/document';
@@ -81,23 +82,32 @@ describe('Placement tools', () => {
 describe('Placement colours', () => {
   it('opens the colour editor on the house page', async () => {
     const user = userEvent.setup();
-    renderWithTheme(<PlacementScreen />);
+    renderWithTheme(
+      <>
+        <PlacementScreen />
+        <MaterialsPanel />
+      </>,
+    );
     await user.click(screen.getByTestId('house-colours'));
 
-    const dialog = screen.getByRole('dialog', { name: 'Colors' });
-    expect(await within(dialog).findByLabelText('Colour house1')).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Colour road1')).toBeInTheDocument();
-    expect(within(dialog).queryByLabelText('Colour cliff1')).toBeNull();
+    const dialog = screen.getByRole('dialog', { name: 'Materials' });
+    expect(await within(dialog).findByRole('option', { name: /^house1 \(#/ })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('option', { name: /^cliff1 \(#/ })).toBeNull();
   });
 
   it('opens the colour editor on the cliff page', async () => {
     const user = userEvent.setup();
-    renderWithTheme(<PlacementScreen />);
+    renderWithTheme(
+      <>
+        <PlacementScreen />
+        <MaterialsPanel />
+      </>,
+    );
     await user.click(screen.getByTestId('cliff-colours'));
 
-    const dialog = screen.getByRole('dialog', { name: 'Colors' });
-    expect(await within(dialog).findByLabelText('Colour cliff1')).toBeInTheDocument();
-    expect(within(dialog).queryByLabelText('Colour house1')).toBeNull();
+    const dialog = screen.getByRole('dialog', { name: 'Materials' });
+    expect(await within(dialog).findByRole('option', { name: /^cliff1 \(#/ })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('option', { name: /^house1 \(#/ })).toBeNull();
   });
 });
 

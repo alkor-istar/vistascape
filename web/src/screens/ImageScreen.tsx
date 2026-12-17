@@ -21,7 +21,9 @@ import { useRef, useState } from 'react';
 import styled from 'styled-components';
 import { SquareX } from 'lucide-react';
 
+import { isEnhancedToggleOn, useFeatureSettings } from '@/app/featureSettings';
 import { Button, Field, NumberField, SelectField, Stack, Toggle } from '@/app/ui';
+import { DOF_MAX_APERTURE, DOF_MIN_FOCUS, PROGRESSIVE_MAX_SAMPLES } from '@/render/progressive';
 import { openFile } from '@/io/fileAccess';
 import type { BundledTexture } from '@/scene/bundledAssets';
 import {
@@ -42,6 +44,7 @@ import {
   Row,
   applySettings as apply,
   errorMessage,
+  EnhancedSwitch,
 } from './shared';
 
 const OverlayRow = styled.div`
@@ -135,6 +138,7 @@ const DITHER_MODE_OPTIONS = [
 
 export function ImageScreen() {
   const settings = useSceneStore(selectSettings);
+  const features = useFeatureSettings();
   const images = useSceneStore((state) => state.document.images);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -344,6 +348,7 @@ export function ImageScreen() {
           >
             <FlagToggle
               value={settings.auto_exposure}
+              dataParam="auto_exposure"
               onChange={(value) => apply({ auto_exposure: value })}
             />
           </Field>
@@ -487,6 +492,7 @@ export function ImageScreen() {
           >
             <NumberField
               value={settings.jpeg_quality}
+              dataParam="jpeg_quality"
               min={1}
               max={100}
               step={1}
@@ -495,6 +501,84 @@ export function ImageScreen() {
             />
           </Field>
         </Group>
+
+        {/* Enhanced-only (File ▸ Settings…): the progressive final render's
+            passes and the depth of field they integrate. Classic rendering and
+            the preview ignore both settings. */}
+        {features.enhanced ? (
+          <Group>
+            <GroupTitle>Progressive render</GroupTitle>
+            <EnhancedSwitch id="progressiveRender" label="Progressive render" />
+            {isEnhancedToggleOn(features, 'progressiveRender') ? (
+              <>
+                <Field
+                  label="Progressive passes"
+                  help="Draw each tile of the final render this many times with a slightly different pixel offset, lens point and sun point, and average them: smoother edges, depth of field and soft shadow edges. 1 is the ordinary render; the render takes about this many times as long. Enhanced features only."
+                >
+                  <NumberField
+                    value={settings.progressive_samples}
+                    dataParam="progressive_samples"
+                    min={1}
+                    max={PROGRESSIVE_MAX_SAMPLES}
+                    step={1}
+                    ariaLabel="Progressive passes"
+                    onChange={(value) =>
+                      apply({
+                        progressive_samples: Math.min(
+                          PROGRESSIVE_MAX_SAMPLES,
+                          Math.max(1, Math.round(value)),
+                        ),
+                      })
+                    }
+                  />
+                </Field>
+                <EnhancedSwitch id="dof" label="Depth of field" />
+                {isEnhancedToggleOn(features, 'dof') ? (
+                  <Row>
+                    <Field
+                      label="Lens aperture"
+                      help="Lens diameter in metres for the depth of field; 0 keeps everything sharp. Needs more than one progressive pass. Enhanced features only."
+                    >
+                      <NumberField
+                        value={settings.dof[0]}
+                        min={0}
+                        max={DOF_MAX_APERTURE}
+                        step={0.1}
+                        unit="m"
+                        ariaLabel="Lens aperture"
+                        onChange={(value) =>
+                          apply({
+                            dof: [Math.min(DOF_MAX_APERTURE, Math.max(0, value)), settings.dof[1]],
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field
+                      label="Focus distance"
+                      help="How far ahead of the camera the sharp plane lies, in metres. Enhanced features only."
+                    >
+                      <NumberField
+                        value={settings.dof[1]}
+                        min={DOF_MIN_FOCUS}
+                        step={10}
+                        unit="m"
+                        ariaLabel="Focus distance"
+                        onChange={(value) =>
+                          apply({ dof: [settings.dof[0], Math.max(DOF_MIN_FOCUS, value)] })
+                        }
+                      />
+                    </Field>
+                  </Row>
+                ) : null}
+                <Note>
+                  Progressive passes need the HDR pipeline. Depth of field and the soft sun-disc
+                  shadow edges come from the average of the passes: 16 passes is a light blur, 64 or
+                  more a strong one.
+                </Note>
+              </>
+            ) : null}
+          </Group>
+        ) : null}
 
         <Group>
           <GroupTitle>Display options</GroupTitle>
@@ -512,6 +596,7 @@ export function ImageScreen() {
           <Field label="Redraw interval" help="Seconds between redraws in periodic mode.">
             <NumberField
               value={settings.redraw_rate}
+              dataParam="redraw_rate"
               min={1}
               step={1}
               unit="s"

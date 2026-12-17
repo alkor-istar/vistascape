@@ -1,3 +1,4 @@
+import { allEnhancedToggles } from '@/render/features';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -7,6 +8,7 @@ import { CreationScreen } from '@/screens/CreationScreen';
 import { ManipulationScreen } from '@/screens/ManipulationScreen';
 import { TerrainScreen } from '@/screens/TerrainScreen';
 import {
+  generateTerrain,
   getTerrainRuntime,
   resetTerrainRuntime,
   setTerrainKernel,
@@ -58,7 +60,7 @@ afterEach(() => {
 });
 
 describe('Creation screen', () => {
-  it('generates from the typed seed and shows the grid hash', async () => {
+  it('picks a new seed, generates from it and shows the grid hash', async () => {
     const kernel = fakeKernel();
     setTerrainKernel(kernel);
     const user = userEvent.setup();
@@ -67,10 +69,12 @@ describe('Creation screen', () => {
     const seed = screen.getByLabelText('Seed');
     await user.clear(seed);
     await user.type(seed, '12345{Enter}');
-    await user.click(screen.getByTestId('generate'));
+    await user.click(screen.getByRole('button', { name: 'Randomize and generate' }));
 
     await waitFor(() => expect(getTerrainRuntime().grid).not.toBeNull());
-    expect(kernel.sources.at(-1)?.seed).toBe(12345);
+    const used = kernel.sources.at(-1)!.seed;
+    expect(used).not.toBe(12345);
+    expect(seed).toHaveValue(used);
     const hash = await waitFor(() => screen.getByTestId('grid-hash').getAttribute('data-hash'));
     expect(hash).toMatch(/^[0-9a-f]{64}$/);
   });
@@ -86,7 +90,7 @@ describe('Creation screen', () => {
     await user.type(seed, '16777217{Enter}');
     expect(seed).toHaveValue(16777217);
 
-    await user.click(screen.getByTestId('generate'));
+    act(() => generateTerrain());
     await waitFor(() => expect(getTerrainRuntime().grid).not.toBeNull());
     // The renderer's field handler stores the seed as the field int; only the
     // .SCR text path rounds (generation.md rule 11).
@@ -224,7 +228,7 @@ describe('Shading screen surface detail', () => {
     // The toggle is an Enhanced feature (File ▸ Settings…): hidden by default.
     expect(screen.queryByRole('checkbox', { name: 'Smooth shading' })).toBeNull();
 
-    act(() => setFeatureSettings({ enhanced: true }));
+    act(() => setFeatureSettings({ enhanced: true, toggles: allEnhancedToggles() }));
     const smooth = screen.getByRole('checkbox', { name: 'Smooth shading' });
     expect(smooth).not.toBeChecked();
 
@@ -240,6 +244,51 @@ describe('Shading screen surface detail', () => {
     // document (the renderer ignores it outside the Enhanced feature set).
     act(() => setFeatureSettings({ enhanced: false }));
     expect(screen.queryByRole('checkbox', { name: 'Smooth shading' })).toBeNull();
+  });
+
+  it('edits the smooth surface triple with Enhanced on, one undo step per drag', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<TerrainScreen />);
+    expect(screen.queryByRole('slider', { name: 'Peak sharpness' })).toBeNull();
+
+    act(() => setFeatureSettings({ enhanced: true, toggles: allEnhancedToggles() }));
+    const before = [...settings().surface_smoothness];
+    const sharpness = screen.getByRole('slider', { name: 'Peak sharpness' });
+    act(() => sharpness.focus());
+    await user.keyboard('{ArrowRight}{ArrowRight}');
+    expect(settings().surface_smoothness).toEqual(
+      [before[0], before[1]! + 0.1, before[2]].map((value) => expect.closeTo(value!, 9)),
+    );
+    expect(screen.getByRole('slider', { name: 'Surface smoothness' })).toBeInTheDocument();
+    expect(screen.getByRole('slider', { name: 'Steep-face smoothing' })).toBeInTheDocument();
+
+    // The two key steps coalesce into one undo step.
+    useSceneStore.getState().undo();
+    expect(settings().surface_smoothness).toEqual(before);
+  });
+  it('edits the material blending rules with Enhanced on, one undo step per drag', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<TerrainScreen />);
+    expect(screen.queryByRole('slider', { name: 'Cliff blend' })).toBeNull();
+
+    act(() => setFeatureSettings({ enhanced: true, toggles: allEnhancedToggles() }));
+    const before = [...settings().material_rules];
+    for (const name of [
+      'Snow blend',
+      'Sediment',
+      'Wet darkening',
+      'Height blend',
+      'Texture relief',
+    ]) {
+      expect(screen.getByRole('slider', { name })).toBeInTheDocument();
+    }
+    const cliff = screen.getByRole('slider', { name: 'Cliff blend' });
+    act(() => cliff.focus());
+    await user.keyboard('{ArrowRight}{ArrowRight}');
+    // Only the cliff blend (field 0) moved.
+    expect(settings().material_rules).toEqual([before[0]! + 1, ...before.slice(1)]);
+    useSceneStore.getState().undo();
+    expect(settings().material_rules).toEqual(before);
   });
 });
 
@@ -292,6 +341,91 @@ describe('Manipulation screen', () => {
     await whenTerrainSettled();
     expect(getTerrainRuntime().edits.at(-1)).toMatchObject({ kind: 'stretch', divisor: 4 });
     expect(screen.queryByTestId('stretch-preview-note')).toBeNull();
+  });
+
+  it('shows Refine only with Enhanced and appends one refine edit', async () => {
+    const kernel = fakeKernel();
+    setTerrainKernel(kernel);
+    const user = userEvent.setup();
+    const creation = renderWithTheme(<CreationScreen />);
+    await user.click(screen.getByTestId('generate'));
+    await waitFor(() => expect(getTerrainRuntime().grid).not.toBeNull());
+    creation.unmount();
+
+    renderWithTheme(<ManipulationScreen />);
+    expect(screen.queryByTestId('refine-group')).toBeNull();
+    act(() => setFeatureSettings({ enhanced: true, toggles: allEnhancedToggles() }));
+    expect(screen.getByTestId('refine-group')).toBeInTheDocument();
+    expect(screen.getByTestId('refine-target')).toHaveTextContent('16×16');
+
+    await user.click(screen.getByTestId('refine'));
+    await waitFor(() => expect(getTerrainRuntime().edits).toHaveLength(1), { timeout: 5000 });
+    await whenTerrainSettled();
+    expect(kernel.edits[0]).toMatchObject({ kind: 'refine', factor: 2, spacing: 30 });
+    expect(screen.getByTestId('edit-list')).toHaveTextContent('Refine ×2');
+  });
+
+  it('shows Erosion only with Enhanced and appends one thermalErosion edit', async () => {
+    const kernel = fakeKernel();
+    setTerrainKernel(kernel);
+    const user = userEvent.setup();
+    const creation = renderWithTheme(<CreationScreen />);
+    await user.click(screen.getByTestId('generate'));
+    await waitFor(() => expect(getTerrainRuntime().grid).not.toBeNull());
+    creation.unmount();
+
+    renderWithTheme(<ManipulationScreen />);
+    expect(screen.queryByTestId('erosion-group')).toBeNull();
+    act(() => setFeatureSettings({ enhanced: true, toggles: allEnhancedToggles() }));
+    expect(screen.getByTestId('erosion-group')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('thermal-erode'));
+    await waitFor(() => expect(getTerrainRuntime().edits).toHaveLength(1), { timeout: 5000 });
+    await whenTerrainSettled();
+    expect(kernel.edits[0]).toMatchObject({
+      kind: 'thermalErosion',
+      iterations: 30,
+      talusDeg: 33,
+      rate: 0.5,
+      spacing: 30,
+    });
+    expect(screen.getByTestId('edit-list')).toHaveTextContent('Thermal erosion');
+  });
+
+  it('runs hydraulic erosion from the Erosion group, Enhanced only', async () => {
+    const kernel = fakeKernel();
+    setTerrainKernel(kernel);
+    const user = userEvent.setup();
+    const creation = renderWithTheme(<CreationScreen />);
+    await user.click(screen.getByTestId('generate'));
+    await waitFor(() => expect(getTerrainRuntime().grid).not.toBeNull());
+    creation.unmount();
+
+    renderWithTheme(<ManipulationScreen />);
+    expect(screen.queryByTestId('hydraulic-erode')).toBeNull();
+    act(() => setFeatureSettings({ enhanced: true, toggles: allEnhancedToggles() }));
+    const grid = getTerrainRuntime().grid!;
+    expect(screen.getByTestId('hydraulic-droplets')).toHaveTextContent(
+      `${Math.floor(0.25 * grid.width * grid.height)} droplets`,
+    );
+    // A small landscape gets no density warning.
+    expect(screen.queryByTestId('hydraulic-large')).toBeNull();
+
+    await user.click(screen.getByTestId('hydraulic-erode'));
+    await waitFor(() => expect(getTerrainRuntime().edits).toHaveLength(1), { timeout: 5000 });
+    await whenTerrainSettled();
+    expect(kernel.edits[0]).toEqual({
+      kind: 'hydraulicErosion',
+      droplets: 0.25,
+      inertia: 0.3,
+      capacity: 2,
+      strength: 0.1,
+      deposition: 0.1,
+      evaporation: 0.02,
+      radius: 2,
+      spacing: 30,
+    });
+    expect(screen.getByTestId('edit-list')).toHaveTextContent('Hydraulic erosion');
   });
 
   it('lists the applied edits and enables undo', async () => {

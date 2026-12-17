@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import styled from 'styled-components';
 
+import { isEnhancedToggleOn, useFeatureSettings } from '@/app/featureSettings';
 import { Button, Field, NumberField, SelectField, Stack, Toggle } from '@/app/ui';
-import { editLabel, type Cell, type TerrainEdit } from '@/scene/terrain';
+import type { Cell, TerrainEdit } from '@/scene/terrain';
 import { addBrushCell, endBrushStroke } from '@/scene/terrainBrush';
 import { useSceneStore } from '@/scene/store';
 import { useUiStore, type TerrainBrush } from '@/scene/uiState';
@@ -24,9 +25,13 @@ import {
   useTerrainRuntime,
 } from '@/scene/terrainRuntime';
 
-import { Note, Pending } from './shared';
+import { EnhancedSwitch, Note, Pending } from './shared';
 import { FeatureSizeButtons, GridHash, RoughnessField } from './terrain/fields';
 import { HeightmapPreview } from './terrain/HeightmapPreview';
+import { LayerStack } from './terrain/LayerStack';
+import { AnalysisGroup } from './terrain/AnalysisGroup';
+import { ErosionGroup } from './terrain/ErosionGroup';
+import { RefineGroup } from './terrain/RefineGroup';
 
 const Row = styled.div`
   display: flex;
@@ -40,15 +45,6 @@ const PreviewSlot = styled.div`
   height: 160px;
   border: 1px solid ${({ theme }) => theme.borderDarkest};
   overflow: hidden;
-`;
-
-const EditList = styled.ol`
-  margin: 0;
-  padding-left: 18px;
-  font-size: 11px;
-  color: ${({ theme }) => theme.canvasText};
-  max-height: 96px;
-  overflow: auto;
 `;
 
 const BRUSH_OPTIONS: { value: TerrainBrush; label: string }[] = [
@@ -72,6 +68,7 @@ const BRUSH_OPTIONS: { value: TerrainBrush; label: string }[] = [
 export function ManipulationScreen() {
   const session = useTerrainRuntime();
   const nonDestructive = useNonDestructiveStretch();
+  const featureSettings = useFeatureSettings();
   const busy = session.status !== 'idle';
   const noGrid = busy || !session.grid;
   const brush = useUiStore((state) => state.brush);
@@ -347,6 +344,14 @@ export function ManipulationScreen() {
           <Toggle checked={autoSize} onChange={setAutoSize} label="Auto size" disabled={busy} />
         </Row>
 
+        <EnhancedSwitch id="refine" label="Refine" />
+        {isEnhancedToggleOn(featureSettings, 'refine') ? <RefineGroup /> : null}
+        <EnhancedSwitch id="erosion" label="Erosion" />
+        {isEnhancedToggleOn(featureSettings, 'erosion') ? <ErosionGroup /> : null}
+        <EnhancedSwitch id="terrainAux" label="Terrain analysis" />
+        {isEnhancedToggleOn(featureSettings, 'terrainAux') ? <AnalysisGroup /> : null}
+        <EnhancedSwitch id="terrainAo" label="Baked terrain AO" />
+
         <Field
           label="Brush"
           inline
@@ -399,6 +404,9 @@ export function ManipulationScreen() {
           </Button>
           <Note data-testid="edit-count">
             {session.edits.length} edit{session.edits.length === 1 ? '' : 's'}
+            {session.edits.some((edit) => edit.disabled)
+              ? ` (${session.edits.filter((edit) => edit.disabled).length} off)`
+              : ''}
           </Note>
         </Row>
 
@@ -406,13 +414,7 @@ export function ManipulationScreen() {
         <Note data-testid="manipulation-message">{session.message}</Note>
         {session.error ? <Note role="alert">{session.error}</Note> : null}
 
-        {session.edits.length > 0 ? (
-          <EditList data-testid="edit-list">
-            {session.edits.map((edit, index) => (
-              <li key={`${index}-${edit.kind}`}>{editLabel(edit)}</li>
-            ))}
-          </EditList>
-        ) : null}
+        {session.edits.length > 0 ? <LayerStack /> : null}
       </Stack>
     </>
   );

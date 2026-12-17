@@ -4,6 +4,8 @@ import styled from 'styled-components';
 import type { KernelState } from '@/app/useKernel';
 import type { ThemeMode } from '@/app/theme';
 import { useColorMaps } from '@/scene/colorMaps';
+import { describeGeo, formatLatLon, latLonAt } from '@/scene/geo';
+import { useSceneStore } from '@/scene/store';
 import { useUiStore } from '@/scene/uiState';
 import type { ViewportSize } from './Viewport';
 
@@ -92,6 +94,15 @@ export interface StatusBarProps {
 export function StatusBar({ message, progress, viewport, kernel, themeMode }: StatusBarProps) {
   const cursor = useUiStore((state) => state.topoCursor);
   const colorMaps = useColorMaps();
+  // Real-world location of an imported DEM (U9): the extent's centre, or the
+  // point under the topo cursor.
+  const geo = useSceneStore((state) => state.document.geo);
+  const gridSize = useSceneStore((state) => state.document.settings.grid_size);
+  const gridSpacing = useSceneStore((state) => state.document.settings.grid_spacing);
+  const cursorGeo =
+    geo && cursor
+      ? latLonAt(geo, { grid_size: gridSize, grid_spacing: gridSpacing }, cursor.x, cursor.y)
+      : null;
   const kernelLabel =
     kernel.status === 'ready'
       ? `kernel ${kernel.version}`
@@ -125,6 +136,19 @@ export function StatusBar({ message, progress, viewport, kernel, themeMode }: St
           ? `X ${Math.round(cursor.x)}  Y ${Math.round(cursor.y)}  Z ${Math.round(cursor.elevation)} m`
           : 'cursor —'}
       </Cursor>
+      {geo ? (
+        <>
+          <Divider aria-hidden />
+          <Cell
+            data-testid="status-geo"
+            title={`Location of the imported DEM: ${describeGeo(geo)}`}
+          >
+            {cursorGeo
+              ? formatLatLon(cursorGeo.lat, cursorGeo.lon)
+              : formatLatLon(geo.lat, geo.lon)}
+          </Cell>
+        </>
+      ) : null}
       <Divider aria-hidden />
       <ThemeCell title={`Theme: ${themeMode}`}>theme {themeMode}</ThemeCell>
       <Divider aria-hidden />

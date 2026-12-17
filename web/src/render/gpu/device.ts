@@ -20,10 +20,81 @@ export interface GpuCapabilities {
   maxRenderbufferSize: number;
   /** `MAX_SAMPLES` (0 when multisampling is unavailable). */
   maxSamples: number;
-  /** `OES_texture_float_linear` / `EXT_color_buffer_float`. */
+  /** `MAX_TEXTURE_IMAGE_UNITS` — the fragment sampler budget (≥ 16 in WebGL2). */
+  maxTextureImageUnits: number;
+  /** `OES_texture_float_linear`: 32-bit float textures can be filtered. */
   floatLinear: boolean;
+  /** `EXT_color_buffer_float`: `RGBA16F` / `RGBA32F` targets are renderable. */
+  colorBufferFloat: boolean;
+  /**
+   * `RGBA16F` targets are renderable: `EXT_color_buffer_float`, or
+   * `EXT_color_buffer_half_float` on its own.
+   */
+  halfFloatRenderable: boolean;
   /** `WEBGL_debug_renderer_info`'s unmasked renderer, when available. */
   renderer: string;
+}
+
+/**
+ * How much GPU work the Enhanced features may spend, derived once from the
+ * capabilities ({@link qualityTierOf}). The tier caps quality only: it is
+ * never stored in, and never changes, the scene document, so the same scene
+ * renders on every device (Classic output ignores it entirely).
+ */
+export type QualityTier = 'low' | 'mid' | 'high';
+
+/** Every tier, lowest first. */
+export const QUALITY_TIERS: readonly QualityTier[] = ['low', 'mid', 'high'];
+
+/** The capabilities {@link qualityTierOf} reads. */
+export type QualityTierInputs = Pick<
+  GpuCapabilities,
+  | 'maxTextureSize'
+  | 'maxTextureImageUnits'
+  | 'halfFloatRenderable'
+  | 'colorBufferFloat'
+  | 'floatLinear'
+>;
+
+/**
+ * The quality tier for a set of capabilities:
+ *
+ * - **high**: `MAX_TEXTURE_SIZE` ≥ 8192, at least 16 fragment texture units,
+ *   renderable 32-bit float targets (`EXT_color_buffer_float`) and filterable
+ *   float textures (`OES_texture_float_linear`);
+ * - **mid**: `MAX_TEXTURE_SIZE` ≥ 4096, at least 16 units and renderable
+ *   half-float targets;
+ * - **low**: anything else (RGBA8-only targets, small textures).
+ *
+ * A pure function of the capability numbers, so it is tested without a GPU.
+ */
+export function qualityTierOf(capabilities: QualityTierInputs): QualityTier {
+  const units = capabilities.maxTextureImageUnits >= 16;
+  if (
+    units &&
+    capabilities.maxTextureSize >= 8192 &&
+    capabilities.colorBufferFloat &&
+    capabilities.floatLinear
+  ) {
+    return 'high';
+  }
+  if (units && capabilities.maxTextureSize >= 4096 && capabilities.halfFloatRenderable) {
+    return 'mid';
+  }
+  return 'low';
+}
+
+/** One value per quality tier (a feature's per-tier setting). */
+export type PerTier<T> = Readonly<Record<QualityTier, T>>;
+
+/**
+ * Pick a feature's value for `tier`, e.g.
+ * `tierValue(device.qualityTier, { low: 2, mid: 3, high: 4 })` for a cascade
+ * count. Every tier must be listed, so adding a feature means deciding all
+ * three values up front.
+ */
+export function tierValue<T>(tier: QualityTier, values: PerTier<T>): T {
+  return values[tier];
 }
 
 export interface GpuDeviceOptions {
@@ -42,6 +113,8 @@ export class GpuDevice {
   readonly canvas: HTMLCanvasElement;
   /** Re-read after a restore (a lost context reports nulls for every limit). */
   capabilities: GpuCapabilities;
+  /** The quality tier the capabilities allow ({@link qualityTierOf}); re-derived on restore. */
+  qualityTier: QualityTier;
   lost = false;
 
   private readonly options: GpuDeviceOptions;
@@ -57,6 +130,7 @@ export class GpuDevice {
     this.gl = gl;
     this.options = options;
     this.capabilities = readCapabilities(gl);
+    this.qualityTier = qualityTierOf(this.capabilities);
 
     // `preventDefault` is what makes the browser fire `webglcontextrestored`.
     this.handleLost = (event) => {
@@ -68,6 +142,7 @@ export class GpuDevice {
     this.handleRestored = () => {
       this.lost = false;
       this.capabilities = readCapabilities(gl);
+      this.qualityTier = qualityTierOf(this.capabilities);
       this.options.onRestored?.();
     };
     canvas.addEventListener('webglcontextlost', this.handleLost);
@@ -113,12 +188,19 @@ export class GpuDevice {
 
 function readCapabilities(gl: WebGL2RenderingContext): GpuCapabilities {
   const debug = gl.getExtension('WEBGL_debug_renderer_info');
+  // Querying enables the extension; nothing renders to a float target unless a
+  // feature asks for one, so enabling it changes no existing output.
+  const colorBufferFloat = Boolean(gl.getExtension('EXT_color_buffer_float'));
   return {
     maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number,
     maxArrayTextureLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) as number,
     maxRenderbufferSize: gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number,
     maxSamples: (gl.getParameter(gl.MAX_SAMPLES) as number) ?? 0,
+    maxTextureImageUnits: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) as number,
     floatLinear: Boolean(gl.getExtension('OES_texture_float_linear')),
+    colorBufferFloat,
+    halfFloatRenderable:
+      colorBufferFloat || Boolean(gl.getExtension('EXT_color_buffer_half_float')),
     renderer: debug
       ? String(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL))
       : String(gl.getParameter(gl.RENDERER)),

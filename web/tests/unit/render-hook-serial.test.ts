@@ -12,9 +12,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@/scene/terrainRuntime', () => ({ whenTerrainSettled: async () => undefined }));
 vi.mock('@/scene/colorMaps', () => ({ whenColorMapsSettled: async () => undefined }));
 vi.mock('@/scene/waterField', () => ({ whenWaveFieldSettled: async () => undefined }));
+vi.mock('@/scene/oceanField', () => ({ whenOceanFieldSettled: async () => undefined }));
 vi.mock('@/scene/atmosphereAssets', () => ({ whenAtmosphereAssetsSettled: async () => undefined }));
 vi.mock('@/scene/textureAssets', () => ({ whenTextureAssetsSettled: async () => undefined }));
 vi.mock('@/scene/imageAssets', () => ({ whenImageAssetsSettled: async () => undefined }));
+vi.mock('@/scene/terrainAnalysis', () => ({
+  syncTerrainAnalysis: () => undefined,
+  whenTerrainAnalysisSettled: async () => undefined,
+}));
+vi.mock('@/scene/textureRelief', () => ({
+  syncTextureRelief: () => undefined,
+  whenTextureReliefSettled: async () => undefined,
+}));
 
 import {
   acquireFinalRenderSlot,

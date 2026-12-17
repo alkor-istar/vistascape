@@ -18,9 +18,22 @@ import { createDefaultDocument, type SceneDocument } from './document';
 enablePatches();
 
 /** Document areas a cache can be keyed on. */
-export type SceneArea = 'settings' | 'colours' | 'terrain' | 'objects' | 'trees' | 'path';
+export type SceneArea =
+  'settings' | 'colours' | 'terrain' | 'objects' | 'trees' | 'path' | 'editor' | 'animation';
 
-const AREAS: readonly SceneArea[] = ['settings', 'colours', 'terrain', 'objects', 'trees', 'path'];
+const AREAS: readonly SceneArea[] = [
+  'settings',
+  'colours',
+  'terrain',
+  'objects',
+  'trees',
+  'path',
+  'editor',
+  'animation',
+];
+
+/** Optional top-level fields that are editor metadata only (names, views, queue, looks). */
+const EDITOR_HEADS: ReadonlySet<string> = new Set(['materials', 'views', 'looks', 'renderQueue']);
 
 /** Which area a patch belongs to (`textures`/`importV4s` count as terrain/import). */
 export function areaOfPatchPath(path: readonly (string | number)[]): SceneArea {
@@ -29,6 +42,9 @@ export function areaOfPatchPath(path: readonly (string | number)[]): SceneArea {
   // Roads are placement state: a road edit rebuilds the colour map (the slot
   // overlay) and the tree layer, exactly like a house click.
   if (head === 'roads') return 'objects';
+  if (EDITOR_HEADS.has(head)) return 'editor';
+  // Real-world location of an imported DEM: metadata only, no cache keys on it.
+  if (head === 'geo') return 'settings';
   return (AREAS as readonly string[]).includes(head) ? (head as SceneArea) : 'settings';
 }
 
@@ -85,6 +101,12 @@ export interface SceneStoreState {
   update(recipe: (draft: SceneDocument) => void, options?: EditOptions): void;
   undo(): void;
   redo(): void;
+  /**
+   * Undo the newest step **and forget it**: it cannot be redone, and the redo
+   * stack is left as it was. For a step that turned out not to apply, such as
+   * a long terrain edit the user cancelled while it ran.
+   */
+  retract(): void;
   /** Replace the whole document (a file load); clears the history. */
   replaceDocument(document: SceneDocument, fileName?: string | null): void;
   /**
@@ -116,7 +138,16 @@ export function createSceneStore(initial?: SceneDocument) {
     sealed: true,
     loads: 0,
     savedRevision: 0,
-    revisions: { settings: 0, colours: 0, terrain: 0, objects: 0, trees: 0, path: 0 },
+    revisions: {
+      settings: 0,
+      colours: 0,
+      terrain: 0,
+      objects: 0,
+      trees: 0,
+      path: 0,
+      editor: 0,
+      animation: 0,
+    },
     past: [],
     future: [],
 
@@ -187,6 +218,19 @@ export function createSceneStore(initial?: SceneDocument) {
       });
     },
 
+    retract: () => {
+      const state = get();
+      const entry = state.past[state.past.length - 1];
+      if (!entry) return;
+      set({
+        document: applyPatches(state.document, entry.inverse),
+        past: state.past.slice(0, -1),
+        revision: entry.revisionBefore,
+        sealed: true,
+        revisions: bumpRevisions(state.revisions, entry.patches),
+      });
+    },
+
     redo: () => {
       const state = get();
       const entry = state.future[0];
@@ -220,6 +264,8 @@ export function createSceneStore(initial?: SceneDocument) {
           objects: state.revisions.objects + 1,
           trees: state.revisions.trees + 1,
           path: state.revisions.path + 1,
+          editor: state.revisions.editor + 1,
+          animation: state.revisions.animation + 1,
         },
       });
     },

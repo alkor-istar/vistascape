@@ -12,8 +12,8 @@
  *  - **Create river:** a walker raises each visited cell by 1 and moves to the
  *    lowest neighbour (strip-average tie-break), stopping at the grid edge or
  *    at existing water;
- *  - both: the  bank pass and slope-graded water slots, then an
- *    "Accept lake?" / "Accept river?" prompt (No restores the landscape).
+ *  - both: the  bank pass and slope-graded water slots, applied directly (no
+ *    confirmation prompt).
  *
  * The tools run on the grid the user sees — the *sunk* grid, with the sea
  * level applied — exactly like the renderer. VistaScape keeps the sea level
@@ -28,12 +28,6 @@
  * and the sea cells a tool's bank pass raised replay exactly. Changing the sea
  * later still moves the lake with the land (the recorded height is raw, so
  * every cell shifts by the level's change).
- *
- * A lake/river "Accept?" rejection no longer needs an undo: the dialog is
- * answered *before* the result reaches the store, so a rejected tool leaves the
- * document and the history exactly as they were (the renderer snapshots,
- * applies, and restores; the resulting state is the same, without a redo
- * entry).
  */
 import type { TerrainEdit, TerrainGrid, WaterToolGrid } from './terrain';
 import {
@@ -58,23 +52,15 @@ export interface WaterToolResult {
  * dialog); headless callers (tests, scripts) take the defaults: the clicked
  * height and "Yes" to both confirmations.
  *
- * The two sea-level confirmations belong to  (D2 §3.2), which
- * snapshots the colour map, always shows "Erase old Rivers/Lakes/Seas?"
- * ( clears the colour map on Yes), applies the level, then shows
- * "Accept Sea?". Rivers/lakes (/) never show the erase
- * prompt. VistaScape only asks when there is old water to erase; in this model a
- * "No" to either aborts the change, so a rejection never touches the document
- * or the history.
+ * The sea-level path (D2 §3.2) shows "Erase old Rivers/Lakes/Seas?" only when
+ * there is old water to erase; "No" aborts the change, so a rejection never
+ * touches the document or the history. Rivers/lakes never show it.
  */
 export interface WaterToolPrompter {
   /** "Desired lake level:" — null cancels the tool. */
   lakeLevel(defaultLevel: number): Promise<number | null>;
-  /** "Accept lake?" / "Accept river?" — false leaves the landscape untouched. */
-  accept(tool: WaterTool): Promise<boolean>;
   /** "Erase old Rivers/Lakes/Seas?" — false aborts the sea-level change. */
   eraseOld(): Promise<boolean>;
-  /** "Accept Sea?" — false keeps the previous sea level. */
-  acceptSea(): Promise<boolean>;
 }
 
 /** A prompt waiting for the dialog. */
@@ -86,9 +72,7 @@ export type WaterToolPrompt =
       defaultLevel: number;
       resolve: (level: number | null) => void;
     }
-  | { kind: 'accept'; serial: number; tool: WaterTool; resolve: (accepted: boolean) => void }
-  | { kind: 'erase-old'; serial: number; resolve: (erase: boolean) => void }
-  | { kind: 'accept-sea'; serial: number; resolve: (accepted: boolean) => void };
+  | { kind: 'erase-old'; serial: number; resolve: (erase: boolean) => void };
 
 let nextSerial = 1;
 
@@ -177,25 +161,11 @@ const dialogPrompter: WaterToolPrompter = {
           prompt = { kind: 'lake-level', serial: nextSerial++, defaultLevel, resolve };
           emit();
         }),
-  accept: (tool) =>
-    dialogMounted === 0
-      ? Promise.resolve(true)
-      : new Promise((resolve) => {
-          prompt = { kind: 'accept', serial: nextSerial++, tool, resolve };
-          emit();
-        }),
   eraseOld: () =>
     dialogMounted === 0
       ? Promise.resolve(true)
       : new Promise((resolve) => {
           prompt = { kind: 'erase-old', serial: nextSerial++, resolve };
-          emit();
-        }),
-  acceptSea: () =>
-    dialogMounted === 0
-      ? Promise.resolve(true)
-      : new Promise((resolve) => {
-          prompt = { kind: 'accept-sea', serial: nextSerial++, resolve };
           emit();
         }),
 };
@@ -214,9 +184,8 @@ export function waterToolPrompter(override?: WaterToolPrompter): WaterToolPrompt
 }
 
 /**
- * The prompts a caller with no user takes: the clicked height, "Yes" to
- * "Accept lake/river?" and "Accept Sea?", and "Yes" to "Erase old
- * Rivers/Lakes/Seas?". The `.SCR` hooks pass this so a mounted
+ * The prompts a caller with no user takes: the clicked height and "Yes" to
+ * "Erase old Rivers/Lakes/Seas?". The `.SCR` hooks pass this so a mounted
  * `WaterToolPrompts` dialog cannot block a script (the tool would otherwise
  * wait for a click that never comes). The `SeaLevel` script command also sets
  * `preserveOldWater`, because the renderer's script path calls
@@ -225,9 +194,7 @@ export function waterToolPrompter(override?: WaterToolPrompter): WaterToolPrompt
  */
 export const HEADLESS_WATER_PROMPTER: WaterToolPrompter = {
   lakeLevel: (defaultLevel) => Promise.resolve(defaultLevel),
-  accept: () => Promise.resolve(true),
   eraseOld: () => Promise.resolve(true),
-  acceptSea: () => Promise.resolve(true),
 };
 
 /** Per-call prompt override (a script passes `HEADLESS_WATER_PROMPTER`). */
@@ -370,14 +337,6 @@ export async function makeLakeAt(
     return report({ ok: false, message: 'Create lake: the landscape changed meanwhile.' });
   }
   const cells = countMarked(result.slots);
-  // "Accept lake?" before the store sees the result: a rejection leaves no
-  // document change and no redo entry (the renderer snapshots and restores).
-  if (!(await prompts.accept('lake'))) {
-    return report({ ok: false, message: 'Create lake: not accepted.' });
-  }
-  if (getTerrainRuntime().grid !== grid) {
-    return report({ ok: false, message: 'Create lake: the landscape changed meanwhile.' });
-  }
   commit(grid, result);
   await whenTerrainSettled();
   return report({
@@ -389,7 +348,7 @@ export async function makeLakeAt(
 /** Create river at a grid cell. */
 export async function makeRiverAt(
   cell: [number, number],
-  options: WaterToolRunOptions = {},
+  _options: WaterToolRunOptions = {},
 ): Promise<WaterToolResult> {
   // As in `makeLakeAt`: the recorded heights must come from the applied grid.
   await settleAppliedTerrain();
@@ -414,13 +373,6 @@ export async function makeRiverAt(
     return report({ ok: false, message: 'Create river: the landscape changed meanwhile.' });
   }
   const cells = countMarked(result.slots);
-  const prompts = waterToolPrompter(options.prompter);
-  if (!(await prompts.accept('river'))) {
-    return report({ ok: false, message: 'Create river: not accepted.' });
-  }
-  if (getTerrainRuntime().grid !== grid) {
-    return report({ ok: false, message: 'Create river: the landscape changed meanwhile.' });
-  }
   commit(grid, result);
   await whenTerrainSettled();
   return report({

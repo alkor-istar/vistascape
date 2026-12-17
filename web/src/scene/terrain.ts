@@ -10,6 +10,8 @@
  * map and the tools all read the same landscape.
  */
 
+import { DepositionCache, depositionSourceIndex, type DepositionMap } from './deposition';
+
 /** Grid tiers: working samples per side (docs/architecture.md rule 1). */
 export type GridSize = 'small' | 'large' | 'huge' | 'mega' | 'ohmygod';
 
@@ -142,6 +144,35 @@ export type TerrainEdit =
   | { kind: 'smudge'; cells: readonly Cell[] }
   | { kind: 'verticalScale'; factor: number }
   /**
+   * Refine (Enhanced, `kernel/src/terrain/refine.rs`): smooth ×2 / ×4
+   * subdivision that keeps every coarse height, plus level- and slope-aware
+   * detail on the new samples. A long edit on the kernel's generation lane.
+   * The fractions are `0..1`; `detail` is metres at the coarse spacing and
+   * `spacing` the coarse cell size in metres, captured when the edit is made
+   * so the replay is a pure function of the log. Divides the spacing by
+   * `factor`.
+   */
+  | RefineEdit
+  /**
+   * Thermal (talus) erosion (Enhanced, `kernel/src/terrain/erosion.rs`):
+   * `iterations` relaxation passes that slide material down slopes steeper
+   * than `talusDeg`, `rate` (`0..1`) of the excess per pass. `spacing` is the
+   * cell size in metres, captured when the edit is made so the replay is a
+   * pure function of the log. A long edit on the generation lane; it uses no
+   * seed and does not change the grid size. Hydraulic erosion joins it in the
+   * same module.
+   */
+  | ThermalErosionEdit
+  /**
+   * Hydraulic (droplet) erosion (Enhanced, `kernel/src/terrain/erosion.rs`):
+   * `droplets` per cell walk downhill eroding and depositing sediment. The
+   * droplets' start positions hash the scene seed, so it reads the seed
+   * (`editUsesSeed`). `spacing` is captured like Thermal's. A long edit on the
+   * generation lane; it does not change the grid size. Its deposition map is
+   * a derived side output (`scene/deposition.ts`).
+   */
+  | HydraulicErosionEdit
+  /**
    * The water tools (D7 §6): `carve` sets elevations (`col, row, height`
    * triples, in the *raw* grid's metres, i.e. before the sea level is applied)
    * and `water` marks cells (`col, row` pairs) as water for the colour map,
@@ -150,6 +181,119 @@ export type TerrainEdit =
    */
   | { kind: 'carve'; cells: readonly number[] }
   | { kind: 'water'; cells: readonly number[]; slots?: readonly number[] };
+
+/**
+ * Layer metadata a log entry may carry (the Manipulation screen's layer
+ * stack). It is **not** part of the edit: it never reaches the kernel and never
+ * changes a cache key. A disabled entry is skipped by every consumer of the log
+ * ({@link activeEdits}).
+ */
+export interface TerrainEditMeta {
+  /** Stable identity for the UI (keys, per-field coalescing); not unique-checked. */
+  id?: string;
+  /** The entry is kept in the log but not replayed. */
+  disabled?: true;
+  /** A user name shown instead of the generated label. */
+  label?: string;
+}
+
+/** A stored log entry: an edit plus its optional layer metadata. */
+export type TerrainEntry = TerrainEdit & TerrainEditMeta;
+
+const activeMemo = new WeakMap<readonly TerrainEntry[], readonly TerrainEdit[]>();
+
+/** True when `entry` carries any layer metadata field. */
+function hasMeta(entry: TerrainEntry): boolean {
+  return entry.id !== undefined || entry.disabled !== undefined || entry.label !== undefined;
+}
+
+/**
+ * The edits a replay applies: disabled entries removed and the layer metadata
+ * stripped, so names, ids and disabled-then-enabled round trips can never change
+ * a cache key, the grid spacing or a kernel argument. **Every** consumer of the
+ * log reads it through this function. A log with no metadata is returned as is
+ * (same array), and the result is memoised per input array so identity checks
+ * stay cheap.
+ */
+export function activeEdits(edits: readonly TerrainEntry[]): readonly TerrainEdit[] {
+  if (!edits.some((entry) => hasMeta(entry))) return edits;
+  const cached = activeMemo.get(edits);
+  if (cached) return cached;
+  const out: TerrainEdit[] = [];
+  for (const entry of edits) {
+    if (entry.disabled) continue;
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { id, disabled, label, ...edit } = entry;
+    out.push(edit as TerrainEdit);
+  }
+  activeMemo.set(edits, out);
+  return out;
+}
+
+/**
+ * Map a position in the full log (`StretchParams.afterEdit`: how many stored
+ * entries precede the stretch) into the active log's index space.
+ */
+export function activeIndexOf(edits: readonly TerrainEntry[], position: number): number {
+  let count = 0;
+  const end = Math.min(position, edits.length);
+  for (let index = 0; index < end; index += 1) if (!edits[index]!.disabled) count += 1;
+  return count;
+}
+
+/** The Refine edit's parameters (see the `TerrainEdit` variant). */
+export interface RefineEdit {
+  kind: 'refine';
+  factor: 2 | 4;
+  /** Blend from the linear midpoint (0) to the limited cubic (1). */
+  smoothness: number;
+  /** Peaks and ridges: 0 rounds them into domes, 1 keeps the kink. */
+  peakSharpness: number;
+  /** Detail amplitude in metres at the coarse spacing (0 = none). */
+  detail: number;
+  /** Detail smoothness: 0 adds the same slope per level, 1 halves it per level. */
+  decay: number;
+  /** Steep-face detail damping. */
+  steep: number;
+  /** Ridged detail on convex crests. */
+  ridged: number;
+  /** Coarse cell spacing in metres (captured). */
+  spacing: number;
+}
+
+/** The thermal erosion edit's parameters (see the `TerrainEdit` variant). */
+export interface ThermalErosionEdit {
+  kind: 'thermalErosion';
+  /** Relaxation passes, 1 to 2000. */
+  iterations: number;
+  /** Angle of repose in degrees, 1 to 89. */
+  talusDeg: number;
+  /** Fraction of the excess moved per pass, above 0 and at most 1. */
+  rate: number;
+  /** Cell spacing in metres (captured). */
+  spacing: number;
+}
+
+/** The hydraulic erosion edit's parameters (see the `TerrainEdit` variant). */
+export interface HydraulicErosionEdit {
+  kind: 'hydraulicErosion';
+  /** Droplets per working cell, above 0 and at most 4. */
+  droplets: number;
+  /** How much of its direction a droplet keeps per step, 0 to below 1. */
+  inertia: number;
+  /** Sediment capacity factor, above 0 and at most 64. */
+  capacity: number;
+  /** Erosion rate: the fraction of free capacity picked up per step, above 0 and at most 1. */
+  strength: number;
+  /** Deposition rate: the fraction of excess sediment dropped per step, 0 to 1. */
+  deposition: number;
+  /** Water lost per step, 0 to below 1. */
+  evaporation: number;
+  /** Erosion brush radius in cells, 1 to 8. */
+  radius: number;
+  /** Cell spacing in metres (captured). */
+  spacing: number;
+}
 
 /** A grid as it crosses the worker boundary: `(height+2)·(width+2)` samples. */
 export interface TerrainGrid {
@@ -173,8 +317,24 @@ export interface TerrainKernel {
    * kernel-private grid too (`KernelClient`'s contract): the replay chain moves
    * the grid out and gets the same buffer back, so a long log costs one copy
    * rather than one clone per edit.
+   *
+   * `options` matters for the long-running kinds only (`kernel/editLanes.ts`):
+   * they run on the kernel's generation lane, report progress and stop on
+   * `cancelGeneration(token)`. The short kinds ignore it. `onDeposition`
+   * receives a `hydraulicErosion` edit's deposition map before the call
+   * resolves (`scene/deposition.ts`); a kernel without one simply never calls
+   * it.
    */
-  applyEdit(grid: TerrainGrid, seed: number, edit: TerrainEdit): Promise<TerrainGrid>;
+  applyEdit(
+    grid: TerrainGrid,
+    seed: number,
+    edit: TerrainEdit,
+    options?: {
+      onProgress?: (fraction: number) => void;
+      token?: number;
+      onDeposition?: (deposition: Uint8Array) => void;
+    },
+  ): Promise<TerrainGrid>;
   /**
    * A **kernel-private copy** of `grid` (`KernelClient.privateGrid`) — the way
    * a caller hands a grid to the kernel without a per-call clone. Optional: a
@@ -306,6 +466,12 @@ export function editLabel(edit: TerrainEdit): string {
       return `Smudge (${edit.cells.length} cells)`;
     case 'verticalScale':
       return `Vertical scale ×${edit.factor}`;
+    case 'refine':
+      return `Refine ×${edit.factor} (detail ${edit.detail} m)`;
+    case 'thermalErosion':
+      return `Thermal erosion (${edit.iterations} passes, ${edit.talusDeg}° talus)`;
+    case 'hydraulicErosion':
+      return `Hydraulic erosion (${edit.droplets} droplets per cell)`;
     case 'carve':
       return `Carve (${edit.cells.length / 3} cells)`;
     case 'water':
@@ -338,28 +504,30 @@ export function spacingAfter(spacing: number, edit: TerrainEdit): number {
       return spacing / 2;
     case 'shrink':
       return spacing * 2;
+    case 'refine':
+      return spacing / edit.factor;
     default:
       return spacing;
   }
 }
 
 /** Cell spacing after a whole log, starting from the user's base spacing. */
-export function spacingFor(base: number, edits: readonly TerrainEdit[]): number {
-  return edits.reduce(spacingAfter, base);
+export function spacingFor(base: number, edits: readonly TerrainEntry[]): number {
+  return activeEdits(edits).reduce(spacingAfter, base);
 }
 
 /**
  * The edit log's resize factor (1 by default, halved per Enlarge, doubled per
  * Shrink): `spacingFor` starting from 1, so it applies to each axis alike.
  */
-export function spacingFactor(edits: readonly TerrainEdit[]): number {
+export function spacingFactor(edits: readonly TerrainEntry[]): number {
   return spacingFor(1, edits);
 }
 
 /** The base spacing and the edit log a derived spacing reads (a `SceneDocument` fits). */
 export interface SpacingDocument {
   settings: { grid_spacing: readonly number[] };
-  terrain: { edits: readonly TerrainEdit[] };
+  terrain: { edits: readonly TerrainEntry[] };
 }
 
 /**
@@ -407,6 +575,32 @@ function editKey(edit: TerrainEdit): string {
       return `smudge:${edit.cells.map((cell) => `${cell.col},${cell.row}`).join(';')}`;
     case 'verticalScale':
       return `verticalScale:${edit.factor}`;
+    case 'refine':
+      return [
+        'refine',
+        edit.factor,
+        edit.smoothness,
+        edit.peakSharpness,
+        edit.detail,
+        edit.decay,
+        edit.steep,
+        edit.ridged,
+        edit.spacing,
+      ].join(':');
+    case 'thermalErosion':
+      return ['thermalErosion', edit.iterations, edit.talusDeg, edit.rate, edit.spacing].join(':');
+    case 'hydraulicErosion':
+      return [
+        'hydraulicErosion',
+        edit.droplets,
+        edit.inertia,
+        edit.capacity,
+        edit.strength,
+        edit.deposition,
+        edit.evaporation,
+        edit.radius,
+        edit.spacing,
+      ].join(':');
     case 'carve':
       return `carve:${edit.cells.join(',')}`;
     case 'water':
@@ -441,7 +635,14 @@ export function sourceKey(source: TerrainSource): string {
 
 /** Edits whose result depends on the scene's random seed (`applyEdit`'s `seed`). */
 export function editUsesSeed(edit: TerrainEdit): boolean {
-  return edit.kind === 'fractalize' || edit.kind === 'erode';
+  // Refine hashes the seed into its detail; without detail it ignores it.
+  // Hydraulic erosion hashes it into the droplets' start positions.
+  return (
+    edit.kind === 'fractalize' ||
+    edit.kind === 'erode' ||
+    edit.kind === 'hydraulicErosion' ||
+    (edit.kind === 'refine' && edit.detail > 0)
+  );
 }
 
 /**
@@ -452,9 +653,10 @@ export function editUsesSeed(edit: TerrainEdit): boolean {
  */
 export function terrainStateKey(
   source: TerrainSource,
-  edits: readonly TerrainEdit[],
+  stored: readonly TerrainEntry[],
   seed = 0,
 ): string {
+  const edits = activeEdits(stored);
   const base = `${sourceKey(source)}|${edits.map(editKey).join('|')}`;
   return edits.some(editUsesSeed) ? `${base}#seed:${seed}` : base;
 }
@@ -473,7 +675,7 @@ async function sha256(text: string): Promise<string> {
 /** Cache key for a state: sha256 of its canonical text. */
 export function terrainStateHash(
   source: TerrainSource,
-  edits: readonly TerrainEdit[],
+  edits: readonly TerrainEntry[],
   seed = 0,
 ): Promise<string> {
   return sha256(terrainStateKey(source, edits, seed));
@@ -535,10 +737,16 @@ export class TerrainReplayCache {
   private readonly memoryLimit: number;
   private readonly dbName: string;
   private db: Promise<IDBDatabase | null> | null = null;
+  /**
+   * The hydraulic edits' deposition maps, keyed like the grids (the state
+   * right after the edit): the side output stored next to its grid.
+   */
+  readonly deposition: DepositionCache;
 
   constructor(options: { memoryLimit?: number; dbName?: string } = {}) {
     this.memoryLimit = options.memoryLimit ?? 8;
     this.dbName = options.dbName ?? 'vistascape-terrain';
+    this.deposition = new DepositionCache({ dbName: `${this.dbName}-deposition` });
   }
 
   /** In-memory lookup (synchronous, used by undo). */
@@ -566,6 +774,7 @@ export class TerrainReplayCache {
   /** Drop everything (used when the source changes shape, e.g. a new size). */
   clear(): void {
     this.memory.clear();
+    this.deposition.clear();
   }
 
   private remember(key: string, grid: TerrainGrid): void {
@@ -634,6 +843,12 @@ export interface ReplayResult {
   applied: number;
   /** True when a cached prefix was reused instead of regenerating. */
   fromCache: boolean;
+  /**
+   * The deposition map that describes `grid` (`scene/deposition.ts`): the last
+   * hydraulic edit's, from the cache, or null when the log has none, a later
+   * edit resized the grid, or the map is no longer cached.
+   */
+  deposition: DepositionMap | null;
 }
 
 /** Everything a replay needs besides the source and the log. */
@@ -697,11 +912,12 @@ export function withReplaySlot<T>(run: () => Promise<T>): Promise<T> {
  */
 export function replayTerrain(
   source: TerrainSource,
-  edits: readonly TerrainEdit[],
+  edits: readonly TerrainEntry[],
   context: ReplayContext,
   options: { onProgress?: (fraction: number) => void; token?: number } = {},
 ): Promise<ReplayResult> {
-  return withReplaySlot(() => replay(source, edits, context, options));
+  const active = activeEdits(edits);
+  return withReplaySlot(() => replay(source, active, context, options));
 }
 
 async function replay(
@@ -742,10 +958,48 @@ async function replay(
     // first copy is ever made.
     grid = kernel.privateGrid?.(grid) ?? grid;
   }
+  // The long-running kinds (`kernel/editLanes.ts`) run on the generation lane
+  // under the replay's token and report progress, so `cancelGeneration(token)`
+  // stops them; the short kinds ignore the options.
   for (let index = start; index < edits.length; index += 1) {
-    grid = await kernel.applyEdit(grid, seed, edits[index]!);
+    let deposition: Uint8Array | null = null;
+    grid = await kernel.applyEdit(grid, seed, edits[index]!, {
+      ...options,
+      onDeposition: (map) => {
+        deposition = map;
+      },
+    });
     applied += 1;
     await cache.set(keys[index + 1]!, grid);
+    // A hydraulic edit's side output is stored next to its grid, under the
+    // same state key (`scene/deposition.ts`).
+    if (deposition) {
+      await cache.deposition.set({
+        key: keys[index + 1]!,
+        width: grid.width,
+        height: grid.height,
+        data: deposition,
+      });
+    }
   }
-  return { grid, key: finalKey, applied, fromCache };
+  return {
+    grid,
+    key: finalKey,
+    applied,
+    fromCache,
+    deposition: await depositionFor(edits, keys, grid, cache),
+  };
+}
+
+/** The cached deposition map that describes `grid`, the result of `edits`. */
+async function depositionFor(
+  edits: readonly TerrainEdit[],
+  keys: readonly string[],
+  grid: TerrainGrid,
+  cache: TerrainReplayCache,
+): Promise<DepositionMap | null> {
+  const index = depositionSourceIndex(edits);
+  if (index < 0) return null;
+  const map = await cache.deposition.get(keys[index + 1]!);
+  return map && map.width === grid.width && map.height === grid.height ? map : null;
 }

@@ -74,6 +74,15 @@ fn sane_spacing(value: f64) -> f64 {
     }
 }
 
+/// The smallest suitability the ecological radius uses (radius ≤ 4× the zone's).
+const MIN_RADIUS_SUITABILITY: f64 = 1.0 / 16.0;
+
+/// The ecological thinning draw: a seeded uniform in `[0, 1)` per cell, from a
+/// different stream than [`order_key`] so it is independent of the order.
+fn thinning_draw(row: usize, col: usize, seed: u32) -> f64 {
+    order_key(row, col, seed ^ 0xEC01_0617) as f64 / 4_294_967_296.0
+}
+
 /// The fair candidate order key: a seeded avalanche hash of the cell.
 fn order_key(row: usize, col: usize, seed: u32) -> u32 {
     let mut x =
@@ -203,8 +212,10 @@ pub(super) fn place(
     params: &TreeParams,
     occupied: &[bool],
     codes: &mut [u8],
+    suitability: Option<&[f64]>,
 ) {
     let (rows, cols) = placement_shape(grid);
+    let suitability = suitability.filter(|s| s.len() == rows * cols);
     if rows == 0 || cols == 0 || codes.len() != rows * cols {
         return;
     }
@@ -223,6 +234,7 @@ pub(super) fn place(
         return;
     }
 
+    let seed = placement_seed(grid, color_map, params.random_seed);
     // Every eligible cell, plus the classic pass's expected total.
     let mut candidates: Vec<u32> = Vec::new();
     let mut expected = [0.0f64; 4];
@@ -252,6 +264,17 @@ pub(super) fn place(
             if p <= 0.0 {
                 continue;
             }
+            // Ecological placement: thin the candidates by the suitability (a
+            // seeded per-cell draw, independent of the fair order). A survivor
+            // keeps its full `p`, so the zone's target is `p·Σs` in
+            // expectation: density × the mean suitability. A suitability of
+            // exactly 1 keeps every cell.
+            if let Some(suitability) = suitability {
+                let s = suitability[index];
+                if s < 1.0 && (s.is_nan() || s <= 0.0 || thinning_draw(row, col, seed) >= s) {
+                    continue;
+                }
+            }
             candidates.push(index as u32);
             expected[zone] += p;
         }
@@ -278,7 +301,6 @@ pub(super) fn place(
     }
 
     // Fair order: a seeded hash per cell, ties broken by the cell index.
-    let seed = placement_seed(grid, color_map, params.random_seed);
     candidates.sort_unstable_by_key(|&index| {
         let index = index as usize;
         (order_key(index / cols, index % cols, seed), index as u32)
@@ -294,7 +316,27 @@ pub(super) fn place(
             eff[zone] = eff[zone].max(lattice);
         }
     }
-    let hash_radius = eff.iter().copied().fold(0.0f64, f64::max);
+    let mut hash_radius = eff.iter().copied().fold(0.0f64, f64::max);
+    // Ecological placement: a cell's radius follows its own intensity `p·s`
+    // (so sparse ground is also wider spaced). Suitability below
+    // `MIN_RADIUS_SUITABILITY` is floored there, which bounds the radius at
+    // 4× the zone's and keeps the hash buckets small.
+    let cell_radius = |index: usize, zone: usize| -> f64 {
+        match suitability {
+            Some(suitability) if suitability[index] < 1.0 => {
+                let s = suitability[index].max(MIN_RADIUS_SUITABILITY);
+                let p = probabilities[zone] * s;
+                (POISSON_RADIUS_FACTOR * (dx * dy / p).sqrt()).max(lattice)
+            }
+            _ => eff[zone],
+        }
+    };
+    if suitability.is_some() {
+        for &index in &candidates {
+            let index = index as usize;
+            hash_radius = hash_radius.max(cell_radius(index, zone_of(index)));
+        }
+    }
 
     let mut accepted: Vec<u32> = Vec::with_capacity(target.iter().sum());
     let mut taken = vec![false; rows * cols];
@@ -343,10 +385,11 @@ pub(super) fn place(
         if count[zone] >= target[zone] {
             continue;
         }
-        if hash.conflicts(index / cols, index % cols, eff[zone]) {
+        let radius = cell_radius(index, zone);
+        if hash.conflicts(index / cols, index % cols, radius) {
             continue;
         }
-        hash.insert(index / cols, index % cols, eff[zone]);
+        hash.insert(index / cols, index % cols, radius);
         taken[index] = true;
         count[zone] += 1;
         accepted.push(index as u32);
@@ -901,5 +944,176 @@ mod tests {
                 assert_eq!(codes.len(), rows * cols);
             }
         }
+    }
+
+    // --- ecological placement (ECOLOGICAL_TREES) -----------------------------
+
+    /// A mixed-zone, rolling test landscape with a user tree and a house.
+    fn ecology_fixture() -> (Grid, Vec<u8>) {
+        let (w, h) = (40usize, 36usize);
+        let mut grid = Grid::new(w, h);
+        for row in 0..h + 2 {
+            for col in 0..w + 2 {
+                let x = col as f64 / 6.0;
+                let y = row as f64 / 5.0;
+                let z = 40.0 * (x.sin() * y.cos()) + 2.0 * row as f64;
+                grid.set(row, col, z.round() as i16);
+            }
+        }
+        let mut color = flat(UNDER_BASE, w, h);
+        for (index, slot) in color.iter_mut().enumerate() {
+            *slot = UNDER_BASE + ((index / 7) % 4) as u8;
+            if index % 37 == 0 {
+                *slot = 0x10; // a non-forest slot
+            }
+        }
+        (grid, color)
+    }
+
+    #[test]
+    fn suitability_one_everywhere_reproduces_the_poisson_result_exactly() {
+        let (grid, color) = ecology_fixture();
+        for seed in [0, 42, -7] {
+            for density in [10, 50, 128, 256] {
+                let params = TreeParams {
+                    poisson: true,
+                    user_trees: vec![[3, 4, USER_TREE_BASE as i32 + 1]],
+                    house_cells: vec![[9, 9]],
+                    ..params(seed, density)
+                };
+                let (rows, cols) = placement_shape(&grid);
+                let mut reference = vec![0u8; rows * cols];
+                let occupied = apply_user_trees(&mut reference, rows, cols, &params);
+                let mut ones = reference.clone();
+                place(&grid, &color, &params, &occupied, &mut reference, None);
+                let suitability = vec![1.0f64; rows * cols];
+                place(
+                    &grid,
+                    &color,
+                    &params,
+                    &occupied,
+                    &mut ones,
+                    Some(&suitability),
+                );
+                assert_eq!(ones, reference, "seed {seed}, density {density}");
+                // And the public path with the flag off is the same Poisson set.
+                assert_eq!(placement(&grid, &color, &params), reference);
+            }
+        }
+    }
+
+    #[test]
+    fn ecology_flag_off_leaves_the_poisson_pass_unchanged() {
+        let (grid, color) = ecology_fixture();
+        let base = TreeParams {
+            poisson: true,
+            ..params(5, 80)
+        };
+        let ecology_off = TreeParams {
+            tree_ecology: [1.0, 10.0, -1.0],
+            ..base.clone()
+        };
+        let wet = vec![0u8; grid.data().len()];
+        assert_eq!(
+            crate::trees::placement_with_wetness(&grid, &color, &ecology_off, Some(&wet)),
+            placement(&grid, &color, &base)
+        );
+    }
+
+    #[test]
+    fn zero_wetness_on_a_dry_ridge_lowers_the_count() {
+        // A ridge along x = mid: everything is forest and gently sloped.
+        let (w, h) = (48usize, 40usize);
+        let mut grid = Grid::new(w, h);
+        for row in 0..h + 2 {
+            for col in 0..w + 2 {
+                let d = (col as i32 - (w / 2) as i32).abs();
+                grid.set(row, col, (200 - 6 * d) as i16);
+            }
+        }
+        let color = flat(UNDER_BASE, w, h);
+        let params = TreeParams {
+            poisson: true,
+            ecology: true,
+            tree_ecology: [0.8, 90.0, 0.0],
+            ..params(11, 100)
+        };
+        let count = |wetness: &[u8]| {
+            auto_cells(
+                &crate::trees::placement_with_wetness(&grid, &color, &params, Some(wetness)),
+                w + 1,
+            )
+            .len()
+        };
+        let wet = vec![140u8; grid.data().len()]; // twi 15.5: saturated
+        let dry = vec![0u8; grid.data().len()]; // twi −2: bone dry
+        let wet_count = count(&wet);
+        let dry_count = count(&dry);
+        assert!(wet_count > 0);
+        assert!(
+            (dry_count as f64) < 0.5 * wet_count as f64,
+            "dry {dry_count} vs wet {wet_count}"
+        );
+    }
+
+    #[test]
+    fn ecological_count_follows_density_times_mean_suitability() {
+        let (w, h) = (60usize, 60usize);
+        let grid = Grid::new(w, h);
+        let color = flat(UNDER_BASE, w, h);
+        let p = params(3, 64);
+        let (rows, cols) = placement_shape(&grid);
+        // Half the map at suitability 0.25, half at 1.
+        let suitability: Vec<f64> = (0..rows * cols)
+            .map(|i| if (i % cols) < w / 2 { 0.25 } else { 1.0 })
+            .collect();
+        let params = TreeParams { poisson: true, ..p };
+        let mut codes = vec![0u8; rows * cols];
+        let occupied = apply_user_trees(&mut codes, rows, cols, &params);
+        place(
+            &grid,
+            &color,
+            &params,
+            &occupied,
+            &mut codes,
+            Some(&suitability),
+        );
+        let cells = auto_cells(&codes, cols);
+        let left = cells.iter().filter(|(_, c)| *c < w / 2).count() as f64;
+        let right = cells.iter().filter(|(_, c)| *c >= w / 2).count() as f64;
+        // Expected: 0.25·(64/256)·1800 ≈ 112 on the left, 450 on the right.
+        assert!(left > 60.0 && left < 170.0, "left {left} right {right}");
+        assert!(right > 380.0 && right < 520.0, "left {left} right {right}");
+    }
+
+    #[test]
+    fn ecological_placement_is_deterministic_and_seeded() {
+        let (grid, color) = ecology_fixture();
+        let params = TreeParams {
+            poisson: true,
+            ecology: true,
+            ..params(9, 120)
+        };
+        let wetness: Vec<u8> = (0..grid.data().len())
+            .map(|i| (i * 7 % 120) as u8)
+            .collect();
+        let a = crate::trees::placement_with_wetness(&grid, &color, &params, Some(&wetness));
+        let b = crate::trees::placement_with_wetness(&grid, &color, &params, Some(&wetness));
+        assert_eq!(a, b);
+        let other = TreeParams {
+            random_seed: 10,
+            ..params.clone()
+        };
+        assert_ne!(
+            a,
+            crate::trees::placement_with_wetness(&grid, &color, &other, Some(&wetness))
+        );
+        // Stale-length wetness is ignored (moisture term 1), not a trap.
+        let short = vec![0u8; 3];
+        let without = crate::trees::placement_with_wetness(&grid, &color, &params, None);
+        assert_eq!(
+            crate::trees::placement_with_wetness(&grid, &color, &params, Some(&short)),
+            without
+        );
     }
 }

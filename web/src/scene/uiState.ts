@@ -97,7 +97,16 @@ export type TerrainBrush = 'none' | 'raise' | 'lower' | 'smudge';
 /** An RGB triple, kept local so this module is free of the screens layer. */
 export type UiRgb = [number, number, number];
 
+/**
+ * What a left-drag on the 3D preview does when no placement mode is armed
+ * (U4): `orbit` circles the target, `fly` leaves the left button idle (WASD and
+ * right-drag look still work) and `sun` drags the sun. Transient UI state.
+ */
+export type ViewportTool = 'orbit' | 'fly' | 'sun';
+
 export interface UiState {
+  viewportTool: ViewportTool;
+  setViewportTool: (tool: ViewportTool) => void;
   placement: PlacementMode;
   /** Arm/disarm a placement mode (arming one disarms the other). */
   togglePlacement: (mode: Exclude<PlacementMode, 'none'>) => void;
@@ -138,6 +147,9 @@ export interface UiState {
   /** The scrubbed animation frame (`0` = the first expanded point), or none. */
   pathFrame: number | null;
   setPathFrame: (frame: number | null) => void;
+  /** The keyframe timeline is open: animatable fields show their key button (U8). */
+  trackEditorOpen: boolean;
+  setTrackEditorOpen: (open: boolean) => void;
   /**
    * A screen's link to another tab (the Animation screen's "add nodes on the
    * Path screen"). The shell switches to it and clears the request; a string
@@ -183,6 +195,8 @@ export interface UiState {
 }
 
 export const useUiStore = create<UiState>()((set, get) => ({
+  viewportTool: 'orbit',
+  setViewportTool: (tool) => set({ viewportTool: tool }),
   placement: 'none',
   togglePlacement: (mode) => {
     const placement = get().placement === mode ? 'none' : mode;
@@ -225,6 +239,8 @@ export const useUiStore = create<UiState>()((set, get) => ({
   setSelectedPathNode: (selectedPathNode) => set({ selectedPathNode }),
   pathFrame: null,
   setPathFrame: (pathFrame) => set({ pathFrame }),
+  trackEditorOpen: false,
+  setTrackEditorOpen: (trackEditorOpen) => set({ trackEditorOpen }),
   requestedScreen: null,
   requestScreen: (requestedScreen) => set({ requestedScreen }),
   starsMoonSkyHaze: null,

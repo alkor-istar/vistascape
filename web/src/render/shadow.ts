@@ -29,6 +29,7 @@ import {
   type Mat4,
   type Vec3,
 } from './camera';
+import { tierValue, type QualityTier } from './gpu/device';
 
 /** The preview's shadow-map edge, in texels. */
 export const SHADOW_MAP_PREVIEW = 1024;
@@ -420,5 +421,347 @@ export class ShadowMap {
     gl.deleteTexture(this.texture);
     this.framebuffer = null;
     this.size = 0;
+  }
+}
+
+// --- Cascaded shadow maps (Enhanced `cascadedShadows`) ----------------------
+
+/**
+ * The sun's angular radius, in radians (0.27°): the PCSS penumbra of a
+ * blocker `gap` metres above its receiver is `gap · tan(radius · softness)`.
+ */
+export const SUN_ANGULAR_RADIUS_RAD = (0.27 * Math.PI) / 180;
+/** The practical split scheme's log/uniform blend (λ). */
+export const CASCADE_SPLIT_LAMBDA = 0.7;
+/** The first cascade's near distance, in metres. */
+export const CASCADE_NEAR = 2;
+/** The cascades' far distance when the scene sets no RenderRange. */
+export const DEFAULT_CASCADE_DISTANCE = 3000;
+/** The largest RenderRange the cascades follow; past it the horizon map shadows. */
+export const MAX_CASCADE_DISTANCE = 8000;
+/** The most cascades any tier draws (the shader's uniform arrays). */
+export const MAX_CASCADES = 4;
+/** Cascades that draw tree casters (the far ones skip them: tiny, many draws). */
+export const CASCADE_TREE_CASTERS = 2;
+/**
+ * The uv band at a cascade's edge over which it blends into the next one
+ * (or, for the last, fades out to the far-field shadow).
+ */
+export const CASCADE_BLEND_BAND = 0.05;
+
+/** One quality tier's cascade layout (count × edge). */
+export interface CascadeLayout {
+  count: number;
+  size: number;
+}
+
+/**
+ * The cascade layout per tier and target (plan section 5c): low 2 × 1024,
+ * mid 3 × 2048, high 4 × 2048 in the preview; a final render draws 4096²
+ * cascades, still two (of 2048²) on the low tier. The edge is capped at the
+ * device's `MAX_TEXTURE_SIZE`.
+ */
+export const CASCADE_LAYOUTS: Readonly<
+  Record<'preview' | 'final', Readonly<Record<QualityTier, CascadeLayout>>>
+> = Object.freeze({
+  preview: Object.freeze({
+    low: { count: 2, size: 1024 },
+    mid: { count: 3, size: 2048 },
+    high: { count: 4, size: 2048 },
+  }),
+  final: Object.freeze({
+    low: { count: 2, size: 2048 },
+    mid: { count: 3, size: 4096 },
+    high: { count: 4, size: 4096 },
+  }),
+});
+
+/** The cascade layout for a tier and target (`tierValue`), capped at `maxTextureSize`. */
+export function cascadeLayout(
+  tier: QualityTier,
+  target: 'preview' | 'final',
+  maxTextureSize = Number.POSITIVE_INFINITY,
+): CascadeLayout {
+  const layout = tierValue(tier, CASCADE_LAYOUTS[target]);
+  const cap = maxTextureSize > 0 && Number.isFinite(maxTextureSize) ? maxTextureSize : layout.size;
+  return { count: layout.count, size: Math.min(layout.size, cap) };
+}
+
+/**
+ * The practical split scheme: split `i` of `count` is
+ * `λ · near · (far/near)^(i/count) + (1 − λ) · (near + (far − near) · i/count)`.
+ * Returns `count + 1` distances, `near` first and `far` last, strictly
+ * increasing for `0 < near < far`.
+ */
+export function cascadeSplits(
+  near: number,
+  far: number,
+  count: number,
+  lambda = CASCADE_SPLIT_LAMBDA,
+): number[] {
+  const n = Math.max(1, Math.floor(count));
+  const lo = Math.max(1e-3, near);
+  const hi = Math.max(lo * (1 + 1e-6), far);
+  const out: number[] = [lo];
+  for (let i = 1; i < n; i += 1) {
+    const t = i / n;
+    const log = lo * (hi / lo) ** t;
+    const uniform = lo + (hi - lo) * t;
+    out.push(lambda * log + (1 - lambda) * uniform);
+  }
+  out.push(hi);
+  return out;
+}
+
+/** A sphere around one view-frustum slice. */
+export interface SliceSphere {
+  centre: Vec3;
+  radius: number;
+}
+
+/**
+ * The bounding sphere of the camera frustum slice `[near, far]` (view-space
+ * depth). The renderer's frustum is the square pyramid `|vx|, |vy| < vz / F`
+ * (`projectionMatrix`), so the slice is two squares of half-side `d / F`.
+ * The centre lies on the view axis; the radius depends only on the slice and
+ * the lens, never on the camera's orientation, so a cascade's texel size
+ * does not change while the camera turns.
+ */
+export function frustumSliceSphere(
+  camera: Vec3,
+  forward: Vec3,
+  factor: number,
+  near: number,
+  far: number,
+): SliceSphere {
+  const t = 1 / Math.max(factor, 1e-6);
+  // Squared distances of the squares' corners from the axis: 2 (d·t)².
+  const rn2 = 2 * (near * t) ** 2;
+  const rf2 = 2 * (far * t) ** 2;
+  // The axis point equidistant from both squares' corners, clamped into the
+  // slice (a wide lens puts it past the far plane).
+  let z = (far * far + rf2 - near * near - rn2) / (2 * Math.max(far - near, 1e-9));
+  z = Math.min(Math.max(z, near), far);
+  const radius = Math.sqrt(Math.max((z - near) ** 2 + rn2, (far - z) ** 2 + rf2));
+  return {
+    centre: [camera[0] + forward[0] * z, camera[1] + forward[1] * z, camera[2] + forward[2] * z],
+    radius,
+  };
+}
+
+/** One fitted cascade. */
+export interface ShadowCascade extends ShadowCamera {
+  /** The view-space slice `[near, far]` it covers. */
+  split: [number, number];
+}
+
+/** What `fitShadowCascades` needs. */
+export interface CascadeFitOptions {
+  /** Unit vector toward the (shadow-map) sun. */
+  sunDir: Vec3;
+  camera: Vec3;
+  /** The camera's forward axis (unit). */
+  forward: Vec3;
+  /** The lens factor (`projectionMatrix`'s F). */
+  factor: number;
+  /** The whole terrain's box (`terrainShadowBounds`). */
+  terrainBounds: ShadowBounds;
+  count: number;
+  resolution: number;
+  /** The last cascade's far distance, in metres. */
+  distance: number;
+  near?: number;
+  lambda?: number;
+}
+
+/**
+ * Fit the cascades: practical splits along the view axis, then, per slice,
+ * the terrain box clipped to a square around the slice's bounding sphere
+ * (`clipShadowBounds`) and the stable, texel-snapped light camera of that
+ * region (`fitShadowCamera`). Every cascade shares the light basis. Returns
+ * null when the sun cannot cast (`lightBasis`) or a cascade fails to fit.
+ */
+export function fitShadowCascades(options: CascadeFitOptions): ShadowCascade[] | null {
+  const count = Math.min(MAX_CASCADES, Math.max(1, Math.floor(options.count)));
+  const splits = cascadeSplits(
+    options.near ?? CASCADE_NEAR,
+    options.distance,
+    count,
+    options.lambda ?? CASCADE_SPLIT_LAMBDA,
+  );
+  const out: ShadowCascade[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const near = splits[i]!;
+    const far = splits[i + 1]!;
+    const sphere = frustumSliceSphere(options.camera, options.forward, options.factor, near, far);
+    // Snap the region's focus to a world grid of about one texel, so a
+    // sub-texel camera move leaves the region, and with it the whole fit
+    // (depth range included), bit-identical; `fitShadowCamera` then snaps the
+    // light-space centre to whole texels.
+    const step = (2 * quantiseHalfSize(sphere.radius)) / Math.max(1, options.resolution);
+    const region = clipShadowBounds(
+      options.terrainBounds,
+      [Math.round(sphere.centre[0] / step) * step, Math.round(sphere.centre[1] / step) * step],
+      sphere.radius,
+    );
+    const fitted = fitShadowCamera({
+      sunDir: options.sunDir,
+      bounds: region,
+      resolution: options.resolution,
+      terrainBounds: options.terrainBounds,
+    });
+    if (!fitted) return null;
+    out.push({ ...fitted, split: [near, far] });
+  }
+  return out;
+}
+
+/** A world point's uv distance to the edge of a light camera's square (≤ 0 outside). */
+export function cascadeEdge(viewProj: Mat4, world: Vec3): number {
+  const m = viewProj;
+  const x = m[0]! * world[0] + m[4]! * world[1] + m[8]! * world[2] + m[12]!;
+  const y = m[1]! * world[0] + m[5]! * world[1] + m[9]! * world[2] + m[13]!;
+  return Math.min(0.5 - Math.abs(x * 0.5), 0.5 - Math.abs(y * 0.5));
+}
+
+/**
+ * The cascade a world point samples, as the shader picks it: the first whose
+ * light square contains the point, and the weight of the *next* cascade,
+ * which rises from 0 to 1 across the last `band` of the chosen one's uv edge
+ * (0 when there is no next cascade containing the point: the shadow then
+ * fades out instead). Null outside every cascade.
+ */
+export function selectCascade(
+  cascades: readonly { viewProj: Mat4 }[],
+  world: Vec3,
+  band = CASCADE_BLEND_BAND,
+): { index: number; blend: number } | null {
+  for (let i = 0; i < cascades.length; i += 1) {
+    const edge = cascadeEdge(cascades[i]!.viewProj, world);
+    if (!(edge > 0)) continue;
+    if (edge >= band) return { index: i, blend: 0 };
+    const next = cascades[i + 1];
+    const inNext = next !== undefined && cascadeEdge(next.viewProj, world) > 0;
+    return { index: i, blend: inNext ? 1 - edge / band : 0 };
+  }
+  return null;
+}
+
+/**
+ * The PCSS penumbra width, in metres, for a blocker `gap` metres above the
+ * receiver along the light: `gap · tan(sun radius · softness)` (plan 5c).
+ */
+export function penumbraWidth(gap: number, softness: number): number {
+  if (!(gap > 0) || !(softness > 0)) return 0;
+  return gap * Math.tan(SUN_ANGULAR_RADIUS_RAD * softness);
+}
+
+/**
+ * The CPU mirror of the terrain's far-field sun shadow
+ * (`HORIZON_SHADOW_GLSL`): `sines[k]` is the baked horizon sine towards
+ * direction `k` (CCW from east, `HORIZON_DIRECTIONS`); the sun's azimuth
+ * interpolates between the two nearest directions, and the sun is visible
+ * through a smooth step of half-width `width` (sine units) around that
+ * horizon. 1 for a sun straight up or a width of 0 (no bake bound).
+ */
+export function horizonSunVisibility(sines: ArrayLike<number>, sun: Vec3, width: number): number {
+  const length = Math.hypot(sun[0], sun[1], sun[2]);
+  if (!(width > 0) || !(length > 0) || Math.hypot(sun[0], sun[1]) < 1e-5 * length) return 1;
+  let k = Math.atan2(sun[1], sun[0]) * (4 / Math.PI);
+  if (k < 0) k += 8;
+  const k0 = Math.floor(k) & 7;
+  const k1 = (k0 + 1) & 7;
+  const t = k - Math.floor(k);
+  const h = sines[k0]! + (sines[k1]! - sines[k0]!) * t;
+  const x = Math.min(Math.max((sun[2] / length - (h - width)) / (2 * width), 0), 1);
+  return x * x * (3 - 2 * x);
+}
+
+/**
+ * The cascades' depth target: one `DEPTH_COMPONENT24` `TEXTURE_2D_ARRAY`
+ * with a layer per cascade, sampled with `NEAREST` and no comparison mode so
+ * the PCSS blocker search can read raw depths (`sampler2DArray`). It is bound
+ * on the single map's unit, so the cascades cost no extra texture unit.
+ */
+export class CascadedShadowMap {
+  readonly texture: WebGLTexture;
+  size = 0;
+  layers = 0;
+  private framebuffer: WebGLFramebuffer | null = null;
+  private readonly gl: WebGL2RenderingContext;
+
+  constructor(gl: WebGL2RenderingContext) {
+    this.gl = gl;
+    const texture = gl.createTexture();
+    if (!texture) throw new Error('cannot create the cascade texture');
+    this.texture = texture;
+  }
+
+  /** Allocate (or resize) the array and its framebuffer; false when refused. */
+  ensure(size: number, layers: number): boolean {
+    const edge = Math.max(1, Math.round(size));
+    const count = Math.max(1, Math.round(layers));
+    if (this.size === edge && this.layers === count && this.framebuffer) return true;
+    const gl = this.gl;
+    try {
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texture);
+      gl.texImage3D(
+        gl.TEXTURE_2D_ARRAY,
+        0,
+        gl.DEPTH_COMPONENT24,
+        edge,
+        edge,
+        count,
+        0,
+        gl.DEPTH_COMPONENT,
+        gl.UNSIGNED_INT,
+        null,
+      );
+      // Raw depth reads: a depth texture filters only with a comparison mode.
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_COMPARE_MODE, gl.NONE);
+      const framebuffer = this.framebuffer ?? gl.createFramebuffer();
+      if (!framebuffer) return false;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, this.texture, 0, 0);
+      gl.drawBuffers([gl.NONE]);
+      gl.readBuffer(gl.NONE);
+      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+      if (status !== gl.FRAMEBUFFER_COMPLETE) return false;
+      this.framebuffer = framebuffer;
+      this.size = edge;
+      this.layers = count;
+      return true;
+    } catch {
+      this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
+      return false;
+    }
+  }
+
+  /** Bind layer `layer` as the depth target, with the square viewport. */
+  begin(layer: number): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, this.texture, 0, layer);
+    gl.viewport(0, 0, this.size, this.size);
+  }
+
+  /** Return to the default framebuffer (the caller restores its own viewport). */
+  end(): void {
+    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
+  }
+
+  dispose(): void {
+    const gl = this.gl;
+    if (this.framebuffer) gl.deleteFramebuffer(this.framebuffer);
+    gl.deleteTexture(this.texture);
+    this.framebuffer = null;
+    this.size = 0;
+    this.layers = 0;
   }
 }

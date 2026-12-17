@@ -16,15 +16,20 @@ import type {
   ExpandPathRequest,
   ExportOptions,
   GridReply,
+  EditRunOptions,
   KernelRunOptions,
   KernelWorkerApi,
   ParsedHeightGrid,
   TextureMipChain,
   TextureTableEntry,
+  TerrainAnalysisParams,
 } from './worker';
+
+import { runsOnGenerationLane } from './editLanes';
 
 export type {
   DecodedTextureImage,
+  TerrainAnalysisParams,
   ExpandPathRequest,
   ParsedHeightGrid,
   PathNode,
@@ -108,8 +113,25 @@ export interface KernelClient {
    * Call it when a grid is handed to the renderer/document.
    */
   shareGrid(grid: TerrainGrid): void;
-  /** Apply one edit-log entry. The input grid is left intact. */
-  applyEdit(grid: TerrainGrid, seed: number, edit: TerrainEdit): Promise<TerrainGrid>;
+  /**
+   * Apply one edit-log entry. The input grid is left intact.
+   *
+   * A long-running kind (`GENERATION_LANE_EDIT_KINDS`, `./editLanes`) runs on
+   * the generation lane: `options.onProgress` receives 0..1 fractions and
+   * `cancelGeneration(options.token)` rejects the call with `cancelled`
+   * (`isCancelledError`). Its input is always cloned, never moved, so a call
+   * re-issued after another token's cancel still has it. Every other kind runs
+   * on the main lane as before and ignores `options`.
+   *
+   * `options.onDeposition` receives a `hydraulicErosion` edit's deposition
+   * map (`EditRunOptions`) just before the call resolves.
+   */
+  applyEdit(
+    grid: TerrainGrid,
+    seed: number,
+    edit: TerrainEdit,
+    options?: EditRunOptions,
+  ): Promise<TerrainGrid>;
   /**
    * Expand the camera path into 12 interleaved floats per frame:
    * `x, y, z, bank, heading, pitch, targetX, targetY, targetZ, hasTarget,
@@ -150,7 +172,8 @@ export interface KernelClient {
    * (and the water/road `overlay`) the kernel places from the pre-cliff colour
    * map it builds itself; without, it reads `colorMap` as is. `storedCodes`
    * (a loaded scene's auto-tree codes) is used verbatim instead of planting
-   * (TR12).
+   * (TR12). `wetness` (one byte per buffer sample, the terrain analysis'
+   * wetness channel) feeds the Enhanced ecological placement.
    */
   treePlacement(
     grid: TerrainGrid,
@@ -159,6 +182,7 @@ export interface KernelClient {
     colorParams?: string,
     overlay?: Uint8Array,
     storedCodes?: Uint8Array,
+    wetness?: Uint8Array,
   ): Promise<Uint8Array>;
   /** The per-tree instance records. */
   treeInstances(grid: TerrainGrid, codes: Uint8Array, params: string): Promise<Float32Array>;
@@ -181,6 +205,23 @@ export interface KernelClient {
   ): Promise<Uint8Array>;
   /** A generated cloud density bitmap. */
   cloudPattern(size: number, seed: number): Promise<Uint8Array>;
+  /** The volumetric clouds' tileable 3D noise (`size³` RGBA8, x fastest). */
+  cloudNoise(size: number, seed: number): Promise<Uint8Array>;
+  /**
+   * One FFT ocean tile (Enhanced `fftWaves`): `params` is `[size, tile_m,
+   * wind_speed, fetch_km, direction_deg, amplitude, choppiness, time_s]`.
+   */
+  oceanTile(params: number[], seed: number): Promise<Float32Array>;
+  /**
+   * The physical sky's transmittance (`tw × th`) then multi-scattering
+   * (`ms²`) tables as RGBA binary16 texels (`kernel/src/sky.rs`).
+   */
+  skyLuts(
+    atmosphere: number[],
+    transmittanceWidth: number,
+    transmittanceHeight: number,
+    multiScatterSize: number,
+  ): Promise<Uint16Array>;
   /**
    * The Cloud Texture dialog's *Landscape -> Cloud* conversion:
    * the height grid as a 256 × 256 density bitmap, normalised against the
@@ -209,7 +250,20 @@ export interface KernelClient {
   /** One slot's embedded pixels from a `.V4S` "objects" section. */
   /** One slot's blob from an "objects" section read at file offset `sectionStart`. */
   decodeTextureBlob(data: Uint8Array, slot: number, sectionStart: number): Promise<TextureMipChain>;
-  /** Cancel the generation running under `token`. */
+  /**
+   * The terrain analysis layers for `grid` (`scene/terrainAnalysis.ts`): a
+   * generation-lane job, cancellable with `cancelGeneration(options.token)`.
+   * `water` (the sea's water slots) and `deposition` (the hydraulic map) are
+   * optional, in the grid's buffer layout.
+   */
+  terrainAnalysis(
+    grid: TerrainGrid,
+    params: TerrainAnalysisParams,
+    water: Uint8Array | null,
+    deposition: Uint8Array | null,
+    options?: KernelRunOptions,
+  ): Promise<Uint8Array>;
+  /** Cancel the generation-lane job (a generation or a long edit) running under `token`. */
   cancelGeneration(token: number): Promise<void>;
   /** Parse a `.V4S`/`.SCM`/Vista `.DEM` file into the scene container. */
   parseV4s(data: Uint8Array): Promise<Uint8Array>;
@@ -312,14 +366,15 @@ function createLane(name: string): KernelLane {
  * message would only be read after the generation it should stop has
  * finished. Cancelling therefore terminates a worker.
  *
- * So that a cancel never takes innocent calls down with it, `generate` — the
- * only cancellable call — runs on a worker of its own (the *generation lane*);
- * every other call (atmosphere tables, colour maps, file parsing, …) runs on
- * the main lane, which a cancel never touches. Terminating the generation
- * lane rejects the cancelled call with `cancelled`; any other generation that
- * was queued on the same worker under a different token (a superseded one, or
- * a token-less call) is re-issued transparently on the freshly booted worker —
- * its arguments are structured-cloned, not transferred, so they are intact.
+ * So that a cancel never takes innocent calls down with it, the cancellable
+ * calls — `generate` and the long-running edit kinds (`./editLanes`) — run on
+ * a worker of their own (the *generation lane*); every other call (atmosphere
+ * tables, colour maps, file parsing, short edits, …) runs on the main lane,
+ * which a cancel never touches. Terminating the generation lane rejects the
+ * cancelled call with `cancelled`; any other job that was queued on the same
+ * worker under a different token (a superseded one, or a token-less call) is
+ * re-issued transparently on the freshly booted worker — its arguments are
+ * structured-cloned, not transferred, so they are intact.
  * The kernel is stateless per call, so nothing is lost by a reboot.
  */
 export function createKernelClient(): KernelClient {
@@ -400,6 +455,47 @@ export function createKernelClient(): KernelClient {
     }
   };
 
+  /**
+   * Run one job on the generation lane under `token` (0: not cancellable).
+   * `run` may be called again: when another token's cancel tears the shared
+   * worker down, this job was not cancelled and is re-issued on the new
+   * worker, so `run` must not transfer (move) its arguments.
+   */
+  const runJob = async <T>(
+    token: number,
+    run: (api: Comlink.Remote<KernelWorkerApi>) => Promise<T>,
+  ): Promise<T> => {
+    if (token !== 0) running.add(token);
+    try {
+      for (;;) {
+        try {
+          return await generation.call(run);
+        } catch (error) {
+          // Another token's cancel tore the shared generation worker down:
+          // this call was not cancelled, so run it again on the new worker.
+          const foreign = isCancelledError(error) && (token === 0 || !cancelled.has(token));
+          if (!foreign) throw error;
+        }
+      }
+    } finally {
+      running.delete(token);
+      cancelled.delete(token);
+    }
+  };
+
+  /** Mark an edit's result private when its input was (`owned`, read before the call). */
+  const adoptEditResult = (owned: boolean, result: TerrainGrid): TerrainGrid => {
+    // An edit applied to a private grid returns a private grid: its buffer
+    // is a fresh kernel result nothing else aliases, so the replay chain's
+    // next edit moves it instead of cloning it. `shareGrid` gives the chain's
+    // last result back to the app before anything else can read it.
+    if (owned) {
+      privateGrids.add(result);
+      everPrivate.add(result);
+    }
+    return result;
+  };
+
   return {
     version: () => call((api) => api.version()),
     ping: (data) => call((api) => api.ping(Comlink.transfer(data, [data.buffer as ArrayBuffer]))),
@@ -421,43 +517,55 @@ export function createKernelClient(): KernelClient {
     shareGrid: (grid) => {
       privateGrids.delete(grid);
     },
-    generate: async (source, options) => {
+    generate: (source, options) => {
       const token = options?.token ?? 0;
-      if (token !== 0) running.add(token);
-      try {
-        for (;;) {
-          try {
-            return await generation.call((api) =>
-              api.generate(source, proxyCallback(options?.onProgress), token),
-            );
-          } catch (error) {
-            // Another token's cancel tore the shared generation worker down:
-            // this call was not cancelled, so run it again on the new worker.
-            const foreign = isCancelledError(error) && (token === 0 || !cancelled.has(token));
-            if (!foreign) throw error;
-          }
-        }
-      } finally {
-        running.delete(token);
-        cancelled.delete(token);
-      }
+      return runJob(token, (api) =>
+        api.generate(source, proxyCallback(options?.onProgress), token),
+      );
     },
-    applyEdit: (grid, seed, edit) =>
-      call(async (api) => {
-        const owned = privateGrids.has(grid);
+    terrainAnalysis: (grid, params, water, deposition, options) => {
+      const token = options?.token ?? 0;
+      // Cloned, never moved (`runJob` may re-issue the call); a fresh wrapper
+      // keeps Comlink's transfer cache away from an ever-private grid.
+      const sent: TerrainGrid = { width: grid.width, height: grid.height, data: grid.data };
+      return runJob(token, (api) =>
+        api.terrainAnalysis(
+          sent,
+          params,
+          water,
+          deposition,
+          proxyCallback(options?.onProgress),
+          token,
+        ),
+      );
+    },
+    applyEdit: async (grid, seed, edit, options) => {
+      const owned = privateGrids.has(grid);
+      if (runsOnGenerationLane(edit)) {
+        // A private grid's buffer may be out in a main-lane call: wait for it.
+        await busy.get(grid)?.catch(() => undefined);
+        if (grid.data.byteLength === 0) {
+          throw new Error(
+            'this private grid has no buffer left (an earlier kernel call failed); copy it again with privateGrid()',
+          );
+        }
+        const token = options?.token ?? 0;
+        // Cloned, never moved (`runJob` may re-issue the call). A fresh wrapper
+        // keeps Comlink's transfer cache from moving an ever-private grid.
+        const sent: TerrainGrid = { width: grid.width, height: grid.height, data: grid.data };
+        const reply = await runJob(token, (api) =>
+          api.applyEdit(sent, seed, edit, false, proxyCallback(options?.onProgress), token),
+        );
+        if (reply.deposition) options?.onDeposition?.(reply.deposition);
+        return adoptEditResult(owned, reply.result);
+      }
+      return call(async (api) => {
         const result = await passGrid(grid, (sent, transferInput) =>
           api.applyEdit(sent, seed, edit, transferInput),
         );
-        // An edit applied to a private grid returns a private grid: its buffer
-        // is a fresh kernel result nothing else aliases, so the replay chain's
-        // next edit moves it instead of cloning it. `shareGrid` gives the chain's
-        // last result back to the app before anything else can read it.
-        if (owned) {
-          privateGrids.add(result);
-          everPrivate.add(result);
-        }
-        return result;
-      }),
+        return adoptEditResult(owned, result);
+      });
+    },
     expandPath: (request, token) => call((api) => api.expandPath(request, token)),
     colorMap: (grid, params, overlay) =>
       call((api) =>
@@ -485,7 +593,7 @@ export function createKernelClient(): KernelClient {
           api.shadeMap(sent, params, treeCodes, treeParams, objects, transferInput),
         ),
       ),
-    treePlacement: (grid, colorMap, params, colorParams, overlay, storedCodes) =>
+    treePlacement: (grid, colorMap, params, colorParams, overlay, storedCodes, wetness) =>
       call((api) =>
         passGrid(grid, (sent, transferInput) =>
           api.treePlacement(
@@ -496,6 +604,7 @@ export function createKernelClient(): KernelClient {
             overlay,
             storedCodes,
             transferInput,
+            wetness,
           ),
         ),
       ),
@@ -518,6 +627,9 @@ export function createKernelClient(): KernelClient {
     cloudTable: (coverage, sharpness, edgeBrightness, rgb) =>
       call((api) => api.cloudTable(coverage, sharpness, edgeBrightness, rgb)),
     cloudPattern: (size, seed) => call((api) => api.cloudPattern(size, seed)),
+    cloudNoise: (size, seed) => call((api) => api.cloudNoise(size, seed)),
+    skyLuts: (atmosphere, tw, th, ms) => call((api) => api.skyLuts(atmosphere, tw, th, ms)),
+    oceanTile: (params, seed) => call((api) => api.oceanTile(params, seed)),
     cloudFromLandscape: (grid, minElevation, maxElevation) =>
       call((api) =>
         passGrid(grid, (sent, transferInput) =>

@@ -134,6 +134,15 @@ export interface TreeParams {
    * classic pass byte for byte.
    */
   poisson: boolean;
+  /**
+   * Enhanced ecological placement (`ECOLOGICAL_TREES`): the Poisson pass's
+   * per-cell probability is scaled by the ground's suitability (moisture,
+   * slope, aspect, altitude band; `kernel/src/trees/ecology.rs`). Only read
+   * when `poisson` is on.
+   */
+  ecology: boolean;
+  /** `tree_ecology`: `[moisture weight, max slope°, aspect bias]`. */
+  tree_ecology: [number, number, number];
 }
 
 /**
@@ -217,7 +226,20 @@ export function treeParams(
     user_trees: userTrees(document),
     house_cells: houseBlockCells(document),
     poisson: features.poissonTrees,
+    // Ecology refines the Poisson pass only; without it the flag is inert, so
+    // it is folded to false and stays out of the layer key.
+    ecology: features.poissonTrees && features.ecologicalTrees,
+    tree_ecology: ecologySetting(settings.tree_ecology),
   };
+}
+
+/** `tree_ecology` with non-finite entries replaced by the defaults. */
+function ecologySetting(value: readonly number[] | undefined): [number, number, number] {
+  const fallback = [0.6, 40, 0.2] as const;
+  return [0, 1, 2].map((index) => {
+    const entry = value?.[index];
+    return typeof entry === 'number' && Number.isFinite(entry) ? entry : fallback[index]!;
+  }) as [number, number, number];
 }
 
 /**
@@ -248,6 +270,8 @@ export function treeLayerKey(params: TreeParams, objectsRevision: number): strin
     params.user_trees,
     params.house_cells,
     params.poisson,
+    // Only an input while the ecological pass runs: flag-off keys are as before.
+    ...(params.ecology ? [params.tree_ecology] : []),
     objectsRevision,
   ]);
 }

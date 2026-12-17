@@ -14,7 +14,12 @@ import { z } from 'zod';
 import type { BlobStore } from '@/io/blobStore';
 import { sha256Hex } from '@/io/blobStore';
 
-import { migrateDocument, type SceneDocument } from './document';
+import {
+  READABLE_SCENE_FORMATS,
+  assertReadableSceneFormat,
+  migrateDocument,
+  type SceneDocument,
+} from './document';
 
 export const NATIVE_SCENE_ENTRY = 'scene.json';
 export const NATIVE_BLOB_PREFIX = 'blobs/';
@@ -74,8 +79,27 @@ const pathNodeSchema = z.object({
  * A field that later milestones add is optional here, so an older file still
  * opens (`images`, `roads`).
  */
+const lookPresetSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  description: z.string().optional(),
+  settings: z.record(z.string(), z.unknown()),
+  colours: z
+    .record(
+      z.string(),
+      z.object({
+        rgb: z.tuple([z.number(), z.number(), z.number()]).optional(),
+        attributes: z.record(z.string(), z.number()).optional(),
+      }),
+    )
+    .optional(),
+  tracks: z.array(z.unknown()).optional(),
+});
+
 export const sceneDocumentSchema = z.object({
-  format: z.literal('vistascape/1'),
+  // Checked first by `documentFromNative` (`assertReadableSceneFormat`), so a
+  // newer file is reported as such rather than as a schema mismatch.
+  format: z.enum(READABLE_SCENE_FORMATS),
   settings: z.record(z.string(), settingValueSchema),
   colours: z.object({ slots: z.array(colourSlotSchema) }),
   // The terrain block is validated loosely on purpose: `migrateDocument` fills
@@ -122,6 +146,18 @@ export const sceneDocumentSchema = z.object({
       }),
     )
     .optional(),
+  // The real-world location of an imported DEM (U9). Optional: absent for
+  // every scene that was not imported from a georeferenced raster.
+  geo: z
+    .object({
+      lat: z.number(),
+      lon: z.number(),
+      crs: z.string(),
+      cellMetres: z.tuple([z.number(), z.number()]),
+      northUp: z.boolean(),
+      source: z.string(),
+    })
+    .optional(),
   trees: z.object({ zoneLists: z.array(z.number()) }),
   path: z.object({
     settingsWords: z.array(z.number()),
@@ -153,6 +189,89 @@ export const sceneDocumentSchema = z.object({
     })
     .optional(),
   importV4s: z.unknown().nullable(),
+  // Optional editor extensions (usability plan). `z.object` strips unknown
+  // keys, so each field needs its entry here to survive a round trip.
+  materials: z
+    .object({
+      names: z.record(z.string(), z.string()).optional(),
+      groups: z
+        .array(z.object({ id: z.string(), name: z.string(), slots: z.array(z.number()) }))
+        .optional(),
+      locked: z.array(z.number()).optional(),
+      palettes: z
+        .array(
+          z.object({
+            id: z.string(),
+            name: z.string(),
+            colours: z.array(z.tuple([z.number(), z.number(), z.number()])),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+  views: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        camera_position: z.tuple([z.number(), z.number(), z.number()]),
+        target_position: z.tuple([z.number(), z.number(), z.number()]),
+        bank: z.number(),
+        focal_length: z.number(),
+      }),
+    )
+    .optional(),
+  looks: z
+    .object({
+      presets: z.array(lookPresetSchema).optional(),
+      active: z.string().optional(),
+    })
+    .passthrough()
+    .optional(),
+  renderQueue: z
+    .array(
+      z.object({
+        id: z.string(),
+        view: z.string(),
+        look: z.string().optional(),
+        size: z.tuple([z.number(), z.number()]),
+        supersample: z.number(),
+        mode: z.enum(['classic', 'enhanced']),
+        format: z.enum(['png', 'jpeg']),
+        name: z.string(),
+      }),
+    )
+    .optional(),
+  animation: z
+    .object({
+      tracks: z.array(
+        z.object({
+          id: z.string(),
+          target: z.discriminatedUnion('kind', [
+            z.object({
+              kind: z.literal('setting'),
+              id: z.string(),
+              index: z.number().int().nonnegative().optional(),
+            }),
+            z.object({
+              kind: z.literal('colour'),
+              slot: z.number().int().min(0).max(255),
+              channel: z.string(),
+            }),
+          ]),
+          keys: z.array(
+            z.object({
+              frame: z.number(),
+              value: z.union([z.number(), z.array(z.number())]),
+              ease: z.enum(['linear', 'smooth', 'step']),
+            }),
+          ),
+          enabled: z.boolean(),
+        }),
+      ),
+    })
+    .passthrough()
+    .optional(),
 });
 
 /** Serialise a document and its blobs to `.vscape` bytes. */
@@ -189,6 +308,9 @@ export async function documentFromNative(
     await blobs.put(data);
   }
   const raw: unknown = JSON.parse(strFromU8(sceneEntry));
+  if (typeof raw === 'object' && raw !== null) {
+    assertReadableSceneFormat((raw as { format?: unknown }).format);
+  }
   const parsed = sceneDocumentSchema.safeParse(raw);
   if (!parsed.success) {
     throw new Error(`invalid scene.json: ${parsed.error.issues[0]?.message ?? 'unknown error'}`);

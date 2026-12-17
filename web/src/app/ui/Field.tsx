@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import styled from 'styled-components';
 
+import { KeyButton, type KeyableTarget } from './KeyButton';
 import { Tooltip } from './Tooltip';
 
 const Row = styled.div<{ $inline: boolean }>`
@@ -62,6 +63,12 @@ export interface FieldProps {
   htmlFor?: string;
   /** Label left of the control instead of above it. */
   inline?: boolean;
+  /**
+   * The setting (and vector component) this field edits. While the keyframe
+   * timeline is open an animatable setting shows a key button that adds a key
+   * at the current frame (usability plan U8).
+   */
+  keyable?: KeyableTarget;
   className?: string;
   children: ReactNode;
 }
@@ -70,7 +77,15 @@ export interface FieldProps {
  * Label + help tooltip + control. Every screen field is wrapped in one of
  * these so labels, help text and spacing stay consistent (port-plan §6).
  */
-export function Field({ label, help, htmlFor, inline = false, className, children }: FieldProps) {
+export function Field({
+  label,
+  help,
+  htmlFor,
+  inline = false,
+  keyable,
+  className,
+  children,
+}: FieldProps) {
   return (
     <Row $inline={inline} className={className} data-testid="field">
       <LabelRow>
@@ -82,6 +97,7 @@ export function Field({ label, help, htmlFor, inline = false, className, childre
             </Help>
           </Tooltip>
         ) : null}
+        {keyable ? <KeyButton target={keyable} /> : null}
       </LabelRow>
       <Control $inline={inline}>{children}</Control>
     </Row>

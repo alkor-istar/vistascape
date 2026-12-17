@@ -15,6 +15,7 @@
 import { useState } from 'react';
 import styled from 'styled-components';
 
+import { useEnhancedToggle } from '@/app/featureSettings';
 import {
   Button,
   ColorSlot,
@@ -37,7 +38,7 @@ import { selectColours, selectSettings, useSceneStore } from '@/scene/store';
 import { useTerrainRuntime } from '@/scene/terrainRuntime';
 import { useUiStore } from '@/scene/uiState';
 
-import { ColourEditorDialog } from './colours/ColourEditorDialog';
+import { useMaterialUi } from '@/scene/materialUiState';
 import {
   CUSTOM_PATTERN,
   GENERATED_PATTERN,
@@ -49,6 +50,7 @@ import { SKY_COLOUR_SLOTS, hexToRgb, rgbToHex, setSlotColour, type Rgb } from '.
 import { SkyAttributesDialog } from './sky/SkyAttributesDialog';
 import { moonAngles, moonDistance, moonPosition } from './sky/moon';
 import {
+  EnhancedSwitch,
   FlagToggle,
   Group,
   GroupTitle,
@@ -143,6 +145,8 @@ interface CloudStatus {
 
 export function SkyScreen() {
   const settings = useSceneStore(selectSettings);
+  const physicalSky = useEnhancedToggle('physicalSky');
+  const volumetricClouds = useEnhancedToggle('volumetricClouds');
   const colours = useSceneStore(selectColours);
   // The derived landscape: *Landscape → Cloud* resamples its grid (the
   // expected  reads the working grid and the stored range pair).
@@ -153,10 +157,9 @@ export function SkyScreen() {
     (state) => state.document.cloudPatternBlobId ?? state.document.importV4s?.cloudBlobId ?? null,
   );
   const [attributesOpen, setAttributesOpen] = useState(false);
-  const [colourEditorOpen, setColourEditorOpen] = useState(false);
   const storedCloudSeed = useUiStore((state) => state.cloudSeed);
   const setCloudSeed = useUiStore((state) => state.setCloudSeed);
-  /** The seed Generate will use; null until the user changes it. */
+  /** The seed of the next generated pattern; null until the user changes it. */
   const cloudSeed = storedCloudSeed ?? CLOUD_GENERATE_SEED;
   const [cloudStatus, setCloudStatus] = useState<CloudStatus>({
     busy: false,
@@ -189,6 +192,19 @@ export function SkyScreen() {
       label: loadedPattern ? `Loaded: ${loadedPattern}` : 'Loaded pattern',
     },
   ];
+
+  /** Generate and apply the pattern for a cloud size and seed. */
+  const regenerate = (size: number, seed: number): void => {
+    void runCloudAction(async () => {
+      await generateCloudPattern(size, seed);
+      return null;
+    });
+  };
+
+  const changeSeed = (seed: number): void => {
+    setCloudSeed(seed);
+    regenerate(settings.cloud_size, seed);
+  };
 
   const choosePattern = (value: string): void => {
     if (value !== GENERATED_PATTERN) return;
@@ -223,10 +239,12 @@ export function SkyScreen() {
           </Field>
           <Field
             label="Haze density"
+            keyable={{ id: 'haze' }}
             help="Blends every surface toward the haze colours with distance. The GUI turns a negative value positive."
           >
             <SliderNumber
               value={settings.haze}
+              dataParam="haze"
               min={0}
               max={HAZE_SLIDER_MAX}
               unbounded
@@ -237,9 +255,59 @@ export function SkyScreen() {
               onNumberChange={(value) => apply({ haze: Math.abs(Math.round(value)) }, 'haze')}
             />
           </Field>
+          <EnhancedSwitch id="aerialPerspective" label="Aerial perspective" />
+          <EnhancedSwitch id="physicalSky" label="Physical sky" />
+          {physicalSky && (
+            <>
+              <Field
+                label="Physical sky"
+                inline
+                help="Colours the sky, the distance haze and the sun light with a physical atmosphere model instead of the sky colour slots. The haze colour tints the aerosols. Enhanced features."
+              >
+                <FlagToggle
+                  value={settings.sky_model}
+                  dataParam="sky_model"
+                  ariaLabel="Physical sky"
+                  onChange={(sky_model) => apply({ sky_model })}
+                />
+              </Field>
+              {settings.sky_model === 1 && (
+                <Row>
+                  {(
+                    [
+                      ['Rayleigh', 0, 0, 10, 0.1, 'Air (blue) scattering scale; 1 is Earth.'],
+                      ['Aerosols', 1, 0, 50, 0.1, 'Haze (Mie) density; 1 is a clear day.'],
+                      ['Mie g', 2, -0.99, 0.99, 0.01, 'Forward glow around the sun (0.8 typical).'],
+                      ['Ozone', 3, 0, 10, 0.1, 'Ozone absorption scale; 1 is Earth.'],
+                      ['Albedo', 4, 0, 1, 0.05, 'Ground reflectance for multiple scattering.'],
+                    ] as const
+                  ).map(([label, index, min, max, step, help]) => (
+                    <Field key={label} label={label} inline help={help}>
+                      <NumberField
+                        value={settings.atmosphere[index] ?? 0}
+                        min={min}
+                        max={max}
+                        step={step}
+                        ariaLabel={`Atmosphere ${label.toLowerCase()}`}
+                        onChange={(value) => {
+                          const atmosphere: [number, number, number, number, number] = [
+                            ...settings.atmosphere,
+                          ];
+                          atmosphere[index] = value;
+                          apply({ atmosphere }, `atmosphere-${index}`);
+                        }}
+                      />
+                    </Field>
+                  ))}
+                </Row>
+              )}
+            </>
+          )}
           <Row>
             <Button onClick={() => setAttributesOpen(true)}>Sky attributes…</Button>
-            <Button onClick={() => setColourEditorOpen(true)}>Sky colour…</Button>
+            <Button onClick={() => useMaterialUi.getState().openPanel({ page: 'sky' })}>
+              Sky colour…
+            </Button>
           </Row>
         </Group>
 
@@ -256,6 +324,8 @@ export function SkyScreen() {
             />
           </Field>
 
+          <EnhancedSwitch id="starCatalogue" label="Star catalogue" />
+
           <GroupTitle>Sun</GroupTitle>
           <Row>
             <PolarPicker
@@ -271,6 +341,7 @@ export function SkyScreen() {
               <Field label="Sun size" help="Apparent size, × true size (0–99; 0 hides the disc).">
                 <SliderNumber
                   value={settings.sun_size}
+                  dataParam="sun_size"
                   min={0}
                   max={99}
                   width={52}
@@ -313,6 +384,7 @@ export function SkyScreen() {
               <Field label="Moon size" help="Apparent size, × true size (0–99; 0 hides the disc).">
                 <SliderNumber
                   value={settings.moon_size}
+                  dataParam="moon_size"
                   min={0}
                   max={99}
                   width={52}
@@ -346,7 +418,7 @@ export function SkyScreen() {
           </Field>
           <Field
             label="Cloud pattern"
-            help="The 256 × 256 density bitmap (0 = clear, 255 = dense): the app's startup pattern (Generate clouds, size 8), a bundled .CLD — loaded raw, as the renderer does, so the PCX samples come out garbled — your own file, one generated for the current cloud size, or a picture imported with Import image… (luminance, centre square scaled to 256 × 256)."
+            help="The 256 × 256 density bitmap (0 = clear, 255 = dense): the app's startup pattern (size 8), a bundled .CLD — loaded raw, as the renderer does, so the PCX samples come out garbled — your own file, one generated for the current cloud size, or a picture imported with Import image… (luminance, centre square scaled to 256 × 256)."
           >
             <SelectField
               value={patternValue}
@@ -377,18 +449,6 @@ export function SkyScreen() {
               onClick={() => void runCloudAction(saveCloudFile)}
             >
               Save .CLD…
-            </Button>
-            <Button
-              size="sm"
-              disabled={cloudStatus.busy}
-              onClick={() =>
-                void runCloudAction(async () => {
-                  await generateCloudPattern(settings.cloud_size, cloudSeed);
-                  return null;
-                })
-              }
-            >
-              Generate
             </Button>
             <Button
               size="sm"
@@ -423,7 +483,7 @@ export function SkyScreen() {
           {cloudStatus.note ? <Note>Loaded {cloudStatus.note}</Note> : null}
           <Field
             label="Cloud size"
-            help="Feature divisor for a generated pattern; smaller means larger clouds."
+            help="Feature divisor for a generated pattern; smaller means larger clouds. Choosing a size generates a new pattern."
           >
             <Row role="group" aria-label="Cloud size">
               {CLOUD_SIZES.map((size) => (
@@ -432,7 +492,11 @@ export function SkyScreen() {
                   size="sm"
                   title={size.help}
                   active={settings.cloud_size === size.value}
-                  onClick={() => apply({ cloud_size: size.value })}
+                  disabled={cloudStatus.busy}
+                  onClick={() => {
+                    apply({ cloud_size: size.value });
+                    regenerate(size.value, cloudSeed);
+                  }}
                 >
                   {size.label}
                 </Button>
@@ -441,7 +505,7 @@ export function SkyScreen() {
           </Field>
           <Field
             label="Seed"
-            help="Seed for Generate clouds (the renderer's startup pattern uses 123456). Randomize picks a new seed; press Generate to use it."
+            help="Seed of the generated cloud pattern (the renderer's startup pattern uses 123456). Entering a seed generates its clouds; Randomize picks a new seed and generates."
           >
             <Row>
               <NumberField
@@ -451,9 +515,14 @@ export function SkyScreen() {
                 step={1}
                 width={96}
                 ariaLabel="Cloud seed"
-                onChange={setCloudSeed}
+                disabled={cloudStatus.busy}
+                onChange={changeSeed}
               />
-              <Button size="sm" onClick={() => setCloudSeed(randomCloudSeed())}>
+              <Button
+                size="sm"
+                disabled={cloudStatus.busy}
+                onClick={() => changeSeed(randomCloudSeed())}
+              >
                 Randomize
               </Button>
             </Row>
@@ -461,6 +530,7 @@ export function SkyScreen() {
           <Field label="Coverage" help="Fraction of the sky covered, 0–100 %.">
             <SliderNumber
               value={settings.cloud_coverage}
+              dataParam="cloud_coverage"
               min={0}
               max={100}
               width={52}
@@ -473,6 +543,7 @@ export function SkyScreen() {
           <Field label="Edge sharpness" help="Hardness of the cloud edges, 0–100.">
             <SliderNumber
               value={settings.cloud_sharpness}
+              dataParam="cloud_sharpness"
               min={0}
               max={100}
               width={52}
@@ -488,15 +559,59 @@ export function SkyScreen() {
           >
             <NumberField
               value={settings.cloud_altitude}
+              dataParam="cloud_altitude"
               step={100}
               unit="m"
               ariaLabel="Cloud altitude"
               onChange={(value) => apply({ cloud_altitude: Math.round(value) }, 'altitude')}
             />
           </Field>
+          <EnhancedSwitch id="cloudDetail" label="Cloud detail" />
+          <EnhancedSwitch id="volumetricClouds" label="Volumetric clouds" />
+          {volumetricClouds && (
+            <>
+              <Field
+                label="Thickness"
+                help="Volumetric clouds: depth of the cloud layer above its altitude. The clouds are lit by the sun and the sky and shade the terrain. 0 keeps the flat layer. Enhanced features."
+              >
+                <NumberField
+                  value={settings.cloud_thickness}
+                  dataParam="cloud_thickness"
+                  min={0}
+                  max={10000}
+                  step={100}
+                  unit="m"
+                  ariaLabel="Cloud thickness"
+                  onChange={(value) =>
+                    apply(
+                      { cloud_thickness: Math.min(10000, Math.max(0, value)) },
+                      'cloud-thickness',
+                    )
+                  }
+                />
+              </Field>
+              <Field
+                label="Density"
+                help="Volumetric clouds: optical density (1 is a fair-weather cumulus). Lower is wispier, higher darker. Enhanced features."
+              >
+                <NumberField
+                  value={settings.cloud_density}
+                  dataParam="cloud_density"
+                  min={0.05}
+                  max={10}
+                  step={0.1}
+                  ariaLabel="Cloud density"
+                  onChange={(value) =>
+                    apply({ cloud_density: Math.min(10, Math.max(0.05, value)) }, 'cloud-density')
+                  }
+                />
+              </Field>
+            </>
+          )}
           <Field label="Edge brightness" help="Brightness of the cloud lining, 0–100.">
             <SliderNumber
               value={settings.cloud_edge_brightness}
+              dataParam="cloud_edge_brightness"
               min={0}
               max={100}
               width={52}
@@ -507,7 +622,7 @@ export function SkyScreen() {
           </Field>
           <Field
             label="Fractal detail"
-            help="Fractal detail added to the clouds: the recursion depth cap. 0 is off (CloudTextureOff); 6 is the renderer's CloudTextureOn. Higher values subdivide the nearest cloud cells further, down to the 11 px screen-size threshold."
+            help="Fractal detail added to the clouds: the recursion depth cap. 0 is off (CloudTextureOff); 6 is the renderer's CloudTextureOn. Higher values subdivide the nearest cloud cells further, down to the 11 px screen-size threshold. With Volumetric clouds on it also breaks their surface into finer billows (0 is smooth, 10 the most ragged)."
           >
             <SliderNumber
               value={settings.cloud_detail[0]}
@@ -547,13 +662,8 @@ export function SkyScreen() {
         onClose={() => setAttributesOpen(false)}
         onOpenColourEditor={() => {
           setAttributesOpen(false);
-          setColourEditorOpen(true);
+          useMaterialUi.getState().openPanel({ page: 'sky' });
         }}
-      />
-      <ColourEditorDialog
-        open={colourEditorOpen}
-        initialPage="sky"
-        onClose={() => setColourEditorOpen(false)}
       />
     </>
   );

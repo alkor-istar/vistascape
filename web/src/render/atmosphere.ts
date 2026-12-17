@@ -56,6 +56,12 @@ export interface AtmosphereInputs {
    * False keeps `starField` on the kernel's `star_map` bytes exactly.
    */
   starCatalogue: boolean;
+  /**
+   * True when the Enhanced physical sky draws this frame: the dome takes the
+   * model's radiance in the shader and the horizon plane its aerial
+   * perspective, so the CPU horizon colours are evaluated without haze.
+   */
+  physicalSky?: boolean;
 }
 
 /** One colour slot as the atmosphere passes need it. */
@@ -368,15 +374,17 @@ export function horizonPlane(inputs: AtmosphereInputs, horizon: SlotColour): Col
       // Enhanced aerial perspective reads the vertex's own position so the
       // horizon picks up the sun-ward in-scatter by azimuth.
       const sample: Vec3 = [inputs.camera[0] + vx, inputs.camera[1] + vy, inputs.minElevation];
+      // The physical sky hazes the plane per fragment (ATMOSPHERE_FRAGMENT).
+      const physical = inputs.physicalSky === true;
       const colour = evaluate(
         horizon.rgb,
         inputs.reference,
         inputs.phong ? horizon.phongIntensity : 0,
         flare,
-        ring.haze,
+        physical ? 0 : ring.haze,
         inputs.hazeLit,
         inputs,
-        aerialFor(inputs, sample, inputs.hazeLit),
+        physical ? undefined : aerialFor(inputs, sample, inputs.hazeLit),
       );
       colours[index * 3] = colour[0] / 255;
       colours[index * 3 + 1] = colour[1] / 255;

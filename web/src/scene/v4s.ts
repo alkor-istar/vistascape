@@ -22,7 +22,7 @@
 import type { BlobStore } from '@/io/blobStore';
 import { getKernelClient } from '@/kernel/singleton';
 import type { TextureMipChain, TextureTableEntry } from '@/kernel/client';
-import { effectiveGridSpacing, gridSpacing, type TerrainGrid } from './terrain';
+import { activeEdits, effectiveGridSpacing, gridSpacing, type TerrainGrid } from './terrain';
 
 import {
   cloudColourTable,
@@ -1195,7 +1195,7 @@ export function bakeVerticalScale(data: Uint8Array, scale: number): Uint8Array {
 function heightsFromBlob(document: SceneDocument): boolean {
   return (
     document.terrain.source.kind === 'imported' &&
-    document.terrain.edits.length === 0 &&
+    activeEdits(document.terrain.edits).length === 0 &&
     rawSeaLevel(document.settings.sea_level, settingVerticalScale(document)) === 0
   );
 }

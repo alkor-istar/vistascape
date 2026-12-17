@@ -76,12 +76,9 @@ function editDocument(): void {
   });
 }
 
-/** Open the File menu and click Exit, as a user would. */
+/** File ▸ Exit left the menu; Alt-X is the way out. */
 async function chooseExit() {
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('menuitem', { name: 'File' }));
-  const menu = await screen.findByRole('menu', { name: 'File' });
-  await user.click(within(menu).getByText('Exit'));
+  fireEvent.keyDown(document, { key: 'x', altKey: true });
 }
 
 beforeEach(() => {

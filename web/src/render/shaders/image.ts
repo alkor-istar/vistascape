@@ -50,6 +50,7 @@
  * preview writes 1 too — its canvas is composited over the page.
  */
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
+import { OUTPUT_ENCODING_GLSL } from './outputEncoding';
 
 export const IMAGE_VERTEX = `
 precision highp float;
@@ -86,6 +87,7 @@ uniform float uImageUseAlpha;
 uniform float uImageAlpha;
 
 ${PER_FRAME_GLSL}
+${OUTPUT_ENCODING_GLSL}
 
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragSlot;
@@ -123,6 +125,13 @@ void main() {
     // matches the final composite.
     fragColor = vec4(texel.rgb, uImageAlpha);
   }
+#if HDR_PIPELINE
+  // Drawn into the HDR frame (the background): decoded to linear, so the
+  // resolve's OETF restores the bitmap before the curve. The HDR preview draws
+  // the foreground after the resolve, with a flag-off program, so it is never
+  // tone-mapped and still matches the final composite.
+  fragColor.rgb = srgbToLinear(fragColor.rgb);
+#endif
   // The background overlay is index 0 (no material); the foreground is drawn
   // after the flare pass, on the reduced image.
   fragSlot = vec4(0.0, 0.0, 0.0, 1.0);

@@ -14,6 +14,7 @@ import {
 } from '@/app/featureSettings';
 import {
   DEFAULT_ENHANCED_FEATURES,
+  allEnhancedToggles,
   currentFeatures,
   currentRenderMode,
   featureDefines,
@@ -34,6 +35,22 @@ const IDS: EnhancedFeatureId[] = [
   'nonDestructiveStretch',
   'poissonTrees',
   'starCatalogue',
+  'hdrPipeline',
+  'materialSplat',
+  'physicalSky',
+  'smoothTerrain',
+  'waterShading',
+  'fftWaves',
+  'bloom',
+  'terrainAux',
+  'terrainAo',
+  'shAmbient',
+  'cascadedShadows',
+  'progressiveRender',
+  'ecologicalTrees',
+  'treeWind',
+  'treeImpostors',
+  'volumetricClouds',
 ];
 
 const DEFINE_NAMES = [
@@ -49,6 +66,22 @@ const DEFINE_NAMES = [
   'NONDESTRUCTIVE_STRETCH',
   'POISSON_TREES',
   'STAR_CATALOGUE',
+  'HDR_PIPELINE',
+  'MATERIAL_SPLAT',
+  'PHYSICAL_SKY',
+  'SMOOTH_TERRAIN',
+  'WATER_SHADING',
+  'FFT_WAVES',
+  'BLOOM',
+  'TERRAIN_AUX',
+  'TERRAIN_AO',
+  'SH_AMBIENT',
+  'CASCADED_SHADOWS',
+  'PROGRESSIVE_RENDER',
+  'ECOLOGICAL_TREES',
+  'TREE_WIND',
+  'TREE_IMPOSTORS',
+  'VOLUMETRIC_CLOUDS',
 ];
 
 /** The features whose implementation has landed (their flag defaults on). */
@@ -65,6 +98,22 @@ const IMPLEMENTED: EnhancedFeatureId[] = [
   'nonDestructiveStretch',
   'poissonTrees',
   'starCatalogue',
+  'hdrPipeline',
+  'materialSplat',
+  'physicalSky',
+  'smoothTerrain',
+  'waterShading',
+  'fftWaves',
+  'bloom',
+  'terrainAux',
+  'terrainAo',
+  'shAmbient',
+  'cascadedShadows',
+  'progressiveRender',
+  'ecologicalTrees',
+  'treeWind',
+  'treeImpostors',
+  'volumetricClouds',
 ];
 
 afterEach(() => {
@@ -133,9 +182,21 @@ describe('current render mode', () => {
     expect(currentRenderMode()).toBe('classic');
     expect(currentFeatures()).toEqual(resolveFeatures(false));
 
+    // Enhanced alone enables nothing: every feature starts off.
     setFeatureSettings({ enhanced: true });
     expect(currentRenderMode()).toBe('enhanced');
-    expect(currentFeatures()).toEqual(resolveFeatures(true));
+    expect(currentFeatures()).toEqual(resolveFeatures(false));
     expect(getFeatureSettings().enhanced).toBe(true);
+
+    // A feature runs only with its own switch on.
+    setFeatureSettings({ toggles: { volumetricClouds: true } });
+    expect(currentFeatures()).toEqual({ ...resolveFeatures(false), volumetricClouds: true });
+
+    // Without Enhanced the switches are ignored.
+    setFeatureSettings({ enhanced: false });
+    expect(currentFeatures()).toEqual(resolveFeatures(false));
+
+    setFeatureSettings({ enhanced: true, toggles: allEnhancedToggles() });
+    expect(currentFeatures()).toEqual(resolveFeatures(true));
   });
 });

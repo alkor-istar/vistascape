@@ -14,13 +14,18 @@
  *  - **Store the averages.** "Average tree size/density" are derived
  *    (`treeMeans`); editing one rescales the four per-type/per-zone values.
  */
+import {
+  isEnhancedToggleOn,
+  useFeatureSettings,
+  type EnhancedToggleId,
+} from '@/app/featureSettings';
 import { useState } from 'react';
 
 import { Button, ColorSlot, Field, NumberField, Stack } from '@/app/ui';
 import { selectColours, selectSettings, useSceneStore } from '@/scene/store';
 import { useUiStore } from '@/scene/uiState';
 
-import { ColourEditorDialog } from './colours/ColourEditorDialog';
+import { useMaterialUi } from '@/scene/materialUiState';
 import {
   FlagToggle,
   Group,
@@ -29,6 +34,7 @@ import {
   Row,
   SliderNumber,
   applySettings as apply,
+  EnhancedSwitch,
 } from './shared';
 import { hexToRgb, rgbToHex, setSlotColour } from './sky/colours';
 import { TREE_DETAILS, TREE_SPECIES, rescaleToMean, treeMeansOf } from './trees/treeTypes';
@@ -36,13 +42,14 @@ import { TreeTextureDialog } from './trees/TreeTextureDialog';
 import { TreeTypesDialog } from './trees/TreeTypesDialog';
 
 export function TreeScreen() {
+  const settingsEnhanced = useFeatureSettings();
+  const on = (id: EnhancedToggleId): boolean => isEnhancedToggleOn(settingsEnhanced, id);
   const settings = useSceneStore(selectSettings);
   const colours = useSceneStore(selectColours);
   const placement = useUiStore((state) => state.placement);
   const togglePlacement = useUiStore((state) => state.togglePlacement);
   const [typesOpen, setTypesOpen] = useState(false);
   const [texturesOpen, setTexturesOpen] = useState(false);
-  const [coloursOpen, setColoursOpen] = useState(false);
 
   const [meanDensity, meanSize] = treeMeansOf(settings.tree_density, settings.tree_size);
 
@@ -187,6 +194,7 @@ export function TreeScreen() {
             >
               <NumberField
                 value={settings.tree_line}
+                dataParam="tree_line"
                 step={1}
                 unit="m"
                 ariaLabel="Tree line"
@@ -203,6 +211,111 @@ export function TreeScreen() {
           </Row>
         </Group>
 
+        {settingsEnhanced.enhanced ? (
+          <Group>
+            <GroupTitle>Enhanced vegetation</GroupTitle>
+            <EnhancedSwitch id="poissonTrees" label="Poisson tree placement" />
+            <EnhancedSwitch id="ecologicalTrees" label="Ecological placement" />
+            <EnhancedSwitch id="treeWind" label="Tree wind" />
+            <EnhancedSwitch id="treeImpostors" label="Tree impostors" />
+            {on('ecologicalTrees') ? (
+              <Row>
+                {(
+                  [
+                    [
+                      'Moisture weight',
+                      0,
+                      0,
+                      1,
+                      0.05,
+                      '',
+                      'How much dry ground (ridges, convex slopes; from the terrain analysis wetness) thins the forest. 0 ignores moisture.',
+                    ],
+                    [
+                      'Max slope',
+                      1,
+                      1,
+                      90,
+                      1,
+                      'deg',
+                      'Trees thin out above half this slope and vanish at it; 90 turns the slope limit off.',
+                    ],
+                    [
+                      'Aspect bias',
+                      2,
+                      -1,
+                      1,
+                      0.05,
+                      '',
+                      'Positive favours north-facing slopes (thins the south-facing ones), negative the reverse.',
+                    ],
+                  ] as const
+                ).map(([label, index, min, max, step, unit, help]) => (
+                  <Field key={label} label={label} inline help={help}>
+                    <NumberField
+                      value={settings.tree_ecology[index] ?? 0}
+                      min={min}
+                      max={max}
+                      step={step}
+                      width={64}
+                      unit={unit || undefined}
+                      ariaLabel={`Tree ecology ${label.toLowerCase()}`}
+                      onChange={(value) => {
+                        const tree_ecology = [...settings.tree_ecology] as [number, number, number];
+                        tree_ecology[index] = value;
+                        apply({ tree_ecology }, `tree-ecology-${index}`);
+                      }}
+                    />
+                  </Field>
+                ))}
+              </Row>
+            ) : null}
+            {on('treeWind') ? (
+              <Row>
+                {(
+                  [
+                    ['Wind', 0, 0, 40, 0.5, 'm/s', 'Wind speed; 0 keeps the trees still.'],
+                    [
+                      'Wind direction',
+                      1,
+                      0,
+                      360,
+                      5,
+                      'deg',
+                      'Where the wind blows toward, counter-clockwise from north like the sun azimuth.',
+                    ],
+                    ['Gust', 2, 0, 1, 0.05, '', 'Slow gusts that travel across the landscape.'],
+                  ] as const
+                ).map(([label, index, min, max, step, unit, help]) => (
+                  <Field key={label} label={label} inline help={help}>
+                    <NumberField
+                      value={settings.wind[index] ?? 0}
+                      min={min}
+                      max={max}
+                      step={step}
+                      width={64}
+                      unit={unit || undefined}
+                      ariaLabel={`Tree ${label.toLowerCase()}`}
+                      onChange={(value) => {
+                        const wind = [...settings.wind] as [number, number, number];
+                        wind[index] = value;
+                        apply({ wind }, `tree-wind-${index}`);
+                      }}
+                    />
+                  </Field>
+                ))}
+              </Row>
+            ) : null}
+            <Note>
+              Enhanced features: ecological placement thins the forest on dry, steep or unfavourably
+              facing ground and toward the top of the forest band (it needs Poisson placement and
+              keeps the overall density); wind sways the trees (stills show time 0, animations
+              move); far trees in the preview draw as baked 3D impostors. Classic rendering ignores
+              these settings.
+            </Note>
+          </Group>
+        ) : null}
+
         <Group>
           <GroupTitle>Tree colours</GroupTitle>
           <Row>
@@ -218,7 +331,9 @@ export function TreeScreen() {
             ))}
           </Row>
           <Row>
-            <Button onClick={() => setColoursOpen(true)}>Tree colours…</Button>
+            <Button onClick={() => useMaterialUi.getState().openPanel({ page: 'tree' })}>
+              Tree colours…
+            </Button>
           </Row>
         </Group>
 
@@ -236,11 +351,6 @@ export function TreeScreen() {
 
       <TreeTypesDialog open={typesOpen} onClose={() => setTypesOpen(false)} />
       <TreeTextureDialog open={texturesOpen} onClose={() => setTexturesOpen(false)} />
-      <ColourEditorDialog
-        open={coloursOpen}
-        initialPage="tree"
-        onClose={() => setColoursOpen(false)}
-      />
     </>
   );
 }

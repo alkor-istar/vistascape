@@ -55,6 +55,8 @@ import { acquireFinalRenderSlot, getRenderHook, whenRenderInputsSettled } from '
 import { setColorMapsOverride } from '@/scene/colorMaps';
 import type { SceneDocument } from '@/scene/document';
 import { expandDocumentPath } from '@/scene/pathRuntime';
+import { useSceneStore } from '@/scene/store';
+import { hasActiveTracks } from '@/scene/tracks';
 import { pathFrameCamera, type PathPoint } from '@/scene/pathGeometry';
 import type { TerrainGrid } from '@/scene/terrain';
 
@@ -62,6 +64,7 @@ import type { RenderedFrame } from './final';
 import { currentFeatures, currentRenderMode } from './features';
 import { setPreviewCameraOverride, type PreviewCameraOverride } from './previewCamera';
 import { resumePreview, suspendPreview } from './previewSuspend';
+import { clearTrackOverride, setTrackFrame } from './trackOverride';
 
 /** The renderer's hard frame cap ( capacity, rule 1). */
 export const MAX_ANIMATION_FRAMES = 9999;
@@ -170,6 +173,13 @@ export interface AnimationRunOptions {
    * polled between frames — a paused run waits for `cancel()`/`resume()`.
    */
   isCancelled?: () => boolean;
+  /**
+   * The document whose keyframe tracks (`document.animation`) drive each
+   * frame; defaults to the open scene. Track values are shown through the
+   * transient `render/trackOverride.ts`, never written to the store. Frame N
+   * of the run evaluates the tracks at its expanded path point number.
+   */
+  document?: SceneDocument;
   /** Test seam: the clock for elapsed/ETA (defaults to `performance.now`). */
   now?: () => number;
 }
@@ -382,6 +392,11 @@ export function createAnimationRun(options: AnimationRunOptions): AnimationRun {
     const owner: object = {};
     const exportMode = currentRenderMode();
     const exportFeatures = currentFeatures();
+    const trackDocument = options.document ?? useSceneStore.getState().document;
+    const useTracks = hasActiveTracks(trackDocument);
+    // Its own owner: the map override of a track must not replace the run's
+    // forced `polygon_size` entry (entries are per owner and merge).
+    const trackOwner: object = {};
     setColorMapsOverride({ polygonSize: ANIMATION_POLYGON_SIZE }, owner);
     // The live preview must not draw between this run's final frames —
     // the wave phase the hook advances after each frame, the maps the override
@@ -393,6 +408,11 @@ export function createAnimationRun(options: AnimationRunOptions): AnimationRun {
       for (let index = 0; index < range.total; index += 1) {
         await waitWhilePaused();
         if (isCancelledNow()) return finish(rendered, { cancelled: true });
+
+        // Keyframe tracks (U8): the frame's values are installed first, so a
+        // kernel-class track re-derives its map once and the wait below sees it.
+        // The document is a snapshot; the store is never written.
+        if (useTracks) setTrackFrame(trackDocument, range.start + index, trackOwner);
 
         // Every derived input must match before the frame is drawn (the same
         // waits the test bridge's `Render` command does). A camera-only frame
@@ -438,6 +458,9 @@ export function createAnimationRun(options: AnimationRunOptions): AnimationRun {
           // 9): frame N always produces the same noise, and consecutive frames
           // get different patterns like the renderer's advancing RNG.
           ditherSeed: pointIndex,
+          // The tree wind advances one frame interval per path point, so frame
+          // N always shows the same sway (render/treeWind.ts).
+          windTime: pointIndex / frameRate,
           isCancelled: isCancelledNow,
         });
         // A frame that arrives after a cancel is discarded. The hook advances
@@ -464,6 +487,7 @@ export function createAnimationRun(options: AnimationRunOptions): AnimationRun {
       return finish(rendered);
     } finally {
       if (overrideSet) setPreviewCameraOverride(null);
+      clearTrackOverride(trackOwner);
       setColorMapsOverride(null, owner);
       // Last: the catch-up frame the resume schedules must see the cleared
       // camera override and the document's own maps, not the last frame's.

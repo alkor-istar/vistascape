@@ -37,7 +37,8 @@ import {
   withPreviewCameraOverride,
   type PreviewCameraOverride,
 } from '@/render/previewCamera';
-import { createDefaultDocument } from '@/scene/document';
+import { createDefaultDocument, type SceneDocument } from '@/scene/document';
+import { getTrackOverride } from '@/render/trackOverride';
 import { createPathNode } from '@/scene/path';
 import { PATH_POINT_STRIDE, pathFrameCamera, type PathPoint } from '@/scene/pathGeometry';
 import { setPathExpansionKernel } from '@/scene/pathRuntime';
@@ -47,6 +48,7 @@ import { advanceWavePhase } from '@/scene/waterField';
 const log = vi.hoisted(() => ({
   events: [] as string[],
   advanceWavePhase: vi.fn(),
+  mapOverrides: [] as unknown[],
 }));
 
 /** The mocked rule-5 advance the fake viewport hook calls. */
@@ -68,6 +70,10 @@ vi.mock('@/scene/colorMaps', async (importOriginal) => {
     ...actual,
     whenColorMapsSettled: async () => {
       log.events.push('colours');
+    },
+    setColorMapsOverride: (next: ColorMapsModule.ColorMapsOverride | null, owner: object) => {
+      log.mapOverrides.push(next);
+      actual.setColorMapsOverride(next, owner);
     },
   };
 });
@@ -218,6 +224,7 @@ beforeEach(() => {
   setPathExpansionKernel(null);
   log.events.length = 0;
   log.advanceWavePhase.mockClear();
+  log.mapOverrides.length = 0;
 });
 
 afterEach(() => {
@@ -601,5 +608,68 @@ describe('preview camera override polygon size', () => {
     // Without the field the document's own polygon size survives.
     const plain = withPreviewCameraOverride(document, pathFrameCamera(POINTS[0]!));
     expect(plain.settings.polygon_size).toBe(4);
+  });
+});
+
+describe('keyframe tracks (U8)', () => {
+  function documentWithTracks(...ids: string[]): SceneDocument {
+    const document = createDefaultDocument();
+    document.animation = {
+      tracks: ids.map((id) => ({
+        id,
+        target: { kind: 'setting', id },
+        keys: [
+          { frame: 0, value: 0, ease: 'linear' },
+          { frame: 3, value: 30, ease: 'linear' },
+        ],
+        enabled: true,
+      })),
+    };
+    return document;
+  }
+
+  it('frame N sees the track value and the overlay is gone after the run', async () => {
+    const seen: (number | undefined)[] = [];
+    setRenderHook(async () => {
+      seen.push(getTrackOverride()?.settings.haze as number | undefined);
+      return rendered(seen.length - 1);
+    });
+    const document = documentWithTracks('haze');
+    const run = createAnimationRun(baseOptions({ document, startFrame: 1, endFrame: 3 }));
+    await run.promise;
+    expect(seen).toEqual([10, 20, 30]);
+    expect(getTrackOverride()).toBeNull();
+    // The store is untouched.
+    expect(useSceneStore.getState().document.animation).toBeUndefined();
+  });
+
+  it('a run without tracks installs no overlay and makes only the polygon-size override', async () => {
+    const seen: unknown[] = [];
+    setRenderHook(async () => {
+      seen.push(getTrackOverride());
+      return rendered(0);
+    });
+    await createAnimationRun(baseOptions({ document: createDefaultDocument() })).promise;
+    expect(seen.every((value) => value === null)).toBe(true);
+    // Set once, cleared once.
+    expect(log.mapOverrides).toHaveLength(2);
+  });
+
+  it('uniform tracks make no map override; kernel tracks make exactly one per frame', async () => {
+    setRenderHook(async () => rendered(0));
+    await createAnimationRun(baseOptions({ document: documentWithTracks('haze') })).promise;
+    const uniformOverrides = log.mapOverrides.filter(
+      (entry) => entry && (entry as { settings?: object }).settings,
+    );
+    expect(uniformOverrides).toHaveLength(0);
+
+    log.mapOverrides.length = 0;
+    const calls = recordCalls();
+    await createAnimationRun(baseOptions({ document: documentWithTracks('snow_line') })).promise;
+    const kernel = log.mapOverrides.filter(
+      (entry) => entry && (entry as { settings?: object }).settings,
+    ) as { settings: { snow_line: number } }[];
+    expect(calls).toHaveLength(4);
+    expect(kernel.map((entry) => entry.settings.snow_line)).toEqual([0, 10, 20, 30]);
   });
 });

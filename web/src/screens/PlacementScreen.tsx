@@ -16,7 +16,7 @@
  * those dialogs live on the Texture screen in VistaScape (`TextureScreen`), so
  * this screen only points at them instead of growing a second copy.
  */
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import styled from 'styled-components';
 
 import { Button, NumberField, PolarPicker, Stack } from '@/app/ui';
@@ -25,7 +25,7 @@ import { houseCode, normalizeRotation } from '@/scene/houseLayer';
 import { selectSettings, useSceneStore } from '@/scene/store';
 import { useUiStore, type ObjectTool, type TopoSelection } from '@/scene/uiState';
 
-import { ColourEditorDialog } from './colours/ColourEditorDialog';
+import { useMaterialUi } from '@/scene/materialUiState';
 import { Group, GroupTitle, Note, isTypingTarget } from './shared';
 import { strataAngles, strataVector } from './terrain/strataDirection';
 import { clearAllRoads, deleteSelection, eraseAllObjects } from './topo/placement';
@@ -133,8 +133,6 @@ export function PlacementScreen() {
   const objects = useSceneStore((state) => state.document.objects);
   const roads = useSceneStore((state) => state.document.roads);
   const selection = useUiStore((state) => state.selection);
-  const [coloursOpen, setColoursOpen] = useState(false);
-  const [colourPage, setColourPage] = useState<'house' | 'cliff'>('house');
   const angles = strataAngles(settings.strata_dir);
   const selectedObject =
     selection?.kind === 'object'
@@ -143,8 +141,7 @@ export function PlacementScreen() {
   const selectedIsHouse = selectedObject !== undefined && houseCode(selectedObject.type) !== null;
 
   const openColours = (page: 'house' | 'cliff'): void => {
-    setColourPage(page);
-    setColoursOpen(true);
+    useMaterialUi.getState().openPanel({ page });
   };
 
   /**
@@ -365,12 +362,6 @@ export function PlacementScreen() {
           </Note>
         </Group>
       </Stack>
-
-      <ColourEditorDialog
-        open={coloursOpen}
-        initialPage={colourPage}
-        onClose={() => setColoursOpen(false)}
-      />
     </>
   );
 }

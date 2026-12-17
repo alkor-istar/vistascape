@@ -6,9 +6,9 @@
  *    the sea surface and the sea cells a bank pass raised are exact, not
  *    clamped/reclassified by the sea pass);
  *  - undo/redo and a later sea-level change replay deterministically;
- *  - "Erase old Rivers/Lakes/Seas?" / "Accept Sea?" rejections change neither
- *    the document nor the history (no redo entry), and the headless prompter
- *    takes the documented script defaults (Yes to both).
+ *  - an "Erase old Rivers/Lakes/Seas?" rejection changes neither the document
+ *    nor the history (no redo entry), and the headless prompter takes the
+ *    documented script default (Yes).
  *
  * The G3 saves cover the expected own lake/river grids; this file uses a
  * small synthetic slope so the shoreline cases are cheap and explicit.
@@ -95,9 +95,7 @@ async function open(sea = SEA): Promise<void> {
 function yesToAll(): WaterToolPrompter {
   return {
     lakeLevel: async (level) => level,
-    accept: async () => true,
     eraseOld: async () => true,
-    acceptSea: async () => true,
   };
 }
 
@@ -223,7 +221,7 @@ describe('sea replay with a lake on the shoreline (W6)', () => {
   });
 });
 
-describe('erase/accept-sea prompts (W6)', () => {
+describe('erase-old prompt (W6)', () => {
   async function withOldWater(): Promise<void> {
     await open();
     // A lake above the sea level gives the sea change old water to erase.
@@ -241,22 +239,16 @@ describe('erase/accept-sea prompts (W6)', () => {
     const before = history();
     const edits = store().document.terrain.edits;
     let eraseAsked = 0;
-    let acceptAsked = 0;
     const prompter: WaterToolPrompter = {
       ...yesToAll(),
       eraseOld: async () => {
         eraseAsked += 1;
         return false;
       },
-      acceptSea: async () => {
-        acceptAsked += 1;
-        return true;
-      },
     };
     await setSeaLevel(SEA - 40, { shiftCamera: false, prompter });
     await whenTerrainSettled();
     expect(eraseAsked).toBe(1);
-    expect(acceptAsked).toBe(0);
     expect(store().document.settings.sea_level).toBe(SEA);
     expect(store().document.terrain.edits).toEqual(edits);
     expect(history()).toEqual(before);
@@ -265,17 +257,8 @@ describe('erase/accept-sea prompts (W6)', () => {
   it('proceeds on Yes and records the erase as one undoable step', async () => {
     await withOldWater();
     const before = history();
-    let acceptAsked = 0;
-    const prompter: WaterToolPrompter = {
-      ...yesToAll(),
-      acceptSea: async () => {
-        acceptAsked += 1;
-        return true;
-      },
-    };
-    await setSeaLevel(SEA - 40, { shiftCamera: false, prompter });
+    await setSeaLevel(SEA - 40, { shiftCamera: false, prompter: yesToAll() });
     await whenTerrainSettled();
-    expect(acceptAsked).toBe(1);
     expect(store().document.settings.sea_level).toBe(SEA - 40);
     expect(history()).toEqual({ past: before.past + 1, future: 0 });
     // The erase marker is the empty `water` edit (the colour-map clear).
@@ -284,27 +267,6 @@ describe('erase/accept-sea prompts (W6)', () => {
     await whenTerrainSettled();
     expect(store().document.settings.sea_level).toBe(SEA);
     expect(store().document.terrain.edits.at(-1)).not.toEqual({ kind: 'water', cells: [] });
-  });
-
-  it('"Accept Sea?" No keeps the previous level with no redo entry', async () => {
-    await withOldWater();
-    const before = history();
-    const edits = store().document.terrain.edits;
-    let acceptAsked = 0;
-    const prompter: WaterToolPrompter = {
-      ...yesToAll(),
-      acceptSea: async () => {
-        acceptAsked += 1;
-        return false;
-      },
-    };
-    await setSeaLevel(SEA - 40, { shiftCamera: false, prompter });
-    await whenTerrainSettled();
-    expect(acceptAsked).toBe(1);
-    expect(store().document.settings.sea_level).toBe(SEA);
-    expect(store().document.terrain.edits).toEqual(edits);
-    expect(history()).toEqual(before);
-    expect(store().future).toEqual([]);
   });
 
   it('does not ask when there is no landscape or no old water', async () => {
@@ -316,19 +278,14 @@ describe('erase/accept-sea prompts (W6)', () => {
         asked += 1;
         return true;
       },
-      acceptSea: async () => {
-        asked += 1;
-        return true;
-      },
     };
     await setSeaLevel(300, { shiftCamera: false, prompter });
     expect(asked).toBe(0);
     expect(store().document.settings.sea_level).toBe(300);
 
-    // A dry landscape has nothing to erase: only "Accept Sea?" is asked.
+    // A dry landscape has nothing to erase: nothing is asked.
     await open(0);
     let erase = 0;
-    let accept = 0;
     await setSeaLevel(50, {
       shiftCamera: false,
       prompter: {
@@ -337,15 +294,10 @@ describe('erase/accept-sea prompts (W6)', () => {
           erase += 1;
           return true;
         },
-        acceptSea: async () => {
-          accept += 1;
-          return true;
-        },
       },
     });
     await whenTerrainSettled();
     expect(erase).toBe(0);
-    expect(accept).toBe(1);
     expect(store().document.settings.sea_level).toBe(50);
 
     // Once the sea put water in the overlay, the next change does erase.
@@ -357,25 +309,18 @@ describe('erase/accept-sea prompts (W6)', () => {
           erase += 1;
           return true;
         },
-        acceptSea: async () => {
-          accept += 1;
-          return true;
-        },
       },
     });
     await whenTerrainSettled();
     expect(erase).toBe(1);
-    expect(accept).toBe(2);
   });
 
-  it('the script SeaLevel hook takes the headless defaults (no dialog, Yes to both)', async () => {
+  it('the script SeaLevel hook takes the headless defaults (no dialog, Yes to erase)', async () => {
     await open();
     // A mounted dialog would block; the hook passes HEADLESS_WATER_PROMPTER.
     setWaterToolPrompter({
       lakeLevel: () => Promise.reject(new Error('prompted')),
-      accept: () => Promise.reject(new Error('prompted')),
       eraseOld: () => Promise.reject(new Error('prompted')),
-      acceptSea: () => Promise.reject(new Error('prompted')),
     });
     const before = history();
     await terrainScriptHooks().SeaLevel!([String(SEA - 40)], { report: () => undefined });
@@ -389,35 +334,5 @@ describe('erase/accept-sea prompts (W6)', () => {
     await whenTerrainSettled();
     expect(store().document.settings.sea_level).toBe(SEA);
     expect(HEADLESS_WATER_PROMPTER.eraseOld).toBeTypeOf('function');
-  });
-});
-
-describe('water tool Accept rejection (W6)', () => {
-  it('leaves no redo entry when a lake is not accepted', async () => {
-    await open();
-    const before = history();
-    setWaterToolPrompter({
-      ...yesToAll(),
-      lakeLevel: async () => 40,
-      accept: async () => false,
-    });
-    const result = await makeLakeAt([8, 5]);
-    await whenTerrainSettled();
-    expect(result.ok).toBe(false);
-    expect(store().document.terrain.edits).toEqual([]);
-    expect(history()).toEqual(before);
-    expect(store().future).toEqual([]);
-  });
-
-  it('leaves no redo entry when a river is not accepted', async () => {
-    await open();
-    const before = history();
-    setWaterToolPrompter({ ...yesToAll(), accept: async () => false });
-    const result = await makeRiverAt([8, 5]);
-    await whenTerrainSettled();
-    expect(result.ok).toBe(false);
-    expect(store().document.terrain.edits).toEqual([]);
-    expect(history()).toEqual(before);
-    expect(store().future).toEqual([]);
   });
 });

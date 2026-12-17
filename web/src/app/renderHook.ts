@@ -19,7 +19,11 @@ import { whenColorMapsSettled } from '@/scene/colorMaps';
 import { whenImageAssetsSettled } from '@/scene/imageAssets';
 import { useSceneStore } from '@/scene/store';
 import { whenTerrainSettled } from '@/scene/terrainRuntime';
+import { syncTerrainAnalysis, whenTerrainAnalysisSettled } from '@/scene/terrainAnalysis';
 import { whenTextureAssetsSettled } from '@/scene/textureAssets';
+import { syncTextureRelief, whenTextureReliefSettled } from '@/scene/textureRelief';
+import { whenOceanFieldSettled } from '@/scene/oceanField';
+import { whenRegisteredRenderInputsSettled } from '@/scene/renderInputWaits';
 import { whenWaveFieldSettled } from '@/scene/waterField';
 
 /** What to render and how the caller follows a long render. */
@@ -42,10 +46,20 @@ export interface RenderHookOptions {
    * a still render is reproducible.
    */
   ditherSeed?: number;
+  /**
+   * The tree wind's time in seconds (Enhanced `treeWind`). Omitted (0) for
+   * stills; the animation loop advances it one frame interval per frame.
+   */
+  windTime?: number;
   /** Called after each tile with `done / total`, then once with 1. */
   onProgress?: (fraction: number) => void;
   /** Checked before each tile; true stops the render. */
   isCancelled?: () => boolean;
+  /**
+   * Keep the HDR float frame on the result (`RenderedFrame.float`) for the
+   * 16-bit PNG / EXR export. Ignored unless the render takes the float path.
+   */
+  keepFloat?: boolean;
 }
 
 /**
@@ -66,6 +80,14 @@ let cancelRequested = false;
 /** Ask the running final render to stop after its current tile. */
 export function cancelFinalRender(): void {
   cancelRequested = true;
+}
+
+/**
+ * Clear a stale cancel request. A caller that takes the slot itself (the render
+ * queue) calls it after `acquireFinalRenderSlot`, as `renderFinal` does.
+ */
+export function resetFinalRenderCancel(): void {
+  cancelRequested = false;
 }
 
 /** True when the current (or last) final render was cancelled. */
@@ -137,13 +159,16 @@ export function useFinalRenderBusy(): boolean {
 export interface RenderFinalOptions {
   /** Called after each tile with `done / total`, then once with 1. */
   onProgress?: (fraction: number) => void;
+  /** Keep the HDR float frame on the result (see `RenderHookOptions.keepFloat`). */
+  keepFloat?: boolean;
 }
 
 /**
  * Wait until every input a final frame draws from matches the document: the
  * grid, then what is derived from it — the colour/shade/tree maps
  * and the wave field (a fresh wave edit queues a new field; rendering before it
- * lands would draw the old waves) — and the decoded assets: the atmosphere
+ * lands would draw the old waves), the terrain analysis layers (terrain AO) —
+ * and the decoded assets: the atmosphere
  * tables (stars, cloud colours, cloud pattern), the texture maps and the
  * background/foreground images. A load-then-render (the Render button right
  * after File ▸ Load, a script's `Render`) otherwise draws an untextured frame
@@ -151,11 +176,24 @@ export interface RenderFinalOptions {
  */
 export async function whenRenderInputsSettled(): Promise<void> {
   await whenTerrainSettled();
+  // Registered derived inputs: the Enhanced terrain analysis (terrain AO's
+  // horizon bake, scene/terrainAnalysis.ts), only scheduled when asked for.
+  // They settle before the colour maps: the analysis' wetness is an input of
+  // the ecological tree placement (scene/treeEcology.ts).
+  await whenRegisteredRenderInputsSettled();
   await whenColorMapsSettled();
   await whenWaveFieldSettled();
+  await whenOceanFieldSettled();
   await whenAtmosphereAssetsSettled();
   await whenTextureAssetsSettled();
   await whenImageAssetsSettled();
+  // Enhanced inputs a terrain feature reads (material splatting): the
+  // analysis layers and the ground maps' relief layers. No-ops when unused;
+  // the syncs pick up a feature switch made since the last document change.
+  syncTerrainAnalysis();
+  await whenTerrainAnalysisSettled();
+  syncTextureRelief();
+  await whenTextureReliefSettled();
 }
 
 /**
@@ -190,6 +228,7 @@ export async function renderFinal(options: RenderFinalOptions = {}): Promise<Ren
       supersample: settings.image_supersample,
       onProgress: options.onProgress,
       isCancelled: () => cancelRequested,
+      keepFloat: options.keepFloat,
     });
   } finally {
     release();

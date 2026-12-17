@@ -15,12 +15,23 @@
 import { useState } from 'react';
 
 import { Button, Field, Stack, Toggle } from '@/app/ui';
+import type { RoleFilter } from '@/scene/materialRoles';
+import { useMaterialUi } from '@/scene/materialUiState';
 import { selectSettings, useSceneStore } from '@/scene/store';
 import { useUiStore } from '@/scene/uiState';
 
 import { FlagToggle, Group, GroupTitle, Note, applySettings as apply } from './shared';
 import { TexturePickerDialog } from './texture/TexturePickerDialog';
 import { TEXTURE_GROUPS, type TextureGroupId } from './texture/textureSlots';
+
+/** The Materials role each texture group's slots belong to. */
+const TEXTURE_GROUP_ROLES: Record<TextureGroupId, RoleFilter> = {
+  sky: 'sky',
+  house: 'houses',
+  tree: 'trees',
+  ground: 'terrain',
+  water: 'water',
+};
 
 export function TextureScreen() {
   const settings = useSceneStore(selectSettings);
@@ -73,9 +84,20 @@ export function TextureScreen() {
           </Field>
           <Stack gap={4}>
             {TEXTURE_GROUPS.map((group) => (
-              <Button key={group.id} onClick={() => setOpenGroup(group.id)}>
-                {group.button}
-              </Button>
+              <div key={group.id} style={{ display: 'flex', gap: 4 }}>
+                <Button style={{ flex: '1 1 auto' }} onClick={() => setOpenGroup(group.id)}>
+                  {group.button}
+                </Button>
+                <Button
+                  title="Edit these slots (colour, attributes and texture) in the Materials panel"
+                  aria-label={`Edit ${group.button} in the Materials panel`}
+                  onClick={() =>
+                    useMaterialUi.getState().openPanel({ role: TEXTURE_GROUP_ROLES[group.id] })
+                  }
+                >
+                  Materials…
+                </Button>
+              </div>
             ))}
           </Stack>
         </Group>

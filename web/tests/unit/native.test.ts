@@ -8,7 +8,11 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 
 import { MemoryBlobStore, sha256Hex } from '@/io/blobStore';
-import { createDefaultDocument } from '@/scene/document';
+import {
+  createDefaultDocument,
+  EXTENSION_LIST_FIELDS,
+  EXTENSION_RECORD_FIELDS,
+} from '@/scene/document';
 import {
   documentFromNative,
   documentToNative,
@@ -104,8 +108,11 @@ describe('.vscape round-trip', () => {
     // plain `z.object` silently strips a key it does not list. Pinning its keys
     // to a fresh document's makes a new `SceneDocument` field that was not added
     // to the schema fail here instead of being lost on the next round trip.
+    // Optional fields are absent from a fresh document, so they are listed here
+    // (the opaque editor extensions are covered by legacy-drop.test.ts).
+    const optionalKeys = ['geo', 'materials', ...EXTENSION_RECORD_FIELDS, ...EXTENSION_LIST_FIELDS];
     expect(new Set(Object.keys(sceneDocumentSchema.shape))).toEqual(
-      new Set(Object.keys(createDefaultDocument())),
+      new Set([...Object.keys(createDefaultDocument()), ...optionalKeys]),
     );
   });
 

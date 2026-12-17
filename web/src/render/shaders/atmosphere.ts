@@ -22,6 +22,8 @@
 import { MOON_SHADE_SCALE } from '../atmosphere';
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
 import { AERIAL_GLSL } from './aerial';
+import { OUTPUT_ENCODING_GLSL } from './outputEncoding';
+import { SKY_GLSL } from './sky';
 import { TONE_MAP_GLSL } from './toneMap';
 
 /**
@@ -99,6 +101,7 @@ uniform float uDiscSlot;
 ${PER_FRAME_GLSL}
 
 ${TONE_MAP_GLSL}
+${OUTPUT_ENCODING_GLSL}
 ${AERIAL_GLSL}
 
 layout(location = 1) out vec4 fragSlot;
@@ -140,18 +143,24 @@ void main() {
     ivec3 litSlot = evaluate(material, shade);
     out3 = (litTexel * alpha + litSlot * (255 - alpha)) / 255;
   }
-#if AERIAL_PERSPECTIVE
+#if AERIAL_PERSPECTIVE && !PHYSICAL_SKY
   // Enhanced aerial perspective at the world origin — the same point Classic
   // hazes the disc with (uDiscHaze.w is its weight). The sky-haze slot is the
   // disc's in-scatter colour, and the world origin keeps a body at infinity
-  // from being extinguished by its literal 1.5e11 m distance.
+  // from being extinguished by its literal 1.5e11 m distance. The physical
+  // sky instead dims and reddens the sun through its light colour (uLight).
   out3 = ivec3(clamp(aerialPerspective(vec3(out3), vec3(0.0), uDiscHaze.xyz),
                      0.0, 255.0));
 #endif
+#if HDR_PIPELINE
+  // A display colour: decoded to linear, the resolve's OETF restores it.
+  fragColor = vec4(srgbToLinear(vec3(out3) / 255.0), 1.0);
+#else
 #if TONE_MAPPING
   fragColor = vec4(clamp(toneMap(vec3(out3) / 255.0), 0.0, 1.0), 1.0);
 #else
   fragColor = vec4(vec3(out3) / 255.0, 1.0);
+#endif
 #endif
   fragSlot = vec4(uDiscSlot / 255.0, 0.0, 0.0, 1.0);
 }
@@ -165,31 +174,90 @@ layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aColour;
 
 out vec3 vColour;
+#if PHYSICAL_SKY
+out vec3 vWorld;
+#endif
 
 ${PER_FRAME_GLSL}
 
 void main() {
   vColour = aColour;
+#if PHYSICAL_SKY
+  vWorld = aPosition;
+#endif
   gl_Position = uViewProj * vec4(aPosition, 1.0);
 }
 `;
 
+/**
+ * The dome and horizon fragment. With \`PHYSICAL_SKY\` the dome
+ * (\`uSkyPass\` = 1) takes the atmosphere model's radiance toward the fragment
+ * instead of the slot colour, and the horizon plane (\`uSkyPass\` = 2) gets the
+ * model's aerial perspective over its haze-free evaluated colour; both then
+ * take the exposure gain like a lit colour.
+ */
 export const ATMOSPHERE_FRAGMENT = `
 precision highp float;
 
 in vec3 vColour;
+#if PHYSICAL_SKY
+in vec3 vWorld;
+uniform float uSkyPass;
+#endif
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragSlot;
 
 ${PER_FRAME_GLSL}
 
+${SKY_GLSL}
 ${TONE_MAP_GLSL}
+${OUTPUT_ENCODING_GLSL}
+
+#if PHYSICAL_SKY
+vec3 physicalAtmosphere(vec3 colour) {
+#if HDR_PIPELINE
+  // The vertex colour is display-encoded: lit in linear light like the
+  // terrain. The sky's own radiance is already linear (uSkyParams.y = 1).
+  colour = srgbToLinear(colour);
+#endif
+  float gain = uLight.w / 128.0;
+  if (uSkyPass > 1.5) {
+    // The evaluated colour is already gained: undo it for the in-scatter mix.
+    vec3 lit = colour * 255.0 / max(gain, 1e-3);
+    return aerialPhysical(lit, vWorld) * gain / 255.0;
+  }
+  if (uSkyPass > 0.5) {
+    vec3 dir = normalize(vWorld - uCameraPos.xyz);
+    return skyToScene(skyRadiance(dir)) * gain / 255.0;
+  }
+  return colour;
+}
+#endif
 
 void main() {
+#if PHYSICAL_SKY
+  vec3 colour = physicalAtmosphere(vColour);
+#if HDR_PIPELINE
+  // physicalAtmosphere already works in linear light under HDR_PIPELINE.
+  fragColor = vec4(hdrRadiance(colour), 1.0);
+#else
+#if TONE_MAPPING
+  fragColor = vec4(toneMap(colour), 1.0);
+#else
+  fragColor = vec4(colour, 1.0);
+#endif
+#endif
+#else
+#if HDR_PIPELINE
+  // A display colour: decoded to linear, the resolve's OETF restores it.
+  fragColor = vec4(srgbToLinear(vColour), 1.0);
+#else
 #if TONE_MAPPING
   fragColor = vec4(toneMap(vColour), 1.0);
 #else
   fragColor = vec4(vColour, 1.0);
+#endif
+#endif
 #endif
   fragSlot = vec4(1.0 / 255.0, 0.0, 0.0, 1.0);
 }
@@ -302,6 +370,7 @@ float cloudEdgeFade(vec3 world) {
 
 ${TONE_MAP_GLSL}
 #endif
+${OUTPUT_ENCODING_GLSL}
 
 void main() {
   if (vAlpha <= 0.0) discard;
@@ -320,10 +389,15 @@ void main() {
   if (fragColor.a <= 0.0) discard;
 #endif
 #endif
+#if HDR_PIPELINE
+  // A display colour: decoded to linear (the coverage alpha is untouched).
+  fragColor.rgb = srgbToLinear(fragColor.rgb);
+#else
 #if TONE_MAPPING
   // Tone-map the colour only: the layer's alpha is its coverage, and touching
   // it would change how it composites.
   fragColor.rgb = toneMap(fragColor.rgb);
+#endif
 #endif
   // Clouds carry the cloud slot; it has no flare attributes by default, but
   // the mark also says "a scene span wrote this pixel" (never index 0).
@@ -436,6 +510,7 @@ uniform float uAntialias;
 ${PER_FRAME_GLSL}
 
 ${TONE_MAP_GLSL}
+${OUTPUT_ENCODING_GLSL}
 
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragSlot;
@@ -456,11 +531,16 @@ void main() {
       alpha = ${STAR_SPLAT[2].alpha.toFixed(3)};
     }
   }
+#if HDR_PIPELINE
+  // A display colour: decoded to linear (the coverage alpha is untouched).
+  fragColor = vec4(srgbToLinear(colour), alpha);
+#else
 #if TONE_MAPPING
   // The star colour is tone-mapped; its coverage alpha is not.
   fragColor = vec4(toneMap(colour), alpha);
 #else
   fragColor = vec4(colour, alpha);
+#endif
 #endif
   fragSlot = vec4(1.0 / 255.0, 0.0, 0.0, 1.0);
 }

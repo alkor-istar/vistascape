@@ -10,7 +10,22 @@
  * test of the tile transform — if the tile's matrix or viewport were wrong,
  * the two images would sample different rays and differ.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+import type * as SkyModule from '@/render/sky';
+
+/** The `linearOutput` argument of every `setSkyUniforms` call (HDR wiring). */
+const skyLinear = vi.hoisted(() => [] as boolean[]);
+vi.mock('@/render/sky', async (importOriginal) => {
+  const actual = await importOriginal<typeof SkyModule>();
+  return {
+    ...actual,
+    setSkyUniforms: (...args: Parameters<typeof actual.setSkyUniforms>) => {
+      skyLinear.push(args[3] === true);
+      actual.setSkyUniforms(...args);
+    },
+  };
+});
 
 import { createDefaultDocument, type SceneDocument } from '@/scene/document';
 import type { TerrainGrid } from '@/scene/terrain';
@@ -630,10 +645,61 @@ describe('tiled final render', () => {
       requests.push(request);
       return original(request, ...rest);
     };
-    const features = resolveFeatures(true);
+    // HDR off: the flags reach drawFrame as the very same object.
+    const features = resolveFeatures(true, { hdrPipeline: false });
     const result = await renderer.renderImageAsync(100, 100, 'enhanced', { features });
     expect(result).not.toBeNull();
     expect(requests.at(-1)?.features).toBe(features);
+    // HDR on, on a device whose target is not float (the test context): every
+    // other flag passes through and the frame falls back to the in-shader curve.
+    const hdr = resolveFeatures(true, { hdrPipeline: true });
+    await renderer.renderImageAsync(100, 100, 'enhanced', { features: hdr });
+    expect(requests.at(-1)?.features).toEqual({ ...hdr, hdrPipeline: false });
+  });
+
+  it('switches the physical sky to linear output exactly when the frame is HDR', () => {
+    const { renderer } = rendererFor();
+    const internals = renderer as unknown as {
+      scene: unknown;
+      drawFrame: (
+        request: object,
+        width: number,
+        height: number,
+        stats: object,
+        scene: unknown,
+      ) => void;
+    };
+    const stats = { width: 64, height: 64, chunks: 0, triangles: 0, trees: 0, empty: true };
+    for (const hdr of [true, false, true]) {
+      skyLinear.length = 0;
+      internals.drawFrame(
+        {
+          width: 64,
+          height: 64,
+          target: 'final',
+          mode: 'enhanced',
+          features: resolveFeatures(true, { hdrPipeline: hdr }),
+        },
+        64,
+        64,
+        stats,
+        internals.scene,
+      );
+      expect(skyLinear.length).toBeGreaterThan(0);
+      expect(skyLinear.every((linear) => linear === hdr)).toBe(true);
+    }
+    // The preview on a device without half-float targets drops the flag, so
+    // the sky stays display-encoded.
+    skyLinear.length = 0;
+    renderer.render({
+      width: 64,
+      height: 64,
+      target: 'preview',
+      mode: 'enhanced',
+      features: resolveFeatures(true, { hdrPipeline: true }),
+    });
+    expect(skyLinear.length).toBeGreaterThan(0);
+    expect(skyLinear.every((linear) => !linear)).toBe(true);
   });
 
   it('cancels the async form between tiles', async () => {

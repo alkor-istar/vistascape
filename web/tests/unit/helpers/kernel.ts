@@ -38,6 +38,7 @@ export interface TestKernel {
     colorParams?: string,
     overlay?: Uint8Array,
     storedCodes?: Uint8Array,
+    wetness?: Uint8Array,
   ): Uint8Array;
   /** The per-tree instance records. */
   treeInstances(
@@ -112,6 +113,7 @@ export async function loadKernel(): Promise<TestKernel> {
         colorParams = '',
         overlay = new Uint8Array(0),
         storedCodes = new Uint8Array(0),
+        wetness = new Uint8Array(0),
       ) =>
         glue.tree_placement(
           data,
@@ -122,6 +124,7 @@ export async function loadKernel(): Promise<TestKernel> {
           colorParams,
           overlay,
           storedCodes,
+          wetness,
         ),
       treeInstances: (data, width, height, codes, params) =>
         glue.tree_instances(data, width, height, codes, params),

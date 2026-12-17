@@ -31,6 +31,15 @@ import type { Program } from './gpu/program';
 
 import { TREE_INSTANCE_STRIDE, type TreeLayer } from '@/scene/treeLayer';
 
+import {
+  impostorKey,
+  templateBounds,
+  type ImpostorBakeSource,
+  type ImpostorBounds,
+  type ImpostorSlot,
+  type TreeImpostorAtlas,
+} from './treeImpostors';
+
 /** The 2D depth buckets the kernel builds (`lod/21`, 0..=6). */
 const DEPTHS_2D = 7;
 /** The 3D depth buckets the kernel builds (`clamp(lod/18 + detail, 4, 8)`). */
@@ -72,6 +81,8 @@ interface GpuTemplate {
   indexCount: number;
   /** The 3D crown's bounding ellipsoid (`crownOf`); null for the 2D kinds. */
   crown: TreeCrown | null;
+  /** The template's bounding sphere (the impostor bake's frame). */
+  bounds: ImpostorBounds;
   vao: WebGLVertexArrayObject | null;
   vertexBuffer: WebGLBuffer | null;
   indexBuffer: WebGLBuffer | null;
@@ -134,6 +145,7 @@ function createTemplate(gl: WebGL2RenderingContext, template: ParsedTemplate): G
     vertexCount: template.vertexCount,
     indexCount: template.indexCount,
     crown: template.crown,
+    bounds: templateBounds(template.vertices, template.vertexCount, TEMPLATE_VERTEX_FLOATS),
     vao: objects.vao,
     vertexBuffer: objects.vertexBuffer,
     indexBuffer: objects.indexBuffer,
@@ -192,6 +204,12 @@ export interface TreeDrawParams {
   cellRows?: number;
   /** What the mask was built from; a change rebuilds the instance buffers. */
   cellKey?: string;
+  /**
+   * Enhanced octahedral impostors (`TREE_IMPOSTORS`, render/treeImpostors.ts):
+   * in the preview, a 3D tree under `impostorPx` draws from this atlas
+   * (`drawImpostors`) instead of its blade fan. Null/absent keeps the blades.
+   */
+  impostors?: TreeImpostorAtlas | null;
 }
 
 export interface TreeDrawStats {
@@ -215,6 +233,8 @@ export interface TreeDrawStats {
   uploadBytes: number;
   /** Where `cpuMs` went, in milliseconds. */
   phases: { cull: number; bucket: number; pack: number; upload: number };
+  /** Of `instances`, the trees drawn as octahedral impostors. */
+  impostors?: number;
 }
 
 /** The species' 2D billboard texture (rule 6): its size drives the mip level. */
@@ -429,6 +449,20 @@ export function templateKeyOf(species: number, depth: number, kind: number, vari
   return ((species * TEMPLATE_KINDS + kind) * DEPTH_SLOTS + depth) * MAX_VARIANTS + variant;
 }
 const TEMPLATE_SLOTS = 4 * TEMPLATE_KINDS * DEPTH_SLOTS * MAX_VARIANTS;
+/** Impostor buckets (one per atlas layer) follow the template slots. */
+const IMPOSTOR_BUCKETS = 16;
+const BUCKET_SLOTS = TEMPLATE_SLOTS + IMPOSTOR_BUCKETS;
+/** The 3D depths an impostor bakes from, best first. */
+const IMPOSTOR_BAKE_DEPTHS = [6, 7, 5, 8, 4];
+
+/** One atlas layer's instance buffer. */
+interface ImpostorBucket {
+  vao: WebGLVertexArrayObject | null;
+  instanceBuffer: WebGLBuffer | null;
+  capacity: number;
+  drawCount: number;
+  slot: ImpostorSlot | null;
+}
 
 /** The variant a missing deep 3D template falls back to (`trees::fallback_variant`). */
 function fallbackVariant(kind: number, variant: number): number {
@@ -612,9 +646,15 @@ export class TreeRenderer {
     this.chunkDistance[a]! - this.chunkDistance[b]! || a - b;
   /** Per chunk: 1 when its padded AABB is entirely inside the frustum. */
   private insideChunk = new Uint8Array(0);
-  private bucketCounts = new Uint32Array(TEMPLATE_SLOTS);
-  private bucketOffsets = new Uint32Array(TEMPLATE_SLOTS);
-  private bucketCursor = new Uint32Array(TEMPLATE_SLOTS);
+  private bucketCounts = new Uint32Array(BUCKET_SLOTS);
+  private bucketOffsets = new Uint32Array(BUCKET_SLOTS);
+  private bucketCursor = new Uint32Array(BUCKET_SLOTS);
+  /** The impostor buckets' GL objects (by atlas layer), created on first use. */
+  private impostorBuckets: ImpostorBucket[] = [];
+  private impostorQuad: WebGLBuffer | null = null;
+  private impostorProgramKey = '';
+  /** The (species, variant) keys the chunked layer uses, for the bake. */
+  private usedKeys: { chunked: ChunkedLayer | null; keys: number[] } = { chunked: null, keys: [] };
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
@@ -740,6 +780,8 @@ export class TreeRenderer {
       params.impostorPx ?? null,
       // The cell gate (R6): same camera/spacing/range/box ⇒ same mask.
       params.cellKey ?? '',
+      // The impostor atlas (a rebake moves the slots).
+      params.preview && params.threeD && params.impostors ? params.impostors.generation : -1,
     ]);
 
     gl.enable(gl.DEPTH_TEST);
@@ -916,7 +958,9 @@ export class TreeRenderer {
     const sizeOf = chunked.size;
     const billboards = params.threeD ? null : params.billboards;
     const ppm = params.pixelsPerMetre;
+    const impostors = params.preview && params.threeD ? (params.impostors ?? null) : null;
     let kept = 0;
+    let impostorCount = 0;
     for (let k = 0; k < alive; k += 1) {
       const dist = distances[k]!;
       if (dist > cutoff) {
@@ -930,7 +974,20 @@ export class TreeRenderer {
       // The *screen* height of the tree: `h·(M/2)·F/d`, not the renderer's
       // `h·focal·maxdim/d` (which is the bend test's unit and ~10x larger).
       const px = (size * ppm) / Math.max(dist, 1e-9);
-      const threeD = params.threeD && !(params.preview && px < impostorPx);
+      const far = params.preview && px < impostorPx;
+      if (impostors && far) {
+        // Enhanced: the far tree draws from its octahedral impostor.
+        const baked = impostors.slotFor(species, variant3dOf[i]!);
+        if (baked && baked.layer < IMPOSTOR_BUCKETS) {
+          const slot = TEMPLATE_SLOTS + baked.layer;
+          slotOf[k] = slot;
+          counts[slot]! += 1;
+          kept += 1;
+          impostorCount += 1;
+          continue;
+        }
+      }
+      const threeD = params.threeD && !far;
       // Rule 6: the textured billboard replaces the blades only in 2D mode, and
       // only for a species whose texture is loaded. The 3D path ignores
       // `tree_texture`, and the preview's impostor stays a blade fan.
@@ -959,7 +1016,7 @@ export class TreeRenderer {
     // tree; the species and variant stay in the CPU-side arrays).
     const offsets = this.bucketOffsets;
     let running = 0;
-    for (let s = 0; s < TEMPLATE_SLOTS; s += 1) {
+    for (let s = 0; s < BUCKET_SLOTS; s += 1) {
       offsets[s] = running;
       running += counts[s]!;
     }
@@ -1011,6 +1068,32 @@ export class TreeRenderer {
       stats.triangles += (template.indexCount / 3) * n;
       stats.drawCalls += 1;
     }
+    for (const bucket of this.impostorBuckets) bucket.drawCount = 0;
+    if (impostors) {
+      for (let layer = 0; layer < IMPOSTOR_BUCKETS; layer += 1) {
+        const s = TEMPLATE_SLOTS + layer;
+        const n = counts[s]!;
+        if (n === 0) continue;
+        const bucket = this.impostorBucket(layer);
+        if (!bucket) continue;
+        bucket.drawCount = n;
+        bucket.slot = this.bucketSlot(impostors, layer);
+        gl.bindVertexArray(bucket.vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, bucket.instanceBuffer);
+        if (bucket.capacity < n) {
+          bucket.capacity = Math.max(n, bucket.capacity * 2);
+          gl.bufferData(gl.ARRAY_BUFFER, bucket.capacity * floatsPer * 4, gl.DYNAMIC_DRAW);
+        }
+        const from = offsets[s]! * floatsPer;
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, scratch.subarray(from, from + n * floatsPer));
+        uploaded += n * floatsPer * 4;
+        stats.buckets[s] = n;
+        stats.instances += n;
+        stats.triangles += 2 * n;
+        stats.drawCalls += 1;
+      }
+    }
+    stats.impostors = impostorCount;
     gl.bindVertexArray(null);
     const finished = performance.now();
     stats.phases.upload = finished - afterPack;
@@ -1041,6 +1124,158 @@ export class TreeRenderer {
         0,
         template.drawCount,
       );
+    }
+    gl.bindVertexArray(null);
+  }
+
+  /**
+   * The (species, 3D variant) keys the layer's trees use (`impostorKey`): what
+   * the impostor atlas bakes. Cached per chunked layer.
+   */
+  impostorKeys(layer: TreeLayer | null, sizes: readonly number[]): number[] {
+    if (!layer || layer.count === 0) return [];
+    const sizesKey = sizes.join(',');
+    if (this.chunkedFor.layer !== layer || this.chunkedFor.sizes !== sizesKey || !this.chunked) {
+      this.chunked = chunkLayer(layer, sizes);
+      this.chunkedFor = { layer, sizes: sizesKey };
+      this.frameKey = '';
+    }
+    const chunked = this.chunked;
+    if (this.usedKeys.chunked === chunked) return this.usedKeys.keys;
+    const seen = new Uint8Array(16);
+    for (let i = 0; i < chunked.species.length; i += 1) {
+      seen[impostorKey(chunked.species[i]! & 3, chunked.variant3d[i]! & 3)] = 1;
+    }
+    const keys: number[] = [];
+    seen.forEach((flag, key) => {
+      if (flag) keys.push(key);
+    });
+    this.usedKeys = { chunked, keys };
+    return keys;
+  }
+
+  /** The 3D template an impostor of (species, variant) bakes from, or null. */
+  impostorSource(species: number, variant: number): ImpostorBakeSource | null {
+    for (const depth of IMPOSTOR_BAKE_DEPTHS) {
+      const slot = this.lookup(species, depth, KIND_3D, variant);
+      const template = slot >= 0 ? this.slots[slot] : null;
+      if (!template?.vertexBuffer || !template.indexBuffer) continue;
+      return {
+        vertexBuffer: template.vertexBuffer,
+        indexBuffer: template.indexBuffer,
+        indexCount: template.indexCount,
+        vertexFloats: TEMPLATE_VERTEX_FLOATS,
+        bounds: template.bounds,
+        crown: template.crown,
+      };
+    }
+    return null;
+  }
+
+  /** The baked slot an atlas layer holds (any key drawing from it). */
+  private bucketSlot(atlas: TreeImpostorAtlas, layer: number): ImpostorSlot | null {
+    for (let key = 0; key < 16; key += 1) {
+      const slot = atlas.slotFor(key >> 2, key & 3);
+      if (slot && slot.layer === layer) return slot;
+    }
+    return null;
+  }
+
+  /** The GL objects of impostor bucket `layer`, created on first use. */
+  private impostorBucket(layer: number): ImpostorBucket | null {
+    const gl = this.gl;
+    while (this.impostorBuckets.length <= layer) {
+      this.impostorBuckets.push({
+        vao: null,
+        instanceBuffer: null,
+        capacity: 0,
+        drawCount: 0,
+        slot: null,
+      });
+    }
+    const bucket = this.impostorBuckets[layer]!;
+    if (bucket.vao) return bucket;
+    if (!this.impostorQuad) {
+      this.impostorQuad = gl.createBuffer();
+      if (!this.impostorQuad) return null;
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.impostorQuad);
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+        gl.STATIC_DRAW,
+      );
+    }
+    bucket.vao = gl.createVertexArray();
+    bucket.instanceBuffer = gl.createBuffer();
+    if (!bucket.vao || !bucket.instanceBuffer) {
+      if (bucket.vao) gl.deleteVertexArray(bucket.vao);
+      if (bucket.instanceBuffer) gl.deleteBuffer(bucket.instanceBuffer);
+      bucket.vao = null;
+      bucket.instanceBuffer = null;
+      return null;
+    }
+    bucket.capacity = 256;
+    gl.bindBuffer(gl.ARRAY_BUFFER, bucket.instanceBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, bucket.capacity * TREE_INSTANCE_FLOATS * 4, gl.DYNAMIC_DRAW);
+    // A new VAO needs its attributes bound for the impostor program.
+    this.impostorProgramKey = '';
+    return bucket;
+  }
+
+  /**
+   * Draw the impostor buckets the last `draw` uploaded, under the impostor
+   * program (`TREE_IMPOSTOR_VERTEX`/`_FRAGMENT`); the atlas must be bound.
+   */
+  drawImpostors(program: Program, sizes: readonly number[]): void {
+    const gl = this.gl;
+    if (!this.impostorBuckets.some((bucket) => bucket.drawCount > 0)) return;
+    if (this.impostorProgramKey !== program.key) {
+      this.impostorProgramKey = program.key;
+      const corner = program.attribute('aCorner');
+      const perInstance = INSTANCE_ATTRIBUTES.map(
+        ([name, size, offset]) => [program.attribute(name), size, offset] as const,
+      );
+      for (const bucket of this.impostorBuckets) {
+        if (!bucket.vao) continue;
+        gl.bindVertexArray(bucket.vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.impostorQuad);
+        if (corner >= 0) {
+          gl.enableVertexAttribArray(corner);
+          gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 8, 0);
+          gl.vertexAttribDivisor(corner, 0);
+        }
+        gl.bindBuffer(gl.ARRAY_BUFFER, bucket.instanceBuffer);
+        for (const [location, size, offset] of perInstance) {
+          if (location < 0) continue;
+          gl.enableVertexAttribArray(location);
+          gl.vertexAttribPointer(location, size, gl.FLOAT, false, TREE_INSTANCE_FLOATS * 4, offset);
+          gl.vertexAttribDivisor(location, 1);
+        }
+      }
+    }
+    for (const bucket of this.impostorBuckets) {
+      const slot = bucket.slot;
+      if (bucket.drawCount === 0 || !slot || !bucket.vao) continue;
+      const { centre, radius } = slot.bounds;
+      gl.uniform3f(program.uniform('uImpostorCentre'), centre[0], centre[1], centre[2]);
+      gl.uniform1f(program.uniform('uImpostorRadius'), radius);
+      gl.uniform1f(program.uniform('uImpostorLayer'), slot.layer);
+      gl.uniform1f(program.uniform('uTreeSize'), sizes[slot.species] ?? 1);
+      const crown = slot.crown;
+      gl.uniform3f(
+        program.uniform('uCrownCentre'),
+        crown?.centre[0] ?? 0,
+        crown?.centre[1] ?? 0,
+        crown?.centre[2] ?? 0,
+      );
+      gl.uniform3f(
+        program.uniform('uCrownRadius'),
+        crown?.radius[0] ?? 0,
+        crown?.radius[1] ?? 0,
+        crown?.radius[2] ?? 0,
+      );
+      gl.bindVertexArray(bucket.vao);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, bucket.drawCount);
     }
     gl.bindVertexArray(null);
   }
@@ -1088,6 +1323,14 @@ export class TreeRenderer {
 
   dispose(): void {
     this.disposeTemplates();
+    const gl = this.gl;
+    for (const bucket of this.impostorBuckets) {
+      if (bucket.vao) gl.deleteVertexArray(bucket.vao);
+      if (bucket.instanceBuffer) gl.deleteBuffer(bucket.instanceBuffer);
+    }
+    this.impostorBuckets = [];
+    if (this.impostorQuad) gl.deleteBuffer(this.impostorQuad);
+    this.impostorQuad = null;
     this.chunked = null;
     this.chunkedFor = { layer: null, sizes: '' };
   }

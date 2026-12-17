@@ -17,6 +17,14 @@
  */
 import { sceneBlobStore } from '@/io/blobStore';
 import { getKernelClient } from '@/kernel/singleton';
+import {
+  MULTI_SCATTER_SIZE,
+  TRANSMITTANCE_HEIGHT,
+  TRANSMITTANCE_WIDTH,
+  atmosphereParams,
+  atmosphereVector,
+} from '@/render/skyModel';
+import { CLOUD_NOISE_SEED, CLOUD_NOISE_SIZE } from '@/render/volumetricClouds';
 
 import { createAssetQueue } from './assetQueue';
 import type { SceneDocument } from './document';
@@ -34,6 +42,18 @@ export interface AtmosphereAssets {
   cloudTable: Uint8Array;
   /** 256 × 256 density bytes, row-major, or null when clouds are off. */
   cloudPattern: Uint8Array | null;
+  /**
+   * The physical sky's kernel tables (`sky_luts`: transmittance then
+   * multi-scattering, RGBA binary16), or null/absent when `sky_model` is the
+   * slot sky.
+   */
+  skyTables?: Uint16Array | null;
+  /**
+   * The volumetric clouds' tileable noise (`cloud_noise`, `CLOUD_NOISE_SIZE³`
+   * RGBA8), or null/absent when the clouds are off or flat
+   * (`cloud_thickness` 0).
+   */
+  cloudNoise?: Uint8Array | null;
 }
 
 export interface AtmosphereAssetsState {
@@ -52,6 +72,15 @@ export interface AtmosphereAssetsKernel {
     rgb: [number, number, number],
   ): Promise<Uint8Array>;
   cloudPattern(size: number, seed: number): Promise<Uint8Array>;
+  /** Optional: a kernel without it never yields the volumetric-cloud noise. */
+  cloudNoise?(size: number, seed: number): Promise<Uint8Array>;
+  /** Optional: a kernel without it never yields physical-sky tables. */
+  skyLuts?(
+    atmosphere: number[],
+    transmittanceWidth: number,
+    transmittanceHeight: number,
+    multiScatterSize: number,
+  ): Promise<Uint16Array>;
 }
 
 let kernel: AtmosphereAssetsKernel | null = null;
@@ -66,6 +95,8 @@ const CANCEL_RETRIES = 3;
 const starCache = new Map<number, Uint8Array>();
 const tableCache = new Map<string, Uint8Array>();
 const patternCache = new Map<string, Uint8Array>();
+const skyCache = new Map<string, Uint16Array>();
+const noiseCache = new Map<string, Uint8Array>();
 
 function getKernel(): AtmosphereAssetsKernel {
   kernel ??= getKernelClient();
@@ -78,6 +109,8 @@ export function setAtmosphereAssetsKernel(next: AtmosphereAssetsKernel | null): 
   starCache.clear();
   tableCache.clear();
   patternCache.clear();
+  skyCache.clear();
+  noiseCache.clear();
 }
 
 /** The cache key for the document's atmosphere inputs. */
@@ -94,7 +127,45 @@ export function atmosphereAssetsKey(document: SceneDocument): string {
     settings.clouds,
     rgb.join(','),
     blob,
+    settings.sky_model,
+    settings.sky_model === 1 ? settings.atmosphere.join(',') : '',
+    settings.cloud_thickness > 0 ? 1 : 0,
   ].join('|');
+}
+
+/** The physical sky's kernel tables, cached by the sanitised atmosphere. */
+async function loadSkyTables(
+  document: SceneDocument,
+  client: AtmosphereAssetsKernel,
+): Promise<Uint16Array | null> {
+  if (document.settings.sky_model !== 1 || !client.skyLuts) return null;
+  const vector = atmosphereVector(atmosphereParams(document.settings.atmosphere));
+  const key = vector.join(',');
+  const cached = skyCache.get(key);
+  if (cached) return cached;
+  const tables = await client.skyLuts(
+    vector,
+    TRANSMITTANCE_WIDTH,
+    TRANSMITTANCE_HEIGHT,
+    MULTI_SCATTER_SIZE,
+  );
+  skyCache.set(key, tables);
+  return tables;
+}
+
+/** The volumetric clouds' noise volume (constant: one size and seed). */
+async function loadCloudNoise(
+  document: SceneDocument,
+  client: AtmosphereAssetsKernel,
+): Promise<Uint8Array | null> {
+  const settings = document.settings;
+  if (settings.clouds === 0 || !(settings.cloud_thickness > 0) || !client.cloudNoise) return null;
+  const key = `${CLOUD_NOISE_SIZE}:${CLOUD_NOISE_SEED}`;
+  const cached = noiseCache.get(key);
+  if (cached) return cached;
+  const noise = await client.cloudNoise(CLOUD_NOISE_SIZE, CLOUD_NOISE_SEED);
+  noiseCache.set(key, noise);
+  return noise;
 }
 
 /** The cloud bitmap: the imported section, or the generated pattern. */
@@ -159,7 +230,9 @@ async function loadAssets(document: SceneDocument): Promise<AtmosphereAssets> {
   }
 
   const cloudPattern = settings.clouds !== 0 ? await loadCloudPattern(document, client) : null;
-  return { stars, cloudTable, cloudPattern };
+  const skyTables = await loadSkyTables(document, client);
+  const cloudNoise = await loadCloudNoise(document, client);
+  return { stars, cloudTable, cloudPattern, skyTables, cloudNoise };
 }
 
 const queue = createAssetQueue<AtmosphereAssetsState, AtmosphereAssets>({

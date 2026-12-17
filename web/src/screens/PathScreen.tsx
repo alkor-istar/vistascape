@@ -23,6 +23,7 @@ import styled from 'styled-components';
 import { Button, Field, NumberField, SelectField, SliderField, Stack, Toggle } from '@/app/ui';
 import { openFile, saveFile, withExtension } from '@/io/fileAccess';
 import { setPreviewCameraOverride } from '@/render/previewCamera';
+import { clearTrackOverride, setTrackFrame } from '@/render/trackOverride';
 import type { PathNode, PathState } from '@/scene/document';
 import {
   pathSetting,
@@ -162,10 +163,15 @@ export function speedMetresPerSecond(speed: number, frameRate: number): number {
   return (speed / 100) * frameRate;
 }
 
+/** Owner token of the scrubber's keyframe override. */
+const scrubOwner: object = {};
+
 export function PathScreen() {
   const path = useSceneStore(selectPath);
   const frameRate = useSceneStore((state) => state.document.settings.frame_rate);
   const imageSize = useSceneStore((state) => state.document.settings.image_size);
+  // The keyframe tracks: a scrub shows the animated look at that frame (U8).
+  const animation = useSceneStore((state) => state.document.animation);
   const pathTool = useUiStore((state) => state.pathTool);
   const setPathTool = useUiStore((state) => state.setPathTool);
   const selectedNode = useUiStore((state) => state.selectedPathNode);
@@ -251,13 +257,21 @@ export function PathScreen() {
       pathFrame >= frames.length
     ) {
       setPreviewCameraOverride(null);
+      clearTrackOverride(scrubOwner);
       return;
     }
     setPreviewCameraOverride(pathFrameCamera(frames[pathFrame]!));
-  }, [frames, pathFrame]);
+    setTrackFrame(useSceneStore.getState().document, pathFrame, scrubOwner);
+  }, [frames, pathFrame, animation]);
 
-  // Leaving the screen restores the scene camera, even mid-scrub.
-  useEffect(() => () => setPreviewCameraOverride(null), []);
+  // Leaving the screen restores the scene camera and values, even mid-scrub.
+  useEffect(
+    () => () => {
+      setPreviewCameraOverride(null);
+      clearTrackOverride(scrubOwner);
+    },
+    [],
+  );
 
   // The warnings sit in the Script group, under the Import button, but the
   // panel scrolls: `block: 'nearest'` brings them into view only when the

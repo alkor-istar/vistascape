@@ -26,7 +26,7 @@
  * so the Animation screen's Cancel cannot be confused with Esc / right-click on
  * the viewport.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 
 import {
@@ -46,6 +46,7 @@ import type { AnimationFormat, AnimationFormatSupport } from '@/io/animationWrit
 import { animationFormatSupport } from '@/render/animationExport';
 import { usePathExpansion } from '@/scene/pathRuntime';
 import { selectSettings, useSceneStore } from '@/scene/store';
+import { estimateTrackCost, formatSeconds, COST_LABEL } from '@/scene/tracks';
 import { useUiStore } from '@/scene/uiState';
 
 import {
@@ -55,6 +56,7 @@ import {
   clampImageSize,
   imageSizePresetId,
 } from './ImageScreen';
+import { Timeline } from './animation/Timeline';
 import { Group, GroupTitle, Note, Pending, Row, Status, applySettings as apply } from './shared';
 
 /** The renderers' limits (render/animation.md rule 1). */
@@ -119,6 +121,7 @@ function clampFrame(value: number, last: number): number {
 
 export function AnimationScreen() {
   const settings = useSceneStore(selectSettings);
+  const animationTracks = useSceneStore((state) => state.document.animation);
   const expansion = usePathExpansion();
   const requestScreen = useUiStore((state) => state.requestScreen);
 
@@ -205,6 +208,18 @@ export function AnimationScreen() {
     !running &&
     !finalRenderBusy;
 
+  // Kernel-class keyframe tracks re-derive a map every frame: say so, with an
+  // estimate, before the export starts (usability plan U8 risk).
+  const trackCost = useMemo(
+    () =>
+      estimateTrackCost(
+        { animation: animationTracks },
+        rangeCount,
+        settings.grid_size[0] * settings.grid_size[1],
+      ),
+    [animationTracks, rangeCount, settings.grid_size],
+  );
+
   const largeRenderWarning =
     rangeCount > LARGE_ANIMATION_FRAMES &&
     (width > LARGE_ANIMATION_WIDTH || height > LARGE_ANIMATION_HEIGHT);
@@ -289,6 +304,8 @@ export function AnimationScreen() {
           )}
         </Group>
 
+        <Timeline frameCount={frameCount} />
+
         <Group>
           <GroupTitle>Frame range</GroupTitle>
           <Row>
@@ -331,6 +348,7 @@ export function AnimationScreen() {
           <Field label="Frame rate" help="Playback rate of the video (and the frame timestamps).">
             <NumberField
               value={settings.frame_rate}
+              dataParam="frame_rate"
               min={MIN_ANIMATION_FRAME_RATE}
               max={MAX_ANIMATION_FRAME_RATE}
               step={1}
@@ -422,6 +440,14 @@ export function AnimationScreen() {
             Saved as {safeBase}.{ANIMATION_EXTENSION[activeFormat]}
           </Note>
         </Group>
+
+        {trackCost.classes.length > 0 ? (
+          <Note role="alert" data-testid="animation-track-cost">
+            Keyframe tracks on {trackCost.classes.map((cost) => COST_LABEL[cost]).join(', ')}{' '}
+            rebuild those maps for every frame ({trackCost.kernelFrames} frames). Estimated extra
+            time: about {formatSeconds(trackCost.extraSeconds)} on top of the render.
+          </Note>
+        ) : null}
 
         {largeRenderWarning ? (
           <Note role="alert" data-testid="animation-frame-warning">

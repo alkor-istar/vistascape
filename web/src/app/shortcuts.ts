@@ -122,6 +122,25 @@ export const GLOBAL_SHORTCUTS: readonly ShortcutDefinition[] = [
     enabled: (context) => !context.sessionClosed && (context.canRedo ?? true),
   },
   {
+    id: 'palette',
+    combos: ['Ctrl+K', 'Ctrl+Shift+P'],
+    macCombos: ['Cmd+K', 'Cmd+Shift+P'],
+    label: 'Open the command palette (search settings, commands and screens)',
+    scope: 'global',
+    action: 'palette',
+    // Like the other global shortcuts it stays out of text fields; the palette
+    // handles its own toggle. Another modal dialog keeps the key to itself.
+    enabled: (context) => !context.sessionClosed && !context.dialog,
+  },
+  {
+    id: 'materials',
+    combos: ['M'],
+    label: 'Open or close the Materials panel (Window ▸ Materials)',
+    scope: 'global',
+    action: 'window-materials',
+    enabled: (context) => !context.sessionClosed,
+  },
+  {
     id: 'exit',
     combos: ['Alt+X'],
     label: 'Exit the session (File ▸ Exit)',
@@ -148,6 +167,49 @@ export const LOCAL_SHORTCUTS: readonly ShortcutDefinition[] = [
     scope: 'viewport',
     local: true,
     repeat: true,
+  },
+  {
+    id: 'viewport-frame',
+    combos: ['F'],
+    label: 'Frame the whole terrain in the 3D view',
+    scope: 'viewport',
+    local: true,
+  },
+  {
+    id: 'viewport-sun',
+    combos: ['L'],
+    label: 'Hold L and drag in the 3D view to move the sun',
+    scope: 'viewport',
+    local: true,
+    repeat: true,
+  },
+  {
+    id: 'viewport-recall-view',
+    combos: [
+      'Ctrl+Shift+1',
+      'Ctrl+Shift+2',
+      'Ctrl+Shift+3',
+      'Ctrl+Shift+4',
+      'Ctrl+Shift+5',
+      'Ctrl+Shift+6',
+      'Ctrl+Shift+7',
+      'Ctrl+Shift+8',
+      'Ctrl+Shift+9',
+    ],
+    macCombos: [
+      'Cmd+Shift+1',
+      'Cmd+Shift+2',
+      'Cmd+Shift+3',
+      'Cmd+Shift+4',
+      'Cmd+Shift+5',
+      'Cmd+Shift+6',
+      'Cmd+Shift+7',
+      'Cmd+Shift+8',
+      'Cmd+Shift+9',
+    ],
+    label: 'Go to saved view 1-9 (save views with the Save view button)',
+    scope: 'viewport',
+    local: true,
   },
   {
     id: 'field-step',
@@ -177,6 +239,15 @@ export const LOCAL_SHORTCUTS: readonly ShortcutDefinition[] = [
     label: 'Close the dialog (the render progress dialog cancels)',
     scope: 'dialog',
     local: true,
+  },
+  {
+    id: 'palette-navigate',
+    combos: ['ArrowUp', 'ArrowDown', 'Enter', 'Alt+Enter'],
+    label:
+      'In the command palette: arrows pick a result, Enter runs it or sets the value, Alt+Enter jumps to the setting on its screen',
+    scope: 'dialog',
+    local: true,
+    repeat: true,
   },
   {
     id: 'menu-close',
@@ -393,13 +464,18 @@ export function escapeOwnedElsewhere(event: KeyboardEvent): boolean {
   }
   const doc = globalThis.document;
   return doc
-    ? doc.querySelector('[aria-modal="true"], [role="dialog"], [role="menu"]') !== null
+    ? doc.querySelector(
+        '[aria-modal="true"], [role="dialog"]:not([aria-modal="false"]), [role="menu"]',
+      ) !== null
     : false;
 }
 
 function hasOpenDialog(): boolean {
   return (
-    (globalThis.document?.querySelector('[role="dialog"], [aria-modal="true"]') ?? null) !== null
+    // A non-modal panel (`aria-modal="false"`, e.g. Materials) is not a dialog.
+    (globalThis.document?.querySelector(
+      '[role="dialog"]:not([aria-modal="false"]), [aria-modal="true"]',
+    ) ?? null) !== null
   );
 }
 

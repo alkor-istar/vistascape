@@ -1,20 +1,26 @@
 import isPropValid from '@emotion/is-prop-valid';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Select } from 'react95';
 import styled, { StyleSheetManager, ThemeProvider } from 'styled-components';
 
 import { getAnimationRun, subscribeAnimationRun } from '@/app/animationRun';
 import { BinaryElevationDialog } from '@/app/BinaryElevationDialog';
 import { ClosedScreen } from '@/app/ClosedScreen';
+import { CommandPalette } from '@/app/CommandPalette';
 import { Gallery } from '@/app/gallery/Gallery';
 import { HelpDialogs, type HelpDialogId } from '@/app/HelpDialogs';
 import { imageFormatFromName } from '@/app/helpFacts';
+import type { PaletteHost } from '@/app/paletteEntries';
+import { focusParamWhenReady } from '@/app/paletteFocus';
 import { ImageWindow } from '@/app/ImageWindow';
 import { RenderProgressDialog } from '@/app/RenderProgress';
 import { RunScriptDialog } from '@/app/RunScriptDialog';
 import { SceneSession } from '@/app/SceneSession';
 import { ScriptPauseDialog } from '@/app/ScriptPauseDialog';
+import { getFeatureSettings } from '@/app/featureSettings';
+import { HeightImportDialog } from '@/app/HeightImportDialog';
+import { OnlineTilesDialog } from '@/app/OnlineTilesDialog';
 import { SettingsDialog } from '@/app/SettingsDialog';
+import { templateProblem } from '@/io/onlineTiles';
 import { UnsavedChangesDialog } from '@/app/UnsavedChangesDialog';
 import { markTestBridgeReady } from '@/app/testMode';
 import { useBeforeUnloadPrompt } from '@/app/useBeforeUnloadPrompt';
@@ -29,7 +35,7 @@ import { StatusBar } from '@/app/layout/StatusBar';
 import { TopoMap } from '@/app/layout/TopoMap';
 import { Viewport, type ViewportSize } from '@/app/layout/Viewport';
 import { ViewportHost, ViewportSlot } from '@/app/layout/ViewportHost';
-import { themeOptions, themes, type ThemePreference } from '@/app/theme';
+import { themes } from '@/app/theme';
 import { stackCss, Toaster } from '@/app/ui';
 import { useHashRoute } from '@/app/useHashRoute';
 import { useKernel } from '@/app/useKernel';
@@ -37,6 +43,15 @@ import { useMediaQuery } from '@/app/useMediaQuery';
 import { useSceneFile } from '@/app/useSceneFile';
 import { useThemeMode } from '@/app/useThemeMode';
 import { defaultScreenId, isGroupedScreen, screenGroups, type ScreenId } from '@/screens';
+import { registerTrackPaletteProvider } from '@/screens/animation/paletteProvider';
+import { LooksPanel } from '@/screens/looks/LooksPanel';
+import { MaterialsPanel } from '@/screens/materials/MaterialEditor';
+import { MaterialToolbarFrame } from '@/screens/materials/MaterialToolbar';
+import { toggleToolbar } from '@/app/materialToolbarPrefs';
+import { useLooksUi } from '@/app/looks';
+import { useRenderQueueUi } from '@/app/renderQueue';
+import { RenderQueuePanel } from '@/screens/RenderQueuePanel';
+import { useMaterialUi } from '@/scene/materialUiState';
 import {
   cancelFinalRender,
   finalRenderCancelled,
@@ -44,6 +59,9 @@ import {
   useFinalRenderBusy,
 } from '@/app/renderHook';
 import { saveFile, withExtension } from '@/io/fileAccess';
+import { encodeExrHalf, encodePng16 } from '@/io/hdrEncode';
+import { displayRow16 } from '@/render/displayFrame';
+import type { FloatFrame } from '@/render/floatFrame';
 import { openImageFile } from '@/io/imageFile';
 import { encodeBmp24, encodeTga24 } from '@/io/imageEncode';
 import { dataUrlBytes, dataUrlToRgba, pngDataUrlToJpeg } from '@/render/final';
@@ -51,6 +69,7 @@ import { getAtmosphereAssets, subscribeAtmosphereAssets } from '@/scene/atmosphe
 import { exportGroundColoursTga } from '@/scene/groundColours';
 import { applyQualityPreset, qualityPreset } from '@/scene/qualityPresets';
 import { useSceneStore } from '@/scene/store';
+import { recallView, saveCurrentView } from '@/scene/views';
 import { cancelTerrainGeneration, exportTerrain } from '@/scene/terrainRuntime';
 import { useUiStore } from '@/scene/uiState';
 
@@ -61,6 +80,8 @@ const Shell = styled.div`
 `;
 
 const Grid = styled.main<{ $narrow: boolean }>`
+  /* The positioned container of the Materials panel (a non-modal FloatingPanel). */
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
@@ -69,6 +90,14 @@ const Grid = styled.main<{ $narrow: boolean }>`
   grid-template-rows: minmax(0, 1fr);
   gap: 6px;
   padding: 6px;
+`;
+
+const SidebarColumn = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
 `;
 
 const DrawerOverlay = styled.div`
@@ -105,10 +134,21 @@ interface ResultImage {
   dataUrl: string;
   /** Top-down RGBA rows when the producer had them (a final render). */
   rgba?: Uint8Array;
+  /** The linear HDR frame of an Enhanced HDR render (16-bit PNG and EXR saves). */
+  float?: FloatFrame;
   /** PNG for a final render; the loaded file's format otherwise. */
   format: string;
   /** "Final render" or the loaded file's name (Help ▸ About Image). */
   source: string;
+}
+
+/**
+ * Why the 16-bit PNG / OpenEXR saves are unavailable for `image`, or null when
+ * the picture carries the Enhanced HDR frame.
+ */
+function hdrUnavailableReason(image: ResultImage | null): string | null {
+  if (image?.float) return null;
+  return 'Needs a render made with Enhanced on and the HDR pipeline active (File ▸ Settings…, then Render).';
 }
 
 /** The `accept` filter of each Image ▸ Load item. */
@@ -148,6 +188,12 @@ export function App() {
   // The final render's result window, progress and busy flag.
   const [image, setImage] = useState<ResultImage | null>(null);
   const [imageOpen, setImageOpen] = useState(false);
+  const hdrDisabled = hdrUnavailableReason(image);
+  const hdrDisabledActions = useMemo(
+    () =>
+      hdrDisabled ? { 'image-save-png16': hdrDisabled, 'image-save-exr': hdrDisabled } : undefined,
+    [hdrDisabled],
+  );
   const [imageStatus, setImageStatus] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
   const [renderProgress, setRenderProgress] = useState(0);
@@ -166,12 +212,17 @@ export function App() {
   const [runScriptOpen, setRunScriptOpen] = useState(false);
   // File ▸ Settings…: the app-level feature switches.
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [onlineTilesOpen, setOnlineTilesOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   // Window ▸ Topographic Map / 3D View / … focus request; the effect below
   // runs after the drawer (or Image window) it may ask for has mounted.
   const [focusRequest, setFocusRequest] = useState<{
     panel: 'topo' | 'view' | 'screens' | 'image';
     nonce: number;
   } | null>(null);
+
+  // "Add key for …" commands (keyframes, U8) in the command palette.
+  useEffect(() => registerTrackPaletteProvider(), []);
 
   // A sky/cloud asset load that fails (e.g. a missing or truncated cloud
   // pattern) is reported here rather than leaving a silently cloudless sky.
@@ -306,6 +357,7 @@ export function App() {
       try {
         const frame = await renderFinal({
           onProgress: (fraction) => setRenderProgress(Math.round(fraction * 100)),
+          keepFloat: true,
         });
         if (!frame) {
           if (finalRenderCancelled()) {
@@ -326,6 +378,7 @@ export function App() {
           height: frame.height,
           dataUrl: frame.dataUrl,
           rgba: frame.rgba,
+          ...(frame.float ? { float: frame.float } : {}),
           format: 'PNG',
           source: 'Final render',
         });
@@ -413,6 +466,54 @@ export function App() {
             setMessage('Save cancelled');
             pushToast({ tone: 'info', message: 'Save cancelled' });
           }
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          setMessage(`Save failed: ${detail}`);
+          pushToast({ tone: 'error', message: 'Save failed', detail });
+        }
+      })();
+    },
+    [image],
+  );
+
+  /**
+   * Save the HDR frame: a 16-bit display PNG (EV, bloom, tone curve, sRGB) or
+   * scene-linear half OpenEXR. Needs the float frame an Enhanced HDR render keeps.
+   */
+  const saveHdr = useCallback(
+    (format: 'png16' | 'exr') => {
+      void (async () => {
+        const frame = image?.float;
+        if (!frame) {
+          setMessage(`HDR save: ${hdrUnavailableReason(image) ?? 'no HDR frame'}`);
+          return;
+        }
+        try {
+          const extension = format === 'png16' ? '.png' : '.exr';
+          const name = withExtension(useSceneStore.getState().fileName ?? 'render.png', extension);
+          const bytes =
+            format === 'png16'
+              ? await encodePng16({
+                  width: frame.width,
+                  height: frame.height,
+                  rows: (y, out) => displayRow16(frame, y, out),
+                })
+              : encodeExrHalf({
+                  width: frame.width,
+                  height: frame.height,
+                  rgba: frame.rgba,
+                  exposure: frame.exposure,
+                  curve: frame.curve,
+                });
+          const saved = await saveFile(
+            name,
+            bytes,
+            extension,
+            format === 'png16' ? '16-bit PNG image' : 'OpenEXR image',
+          );
+          const message = saved ? `Saved ${saved}` : 'Save cancelled';
+          setMessage(message);
+          pushToast({ tone: saved ? 'success' : 'info', message });
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error);
           setMessage(`Save failed: ${detail}`);
@@ -554,6 +655,9 @@ export function App() {
         'save-scheme': file.saveColourScheme,
         // The dialog owns the script picker and the `-o` frame output (F9).
         'run-script': async () => setRunScriptOpen(true),
+        undo: async () => useSceneStore.getState().undo(),
+        redo: async () => useSceneStore.getState().redo(),
+        palette: async () => setPaletteOpen((open) => !open),
         // Feature switches are preferences (localStorage), not scene edits.
         settings: async () => setSettingsOpen(true),
         // File ▸ Exit: closes the session (see `requestExit`).
@@ -562,7 +666,22 @@ export function App() {
         'import-usgs-ascii': async () => file.importHeightData('usgs-ascii'),
         'import-png16': async () => file.importHeightData('png16'),
         'import-geotiff': async () => file.importHeightData('geotiff'),
+        'import-srtm': async () => file.importHeightData('srtm'),
+        'import-terrarium': async () => file.importHeightData('terrarium'),
         'import-binary-elevations': file.importBinaryElevation,
+        // File ▸ Settings ▸ Online elevation tiles can switch this off or change the source.
+        'import-online-tiles': async () => {
+          const settings = getFeatureSettings();
+          const problem = !settings.onlineDem
+            ? 'Online elevation tiles are off: enable them in File ▸ Settings first.'
+            : templateProblem(settings.demTileTemplate);
+          if (problem) {
+            setMessage(problem);
+            pushToast({ tone: 'info', message: problem });
+            return;
+          }
+          setOnlineTilesOpen(true);
+        },
         // Elevation exports of the derived grid; the result goes to the status bar.
         'export-ascii-z': async () => exportElevations('ascii-z'),
         'export-grd': async () => exportElevations('grd'),
@@ -582,6 +701,8 @@ export function App() {
           }
         },
         'image-save-png': async () => saveImage('png'),
+        'image-save-png16': async () => saveHdr('png16'),
+        'image-save-exr': async () => saveHdr('exr'),
         'image-save-jpeg': async () => saveImage('jpeg'),
         'image-save-bmp': async () => saveImage('bmp'),
         // Shift+Save Targa asks the RLE question (F1).
@@ -602,6 +723,25 @@ export function App() {
         'window-focus-view': async () => focusPanel('view'),
         'window-focus-screens': async () => focusPanel('screens'),
         'window-image': async () => focusPanel('image'),
+        'window-materials': async () => useMaterialUi.getState().togglePanel(),
+        'window-material-toolbar': async () => toggleToolbar(),
+        'window-looks': async () => useLooksUi.getState().togglePanel(),
+        'window-render-queue': async () => useRenderQueueUi.getState().toggle(),
+        // Saved views (U4): `view-recall-N` jumps to the Nth view.
+        'view-save': async () => {
+          const view = saveCurrentView();
+          pushToast({ tone: 'success', message: `Saved ${view.name}` });
+        },
+        ...Object.fromEntries(
+          Array.from({ length: 9 }, (_, index) => [
+            `view-recall-${index + 1}`,
+            async () => {
+              if (!recallView(index)) {
+                pushToast({ tone: 'info', message: `No saved view ${index + 1}` });
+              }
+            },
+          ]),
+        ),
         'help-hints': async () => setHelpDialog('hints'),
         'help-shortcuts': async () => setHelpDialog('shortcuts'),
         'help-about-vistascape': async () => setHelpDialog('about-vistascape'),
@@ -624,6 +764,40 @@ export function App() {
     ],
   );
 
+  /**
+   * What a palette entry can ask of the shell. `showScreen` is the Window-menu
+   * path (open the section, raise the drawer in the narrow layout); a `param`
+   * then focuses that setting's field once the section has rendered.
+   */
+  const paletteHost = useMemo<PaletteHost>(
+    () => ({
+      runAction: handleMenuAction,
+      disabledActions: hdrDisabledActions,
+      showScreen: (screen, options) => {
+        if (screen === 'topo') focusPanel('topo');
+        else if (screen === 'preview') focusPanel('view');
+        else if (isGroupedScreen(screen)) {
+          if (isNarrow) setDrawer('right');
+          selectScreen(screen);
+          const param = options?.param;
+          if (param) {
+            focusParamWhenReady(param, () =>
+              globalThis.document
+                .getElementById(`screen-section-${screen}`)
+                ?.scrollIntoView?.({ block: 'nearest' }),
+            );
+          }
+        }
+      },
+      openColourEditor: (page, slot) =>
+        useMaterialUi.getState().openPanel({ page, ...(slot === undefined ? {} : { slot }) }),
+      openGuide: (anchor) => {
+        globalThis.open(`guide.html#${anchor}`, '_blank', 'noopener');
+      },
+    }),
+    [focusPanel, handleMenuAction, hdrDisabledActions, isNarrow, selectScreen],
+  );
+
   // Global shortcuts from the registry (S2): Escape stops a running
   // generation/final render, Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z or Ctrl+Y
   // redoes and Alt+X exits. Text fields keep their own undo and their own
@@ -637,6 +811,8 @@ export function App() {
       undo: () => useSceneStore.getState().undo(),
       redo: () => useSceneStore.getState().redo(),
       exit: requestExit,
+      palette: () => setPaletteOpen((open) => !open),
+      'window-materials': () => useMaterialUi.getState().togglePanel(),
     },
     () => ({
       sessionClosed,
@@ -659,7 +835,10 @@ export function App() {
   // remounts the canvas or its WebGL context. The column elements are memoized
   // too, so a status message or a render-progress tick does not re-render the
   // preview, the topo map or the active screen.
-  const viewportView = useMemo(() => <Viewport onSizeChange={setViewport} />, []);
+  const viewportView = useMemo(
+    () => <Viewport onSizeChange={setViewport} onSwap={handleSwap} swapped={swapped} />,
+    [handleSwap, swapped],
+  );
   const left = useMemo(
     () => (
       <LeftColumn
@@ -667,9 +846,11 @@ export function App() {
         renderDisabled={rendering || finalRenderBusy}
         swapped={swapped}
         onSwap={handleSwap}
+        onNewScene={() => void handleMenuAction('new-scene')}
+        onSearch={() => setPaletteOpen(true)}
       />
     ),
-    [finalRenderBusy, handleRender, rendering, swapped, handleSwap],
+    [finalRenderBusy, handleRender, rendering, swapped, handleSwap, handleMenuAction],
   );
   const right = useMemo(
     () => (
@@ -695,21 +876,19 @@ export function App() {
           </ActionButton>
         </>
       ) : null}
-      <Select<ThemePreference>
-        aria-label={`Theme: ${themeState.preference}`}
-        title={`Theme: ${themeState.preference}`}
-        value={themeState.preference}
-        options={themeOptions.map((option) => ({ ...option }))}
-        menuMaxHeight={320}
-        width={150}
-        onChange={(option) => {
-          if (option) themeState.setPreference(option.value);
-        }}
-      />
     </>
   );
 
   const isGallery = import.meta.env.DEV && route === '/gallery';
+
+  const menuBar = (
+    <MenuBar
+      actions={themeActions}
+      onAction={handleMenuAction}
+      disabledActions={hdrDisabledActions}
+      stacked={!isNarrow && !isGallery}
+    />
+  );
 
   return (
     <StyleSheetManager shouldForwardProp={(prop) => isPropValid(prop)}>
@@ -725,14 +904,28 @@ export function App() {
               <ClosedScreen onReopen={reopenSession} />
             ) : (
               <>
-                <MenuBar actions={themeActions} onAction={handleMenuAction} />
+                {isNarrow || isGallery ? menuBar : null}
                 {isGallery ? (
                   <Gallery />
                 ) : (
                   <Grid $narrow={isNarrow}>
-                    {isNarrow ? null : left}
-                    {swapped ? <TopoMap /> : <ViewportSlot />}
+                    {isNarrow ? null : (
+                      <SidebarColumn>
+                        {menuBar}
+                        {left}
+                      </SidebarColumn>
+                    )}
+                    {swapped ? (
+                      <TopoMap onSwap={handleSwap} swapped={swapped} />
+                    ) : (
+                      <MaterialToolbarFrame>
+                        <ViewportSlot />
+                      </MaterialToolbarFrame>
+                    )}
                     {isNarrow ? null : right}
+                    <MaterialsPanel />
+                    <LooksPanel />
+                    <RenderQueuePanel />
                   </Grid>
                 )}
                 {openDrawer ? (
@@ -764,6 +957,9 @@ export function App() {
                   onSaveJpeg={() => saveImage('jpeg')}
                   onSaveBmp={() => saveImage('bmp')}
                   onSaveTarga={() => saveImage('targa')}
+                  onSavePng16={() => saveHdr('png16')}
+                  onSaveExr={() => saveHdr('exr')}
+                  hdrDisabledReason={hdrDisabled}
                   onCopy={copyImage}
                 />
                 <BinaryElevationDialog
@@ -779,7 +975,32 @@ export function App() {
                     void file.runScriptFile(request);
                   }}
                 />
-                <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+                <SettingsDialog
+                  open={settingsOpen}
+                  onClose={() => setSettingsOpen(false)}
+                  themePreference={themeState.preference}
+                  onThemeChange={themeState.setPreference}
+                />
+                <HeightImportDialog
+                  summary={file.heightSummary}
+                  onCancel={() => file.resolveHeightSummary(false)}
+                  onAccept={() => file.resolveHeightSummary(true)}
+                />
+                <OnlineTilesDialog
+                  open={onlineTilesOpen}
+                  template={getFeatureSettings().demTileTemplate}
+                  currentSamples={useSceneStore.getState().document.settings.grid_size[0] - 1}
+                  onCancel={() => setOnlineTilesOpen(false)}
+                  onAccept={(request) => {
+                    setOnlineTilesOpen(false);
+                    void file.importOnlineTiles(request, getFeatureSettings().demTileTemplate);
+                  }}
+                />
+                <CommandPalette
+                  open={paletteOpen}
+                  onClose={() => setPaletteOpen(false)}
+                  host={paletteHost}
+                />
                 <RenderProgressDialog
                   open={rendering}
                   progress={renderProgress}

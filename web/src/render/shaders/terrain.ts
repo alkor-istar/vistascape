@@ -39,9 +39,15 @@
  * as well as the shading. The coarse mesh keeps the cell's slot.
  */
 import { PER_FRAME_GLSL } from '../gpu/uniforms';
+import { AMBIENT_GLSL, AMBIENT_TERM_GLSL } from './ambient';
 import { AERIAL_GLSL } from './aerial';
-import { SHADOW_SAMPLE_GLSL } from './shadow';
+import { CLOUD_SHADOW_GLSL } from './clouds3d';
+import { HORIZON_SHADOW_GLSL, SHADOW_SAMPLE_GLSL } from './shadow';
+import { MATERIAL_SPLAT_GLSL } from './materialSplat';
+import { SURFACE_GLSL } from './surface';
 import { TEXEL_BLEND_GLSL } from './texelBlend';
+import { WATER_FRAGMENT_GLSL, WATER_UNIFORMS_GLSL, WATER_VERTEX_GLSL } from './water';
+import { OUTPUT_ENCODING_GLSL } from './outputEncoding';
 import { TONE_MAP_GLSL } from './toneMap';
 
 /**
@@ -99,6 +105,9 @@ bool cellKept(ivec2 cell) {
   return true;
 }
 #endif`;
+
+/** Re-exported: the smooth surface lives in `surface.ts` (the depth pass embeds it too). */
+export { SURFACE_GLSL };
 
 export const TERRAIN_VERTEX = `
 precision highp float;
@@ -171,6 +180,8 @@ uniform float uWavesOn;
 uniform usampler2D uTexIndex;
 
 ${PER_FRAME_GLSL}
+${WATER_UNIFORMS_GLSL}
+${WATER_VERTEX_GLSL}
 
 out vec3 vWorld;
 out vec3 vNormal;
@@ -180,6 +191,13 @@ out vec3 vNormal;
 out vec3 vSmoothNormal;
 #endif
 out float vElevation;
+#if SMOOTH_TERRAIN
+#if SHADOW_MAPS
+// The shadow receiver: the smooth surface's height at this vertex's x/y,
+// without waves, kicks or LOD morph (the depth pass's caster surface).
+out float vShadowZ;
+#endif
+#endif
 // Planar world-space texture uv (world units; the fragment divides by 2^L).
 out vec2 vTexUv;
 // MESH only: the interpolated zone-picker elevation and the leaf's flat values.
@@ -278,6 +296,8 @@ float heightSample(vec2 g) {
   return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
 }
 
+${SURFACE_GLSL}
+
 #if CONTINUOUS_LOD
 // One grid corner's height with the water displacement, the same value
 // heightSample makes the coarse mesh use at that corner.
@@ -349,7 +369,14 @@ void main() {
   // non-destructive vertical scale is left here. The finite difference spans
   // one sub-cell, so the fine facets shade (docs/architecture.md rule 7).
   float sub = 1.0 / uSubdiv;
+#if SMOOTH_TERRAIN
+  // The smooth sub-cell surface (terrainSurface.ts): value and analytic
+  // gradient. The low tier keeps the bilinear heights (uSurface.w).
+  vec3 surf = surfaceSample(g);
+  float h = uSurface.w > 0.5 ? heightSample(g) : surf.x;
+#else
   float h = heightSample(g);
+#endif
   vec3 world = vec3(g.x * uGridParams.x, g.y * uGridParams.y, h);
 #if CONTINUOUS_LOD
   // Enhanced continuous LOD. The factor must depend only on the world
@@ -371,6 +398,13 @@ void main() {
 #endif
   ivec2 c = ivec2(g + 0.5);
 
+#if SMOOTH_TERRAIN
+#if MESH
+  vec3 surf = surfaceSample(g);
+#endif
+  // The analytic normal of the smooth surface (per grid unit → per metre).
+  vec3 n = surfaceNormal(surf);
+#else
   float hl = heightSample(g - vec2(sub, 0.0));
   float hr = heightSample(g + vec2(sub, 0.0));
   float hd = heightSample(g - vec2(0.0, sub));
@@ -387,6 +421,7 @@ void main() {
     (hd - hu) / (2.0 * uGridParams.y),
     1.0
   ));
+#endif
 
 #if !MESH
   // Surface-detail noise (docs/architecture.md rule 5): a subdivision midpoint — a fine
@@ -412,11 +447,22 @@ void main() {
       float edge = uGridParams.x / exp2(float(parent));
       // uDetail is T[0..2]; T[3] would need S = 8, and .w is std140 padding.
       float gain = uDetail[parent];
-      world.z += randS8(seed) * gain * edge / 250000.0;
+      float kick = randS8(seed) * gain * edge / 250000.0;
+#if SMOOTH_TERRAIN
+      // Slope-damped kick (the steep-face mask of terrainSurface.ts).
+      kick *= surfaceKickScale(surf);
+#endif
+      world.z += kick;
       if (uQuality.z > 0.5) {
         // A midpoint shifts x and y by the same scalar jitter.
         float j = randS8(uint(float(seed) * 0.9864213579)) * edge / 750.0;
         world.xy += vec2(j);
+#if SMOOTH_TERRAIN
+        // Tangential jitter: the moved vertex re-samples the surface.
+        vec2 moved = g + vec2(j) / uGridParams.xy;
+        world.z += (uSurface.w > 0.5 ? heightSample(moved) - heightSample(g)
+                                     : surfaceSample(moved).x - surf.x);
+#endif
       }
     }
   }
@@ -441,6 +487,26 @@ void main() {
     vTexUv = k * vec2(valueNoise(tcell.x, tcell.y), valueNoise(tcell.y, tcell.x)) + world.xy;
   }
 
+#if FFT_WAVES && MESH && CONTINUOUS_LOD
+  // Enhanced FFT waves displace the detail mesh's deep-water vertices.
+  world.z += oceanDisplacement(world.xy);
+#endif
+#if SMOOTH_TERRAIN
+#if SHADOW_MAPS
+  // R4b: the shadow receiver on the depth pass's caster surface at the
+  // vertex's (jittered) x/y, the waves taken back out.
+  vec2 gs = world.xy / uGridParams.xy;
+#if MESH
+  float zs = uSurface.w > 0.5 ? heightSample(gs) : surf.x;
+#else
+  float zs = uSurface.w > 0.5 ? heightSample(gs) : surfaceSample(gs).x;
+#endif
+  ivec2 w0 = ivec2(floor(gs));
+  vec2 wf = gs - vec2(w0);
+  vShadowZ = zs - mix(mix(waveAt(w0), waveAt(w0 + ivec2(1, 0)), wf.x),
+                      mix(waveAt(w0 + ivec2(0, 1)), waveAt(w0 + ivec2(1, 1)), wf.x), wf.y);
+#endif
+#endif
   vWorld = world;
   vNormal = n;
   vElevation = h;
@@ -481,6 +547,7 @@ ${PER_FRAME_GLSL}
 
 ${SHADOW_SAMPLE_GLSL}
 ${TONE_MAP_GLSL}
+${OUTPUT_ENCODING_GLSL}
 ${AERIAL_GLSL}
 
 ${RENDER_RANGE_GLSL}
@@ -506,6 +573,9 @@ void main() {
   vec3 base = vElevation < treeLine
     ? uColorLow
     : (vElevation < snowLine ? uColorMid : uColorHigh);
+#if HDR_PIPELINE
+  base = decodeAlbedo(base);
+#endif
 
   vec3 sun = normalize(uSunDir.xyz);
   float lambert = max(dot(normalize(vNormal), sun), 0.0);
@@ -522,11 +592,16 @@ void main() {
   colour = aerialPerspective(colour * 255.0, vWorld, uHazeColour.rgb) / 255.0;
 #endif
 
+#if HDR_PIPELINE
+  // Linear radiance; the resolve pass (render/post.ts) applies the curve.
+  fragColor = vec4(hdrRadiance(colour), 1.0);
+#else
 #if TONE_MAPPING
   // Enhanced: roll the highlight off before the display clamp.
   fragColor = vec4(clamp(toneMap(colour), 0.0, 1.0), 1.0);
 #else
   fragColor = vec4(clamp(colour, 0.0, 1.0), 1.0);
+#endif
 #endif
   fragSlot = vec4(1.0 / 255.0, 0.0, 0.0, 1.0);
 }
@@ -576,6 +651,11 @@ in vec3 vNormal;
 // The detail mesh's displaced smooth vertex normal (MESH only; the coarse
 // paths' smooth shade comes from vNormal).
 in vec3 vSmoothNormal;
+#endif
+#if SMOOTH_TERRAIN
+#if SHADOW_MAPS
+in float vShadowZ;
+#endif
 #endif
 in vec2 vTexUv;
 #if MESH
@@ -654,12 +734,61 @@ uniform sampler2DArray uTex1;
 uniform sampler2DArray uTex2;
 uniform sampler2DArray uTex3;
 uniform int uTexClassCount;
+#if TERRAIN_AUX
+// Enhanced per-grid analysis layers (render/terrainAux.ts): RGBA8, tiled like
+// uHeights, analysis layer l at array layer l·tiles + tile. Unit 15, the
+// fragment's last; later features add layers, not samplers.
+uniform sampler2DArray uTerrainAux;
+// The preview's Analysis view: (mode, layer, channel); mode 0 off, 1 a
+// sequential ramp, 2 a diverging ramp around 128.
+uniform ivec3 uAuxView;
 
+vec4 auxAt(ivec2 c, int layer) {
+  c = clamp(c, ivec2(0), ivec2(uGridMax));
+  ivec2 tile = c / uTileSize;
+  ivec2 local = c - tile * uTileSize;
+  int index = layer * uTiles.x * uTiles.y + tile.y * uTiles.x + tile.x;
+  return texelFetch(uTerrainAux, ivec3(local, index), 0);
+}
+
+// One channel, bilinear over the cell (texelFetch cannot filter across tiles).
+float auxChannel(vec2 g, int layer, int channel) {
+  ivec2 c = ivec2(floor(g));
+  vec2 f = g - vec2(c);
+  vec4 a = auxAt(c, layer);
+  vec4 b = auxAt(c + ivec2(1, 0), layer);
+  vec4 d = auxAt(c + ivec2(0, 1), layer);
+  vec4 e = auxAt(c + ivec2(1, 1), layer);
+  vec4 v = mix(mix(a, b, f.x), mix(d, e, f.x), f.y);
+  return v[channel];
+}
+
+// The Analysis view's false colour (an sRGB albedo the lighting then shades).
+vec3 auxViewColour(vec2 g) {
+  float v = auxChannel(g, uAuxView.y, uAuxView.z);
+  if (uAuxView.x == 2) {
+    // Diverging: blue (concave, < 128) – white – red (convex, > 128).
+    float t = clamp((v * 255.0 - 128.0) / 127.0, -1.0, 1.0);
+    return t < 0.0 ? mix(vec3(1.0), vec3(0.15, 0.3, 0.9), -t)
+                   : mix(vec3(1.0), vec3(0.9, 0.2, 0.1), t);
+  }
+  // Sequential: dark blue – teal – yellow.
+  vec3 low = vec3(0.12, 0.08, 0.35);
+  vec3 mid = vec3(0.1, 0.6, 0.6);
+  vec3 high = vec3(1.0, 0.92, 0.2);
+  return v < 0.5 ? mix(low, mid, v * 2.0) : mix(mid, high, v * 2.0 - 1.0);
+}
+#endif
+${AMBIENT_GLSL}
+${HORIZON_SHADOW_GLSL}
 ${PER_FRAME_GLSL}
 
 ${SHADOW_SAMPLE_GLSL}
 ${TONE_MAP_GLSL}
+${OUTPUT_ENCODING_GLSL}
 ${AERIAL_GLSL}
+${WATER_UNIFORMS_GLSL}
+${CLOUD_SHADOW_GLSL}
 
 layout(location = 0) out vec4 fragColor;
 // The fragment's dominant material slot (the renderer framebuffer's index
@@ -912,6 +1041,10 @@ uint strataSlot(float wx, float wy, float z, int col, int row) {
   return texelFetch(uStrata, ivec2(index, 0), 0).r;
 }
 
+${MATERIAL_SPLAT_GLSL}
+
+${WATER_FRAGMENT_GLSL}
+
 void main() {
   vec2 spacing = vec2(uGridParams.x, uGridParams.y);
   vec2 g = vWorld.xy / spacing;
@@ -925,6 +1058,11 @@ void main() {
   // are undefined.
   vec3 worldDx = dFdx(vWorld);
   vec3 worldDy = dFdy(vWorld);
+#endif
+#if FFT_WAVES
+  // The pixel's world footprint (m), for the FFT tile's distance fade; taken
+  // here in uniform control flow like the triplanar gradients.
+  float waterFootprint = length(fwidth(vWorld.xy));
 #endif
 
 #if !MESH
@@ -949,7 +1087,12 @@ void main() {
   // vertex several metres sideways, i.e. metres *into* a steep slope — so
   // testing vWorld self-shadows those faces in dark blotches no texel-scale
   // bias can clear. On the caster's own surface only real occluders remain.
+#if SMOOTH_TERRAIN
+  // The smooth surface's caster (TERRAIN_SHADOW_VERTEX) and receiver (vShadowZ).
+  vec3 shadowPos = vec3(vWorld.xy, vShadowZ);
+#else
   vec3 shadowPos = vec3(vWorld.xy, mix(mix(z00, z10, f.x), mix(z01, z11, f.x), f.y));
+#endif
 #endif
 
   // The leaf diagonal is c0-c3: (c0,c1,c3) below it, (c3,c2,c0) above.
@@ -1095,6 +1238,18 @@ void main() {
     if (leafNormal.z < 0.0) leafNormal = -leafNormal;
 #endif
   }
+  // The normal the leaf cliff/snow re-picks test. Under SMOOTH_TERRAIN it is
+  // the smooth surface's (the mesh's analytic-plus-detail vertex normal, the
+  // chunk mesh's analytic one) instead of the facet's, so neighbouring facets
+  // of one smooth face do not flip between rock and snow (speckle).
+  vec3 pickNormal = leafNormal;
+#if SMOOTH_TERRAIN
+#if MESH && SMOOTH_SHADING
+  if (fineLeaf) pickNormal = normalize(vSmoothNormal);
+#elif !MESH
+  if (fineLeaf) pickNormal = normalize(vNormal);
+#endif
+#endif
 
   // The slot the texture and the Phong attributes read. The coarse mesh keeps
   // the cell's slot and the cell-resolution cliff angle. The fine mesh re-picks
@@ -1108,7 +1263,7 @@ void main() {
   } else if (water) {
     slot = waterSlot;
   } else if (fineLeaf) {
-    float leafAngle = floor(degrees(acos(clamp(abs(leafNormal.z), 0.0, 1.0))));
+    float leafAngle = floor(degrees(acos(clamp(abs(pickNormal.z), 0.0, 1.0))));
     if (uCliff.y > 0.5 && leafAngle > uCliff.x) {
       slot = uCliff.z < 1.5
         ? cliffSlotBySlope(leafAngle, uCliff.x)
@@ -1137,6 +1292,65 @@ void main() {
       ? cliffSlotBySlope(angle, uCliff.x)
       : strataSlot(vWorld.x, vWorld.y, elevation, cell.x, cell.y);
   }
+#if MATERIAL_SPLAT
+  // Enhanced material splatting (render/materialSplat.ts): where Classic picks
+  // one land slot, blend the zone, cliff, snow and sediment layers; \`slot\`
+  // becomes the heaviest layer's (specular, flare). The coarse mesh splats only
+  // over a zone/cliff cell slot and leaves snow to that slot.
+  bool splatOn = !road && !water && !beach
+    && (fineLeaf || (s00 >= 0x26u && s00 <= 0x31u) || (s00 >= 0x38u && s00 <= 0x3bu));
+  Splat splat;
+  vec3 splatTw = vec3(0.0, 0.0, 1.0);
+  if (splatOn) {
+    float slopeDeg = fineLeaf ? degrees(acos(clamp(abs(pickNormal.z), 0.0, 1.0))) : angle;
+    float minElev = trunc(uZoneParams.x * scale);
+    float maxElev = trunc(uZoneParams.y * scale);
+#if MESH
+    float zoneH = trunc(vZoneZ);
+    float valley = vValley;
+#else
+    float zoneH = trunc(vWorld.z);
+    float valley = 0.0;
+#endif
+    float ht = zoneH + valley;
+    float hs = zoneH - valley;
+    uint zoneLayer = !fineLeaf ? s00
+      : ht < uTerrainLines.x ? underTreeBand(ht, minElev, uTerrainLines.x)
+      : bareBand(ht, uTerrainLines.x, uTerrainLines.y);
+    uint cliffLayer = uCliff.z < 1.5
+      ? cliffSlotBySlope(floor(slopeDeg), uCliff.x)
+      : strataSlot(vWorld.x, vWorld.y, fineLeaf ? vWorld.z : elevation, cell.x, cell.y);
+    bool hasAux = uSplatParams.y > 0.5;
+    vec3 aux = hasAux ? splatAux(g) : vec3(0.0);
+    vec3 k = splatCoverage(slopeDeg, uCliff.x, uCliff.y > 0.5, hs, uTerrainLines.y, fineLeaf,
+                           hasAux, aux);
+    float wet = hasAux ? clamp((aux.y - splatRule(5)) / (splatRule(6) - splatRule(5)), 0.0, 1.0) : 0.0;
+    // The Classic per-cell texture level (the texture block below).
+    vec3 centre = vec3((float(cell.x) + 0.5) * spacing.x, (float(cell.y) + 0.5) * spacing.y,
+                       (z00 + z10 + z01 + z11) * 0.25);
+    float ratio = uTextureParams.x * uTextureParams.z * uTextureParams.y
+                / (4.0 * max(distance(uCameraPos.xyz, centre), 1.0));
+    int level = 7 - clamp(int(5.0 * sqrt(sqrt(max(ratio, 0.0)))), 0, 7);
+    SplatUv uv;
+    uv.world = vWorld;
+    uv.top = vTexUv;
+#if TRIPLANAR
+    uv.dx = worldDx;
+    uv.dy = worldDy;
+#else
+    uv.dx = vec3(0.0);
+    uv.dy = vec3(0.0);
+#endif
+    uv.scale = exp2(-float(level));
+    uv.lod = float(level);
+    splatTw = splatProjection(normalize(vNormal));
+    uv.tw = splatTw;
+    uvec4 layers = uvec4(zoneLayer, cliffLayer, snowBand(hs, maxElev, uTerrainLines.y),
+                         uint(splatRule(12)));
+    splat = splatLayers(layers, splatCap(splatWeights(k), uSplatParams.x), cornerMaterial, uv, wet);
+    slot = splat.slot;
+  }
+#endif
 
   // Colour (docs/architecture.md rules 9–10). Gouraud interpolates the vertex colours,
   // so the interpolated corner colour is the whole material and Blend has no
@@ -1193,6 +1407,24 @@ void main() {
   shadeNormal = normalize(vNormal);
 #endif
   singleFacet = true;
+#endif
+#if MATERIAL_SPLAT
+  // The blended layers' relief normals (whiteout over the projections).
+  if (splatOn && singleFacet) shadeNormal = splatPerturb(shadeNormal, splat, splatTw);
+#endif
+#if FFT_WAVES
+  // Enhanced FFT waves: the ocean tile's slopes tilt the water normal per
+  // fragment (shade, specular, Fresnel and the reflection's ripple), and its
+  // Jacobian marks the crests for the foam.
+  float oceanCrest = 0.0;
+  if (water) {
+    vec3 ocean = oceanSurface(vWorld.xy, waterFootprint);
+    vec3 tilt = vec3(-ocean.xy, 0.0);
+    normal = normalize(normal + tilt * max(normal.z, 0.0));
+    shadeNormal = normalize(shadeNormal + tilt * max(shadeNormal.z, 0.0));
+    singleFacet = true;
+    oceanCrest = ocean.z;
+  }
 #endif
   float shade;
   if (singleFacet) {
@@ -1288,6 +1520,12 @@ void main() {
   if (s < 1.0 && o > 8.0) shade = max(shade - (o - 8.0), 0.0);
 #if SHADOW_MAPS
   float shadowCover = shadowCoverage(vWorld);
+#if SHADOW_MAPS && CASCADED_SHADOWS && TERRAIN_AUX
+  // R4b: with the horizon bake bound, the far field takes the horizon-map
+  // shadow (below) instead of the baked self-shadow.
+  float cascadeCover = shadowCover;
+  if (uHorizonSun.w > 0.0) shadowCover = 1.0;
+#endif
   shade = mix(shade, shadeUnshadowed, shadowCover);
   shadowFactor = mix(shadowFactor, 1.0, shadowCover);
 #endif
@@ -1352,6 +1590,16 @@ void main() {
     // flat water seen at a low angle (and every ripple tilted toward the
     // horizon) lights up, and water seen from above stays dark — a bright,
     // finely rippled sea.
+#if WATER_SHADING
+    // Enhanced water: the sky reflection is the Fresnel term below, so the
+    // classic broad glint gives way to the sun's own mirror highlight, per
+    // fragment from the (FFT) water normal.
+    if (slot >= 0x33u && slot <= 0x37u) {
+      vec3 eye = normalize(uCameraPos.xyz - vWorld);
+      float sunDot = clamp(dot(reflect(-sun, normalize(normal)), eye), 0.001, 1.0);
+      spec = floor(256.0 * pow(sunDot, max(attributes.g, 1.0)));
+    }
+#else
     if (slot >= 0x33u && slot <= 0x37u) {
 #if MESH
       float facing = clamp(vLeafGlint, 0.001, 1.0);
@@ -1365,6 +1613,7 @@ void main() {
         intensity = floor(intensity * 0.5);
       }
     }
+#endif
     spec = floor(spec * shadowFactor);
   }
 
@@ -1380,7 +1629,12 @@ void main() {
   // draws Redsand on Under tree 4 as red-brown ground (135,62,55 against the
   // plain 103,108,60). A texel with A < 255 replaces it only in proportion
   // (the R16 blend below).
+#if MATERIAL_SPLAT
+  if (splatOn) material = splat.material;
+  if (!splatOn && uTextureParams.w > 0.5) {
+#else
   if (uTextureParams.w > 0.5) {
+#endif
     uvec4 entry = texelFetch(uTexIndex, ivec2(int(slot), 0), 0);
     if (entry.a != 0u && int(entry.g) < uTexClassCount) {
       vec3 centre = vec3(
@@ -1426,9 +1680,39 @@ void main() {
     }
   }
 
+#if TERRAIN_AUX
+  // The preview's Analysis view drapes one analysis channel over the lit
+  // relief in place of the ground colour (render/terrainAux.ts).
+  if (uAuxView.x != 0) material = auxViewColour(g);
+#endif
+#if HDR_PIPELINE
+  // Lit in linear light: the slot colour / texel is sRGB-encoded.
+  material = decodeAlbedo(material);
+#endif
+#if WATER_SHADING
+  // Enhanced water body: Beer–Lambert absorption over the water depth blends
+  // the water slot colour (the light scattered back by the water) toward the
+  // beach colour (the bottom), then shoreline foam whitens the shallows.
+  float waterFoamCover = 0.0;
+  if (water) {
+    float depthHere = waterDepth(cell, f);
+    vec3 bottom = colourOf(0x32u);
+#if HDR_PIPELINE
+    bottom = decodeAlbedo(bottom);
+#endif
+    vec3 toEye = normalize(uCameraPos.xyz - vWorld);
+    material = mix(material, bottom, waterTransmittance(depthHere, toEye.z));
+#if FFT_WAVES
+    waterFoamCover = waterFoam(vWorld.xy, depthHere, oceanCrest);
+#else
+    waterFoamCover = waterFoam(vWorld.xy, depthHere, 0.0);
+#endif
+    material = mix(material, vec3(WATER_FOAM_ALBEDO), waterFoamCover);
+  }
+#endif
   vec3 m = material * 255.0;
-  vec3 ambient = floor(m * uAmbient.rgb / 256.0);
-  // Shadow maps (SHADOW_MAPS) attenuate the *direct* terms only: ambient
+  vec3 ambient = LIT_FLOOR(m * uAmbient.rgb / 256.0);
+${AMBIENT_TERM_GLSL}  // Shadow maps (SHADOW_MAPS) attenuate the *direct* terms only: ambient
   // stays, so a shadowed slope keeps the sky's contribution; shadowVisibility
   // is 1.0 on the Classic/flag-off path (it compiles to a constant there).
   // Water keeps its sky-reflection glint unshadowed, and the steep waterfall
@@ -1436,6 +1720,9 @@ void main() {
   // away from the sun and would go black.
 #if SHADOW_MAPS
   float shadow = shadowVisibility(shadowPos, shadeNormal);
+#if SHADOW_MAPS && CASCADED_SHADOWS && TERRAIN_AUX
+  shadow = max(shadow - (1.0 - cascadeCover) * (1.0 - horizonSunVisibility(g)), 0.0);
+#endif
 #else
   float shadow = shadowVisibility(vWorld, shadeNormal);
 #endif
@@ -1444,9 +1731,37 @@ void main() {
     specShadow = 1.0;
     if (slot >= 0x36u) shadow = 1.0;
   }
-  vec3 diffuse = floor(m * shade / 256.0) * uLight.rgb / 256.0 * shadow;
+#if VOLUMETRIC_CLOUDS
+  // Enhanced volumetric clouds: the sun's transmittance through the cloud
+  // slab (shaders/clouds3d.ts) dims the direct terms, the sun glint included.
+  float cloudSun = cloudShadow(vWorld);
+  shadow *= cloudSun;
+  specShadow *= cloudSun;
+#endif
+  vec3 diffuse = LIT_FLOOR(m * shade / 256.0) * uLight.rgb / 256.0 * shadow;
   vec3 specular = floor(uLight.rgb * intensity * spec / 65536.0) * specShadow;
   vec3 v = ambient + diffuse + specular;
+#if WATER_SHADING
+  // Enhanced water: Schlick's Fresnel (F0 0.02) mixes the body with the
+  // reflected sky. Where the planar reflection covers the fragment it
+  // supplies the reflection instead (composited below with the same F).
+  float waterF = 0.0;
+  if (water) {
+    vec3 eye = normalize(uCameraPos.xyz - vWorld);
+    vec3 wn = normalize(normal);
+    waterF = waterSchlick(dot(wn, eye)) * (1.0 - waterFoamCover);
+    bool planarHere = false;
+#if WATER_REFLECTION
+    planarHere = uWaterReflectionParams.w > 0.5
+      && abs(vWorld.z - uWaterReflectionParams.x) <= uWaterReflectionParams.y;
+#endif
+    if (!planarHere) {
+      vec3 dir = reflect(-eye, wn);
+      dir.z = abs(dir.z);
+      v = (ambient + diffuse) * (1.0 - waterF) + waterSkyReflection(dir) * waterF + specular;
+    }
+  }
+#endif
 
   // Haze (docs/architecture.md rule 6), slot 0x1a lit at shade 256.
 #if AERIAL_PERSPECTIVE
@@ -1486,11 +1801,17 @@ void main() {
 #endif
 #endif
 
-  v = floor(v * uLight.w / 128.0);
+  v = LIT_FLOOR(v * uLight.w / 128.0);
+#if HDR_PIPELINE
+  // Linear radiance; the resolve pass (render/post.ts) applies the curve. The
+  // reflection below (an HDR target too) composites in linear light.
+  vec3 display = hdrRadiance(v / 255.0);
+#else
 #if TONE_MAPPING
   vec3 display = clamp(toneMap(v / 255.0), 0.0, 1.0);
 #else
   vec3 display = clamp(v / 255.0, 0.0, 1.0);
+#endif
 #endif
 #if WATER_REFLECTION
   // Planar reflection (Enhanced): only for sea-level water, and only when the
@@ -1519,6 +1840,11 @@ void main() {
     // Premultiplied by coverage (alpha 0 where the pass drew no sky/terrain).
     vec4 reflected = texture(uWaterReflection, clamp(uv, vec2(0.0), vec2(1.0)));
     float reflectance = waterReflectance(facing);
+#if WATER_SHADING
+    // Physically based: pure Schlick, no floor (the body is already the
+    // absorbed water colour, not the bright slot colour).
+    reflectance = waterF;
+#endif
     float weight = reflectance * reflected.a;
     // The sun's glint is a mirror image of the sun, not a share of the
     // diffuse colour: the reflectance mix would scale it by (1 - R), so the

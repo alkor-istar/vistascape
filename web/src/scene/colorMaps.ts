@@ -31,6 +31,7 @@ import type { FeatureFlags } from '@/render/features';
 
 import { colorInputsKey, storedElevationRange } from './colorInputs';
 import type { PaintedCell, RoadCell, SceneDocument } from './document';
+import type { SceneSettings } from './schema.gen';
 import {
   emptyHouseLayer,
   houseCells,
@@ -43,7 +44,9 @@ import {
 } from './houseLayer';
 import { useSceneStore } from './store';
 import { effectiveGridSpacing, type TerrainGrid } from './terrain';
+import { getTerrainAnalysis, subscribeTerrainAnalysis } from './terrainAnalysis';
 import { getTerrainRuntime, subscribeTerrainRuntime } from './terrainRuntime';
+import { ecologyWetness, type EcologyWetness } from './treeEcology';
 import {
   emptyTreeLayer,
   treeLayerKey,
@@ -233,6 +236,7 @@ export interface ColorMapsKernel {
     colorParams?: string,
     overlay?: Uint8Array,
     storedCodes?: Uint8Array,
+    wetness?: Uint8Array,
   ): Promise<Uint8Array>;
   treeInstances(grid: TerrainGrid, codes: Uint8Array, params: string): Promise<Float32Array>;
   treeTemplates(params: string): Promise<Float32Array>;
@@ -275,6 +279,11 @@ interface Job {
   storedCodes: Uint8Array | null;
   trees: TreeParams;
   /**
+   * The ecological placement's wetness layer (`treeEcology.ts`), or null when
+   * the pass is off or the analysis does not describe this grid yet.
+   */
+  wetness: EcologyWetness | null;
+  /**
    * The document's placed objects as `[col, row, code]` triples (houses and
    * placed trees): the house layer's input and the house stamp's placement
    * list (objects.md rule 9).
@@ -301,20 +310,25 @@ interface Job {
 }
 
 /**
- * A transient override a run applies to the derivation, instead of the
- * document's own settings. It never touches the store, the undo history or the
- * saved scene: `render/animationLoop.ts` sets it for the length of a run and
- * clears it in its `finally`.
+ * A transient override applied to the derivation, instead of the document's
+ * own values. It never touches the store, the undo history or the saved
+ * scene. Each owner (the animation run, a look preview, a render-queue job)
+ * installs its own entry; the entries merge, later owners winning per field.
  *
- * Only `polygon_size` is overridable, because it is the one setting a render
- * *forces* for its frames (docs/architecture.md rule 11: every animation
- * frame draws with 1). It reaches the derivation through `treeParams` — the
- * tree shade stamp is gated on it — so the shade map is built for the same
- * value the frame is drawn with.
+ *  - `polygonSize`: the one setting a render *forces* for its frames
+ *    (docs/architecture.md rule 11: every animation frame draws with 1). It
+ *    reaches the derivation through `treeParams` - the tree shade stamp is
+ *    gated on it - so the shade map is built for the value the frame is drawn
+ *    with.
+ *  - `settings`: setting values the kernel maps read (sun, shadows, contrast,
+ *    tree and snow lines...). A look preview uses it so the colour, tree and
+ *    shade maps follow the previewed look (`render/lookOverride.ts`).
  */
 export interface ColorMapsOverride {
   /** The `polygon_size` to derive with (the animation's forced 1). */
-  polygonSize: number;
+  polygonSize?: number;
+  /** Setting values to derive with instead of the document's. */
+  settings?: Partial<SceneSettings>;
 }
 
 let state: ColorMapsState = { maps: null, status: 'idle', error: null };
@@ -327,10 +341,10 @@ let kernel: ColorMapsKernel | null = null;
  */
 const relay = new GridRelay();
 let desired: Job | null = null;
-/** The run's derivation override, or null (the document's own settings). */
+/** Each owner's override entry, in installation order (see `setColorMapsOverride`). */
+const overrideEntries = new Map<object, ColorMapsOverride>();
+/** The merged override in force, or null (the document's own settings). */
 let override: ColorMapsOverride | null = null;
-/** Who installed `override`: only its owner may clear it (see the setter). */
-let overrideOwner: object | null = null;
 /** The job whose kernel calls are in flight (so an identical re-sync is a no-op). */
 let pending: Job | null = null;
 let running = false;
@@ -532,43 +546,59 @@ export function useColorMaps(): ColorMapsState {
   return useSyncExternalStore(subscribeColorMaps, getColorMaps, getColorMaps);
 }
 
-/** The derivation override in force, or null (the document's own settings). */
+/** The merged derivation override in force, or null (the document's own settings). */
 export function getColorMapsOverride(): ColorMapsOverride | null {
   return override;
 }
 
 /**
- * Set (or clear) the derivation override, on behalf of `owner`.
+ * Set (or clear) the derivation override of `owner`.
  *
- * `owner` is a token the caller holds for the duration (the animation run):
- * only the owner that installed the override may clear it, so an older run's
- * teardown arriving after a newer run has started (the Animation screen
- * cancels the previous run and starts the next immediately) cannot leave the
- * newer run deriving at the document's value.
+ * `owner` is a token the caller holds for the duration (the animation run, a
+ * look preview): only an owner's own `null` removes its entry, so an older
+ * run's teardown arriving after a newer run has started (the Animation screen
+ * cancels the previous run and starts the next immediately) cannot lift the
+ * newer run's override. Entries of different owners merge: `polygonSize` takes
+ * the latest owner's value and `settings` merge key by key.
  *
- * A change re-derives whatever it invalidated — `syncColorMaps` recomputes
- * from the *effective* parameters, so going in and out of an animation
- * rebuilds the tree stamp and shade map — and a no-op change does nothing.
- * Called by the animation frame loop around its run
- * (docs/architecture.md rule 11); nowhere else should set it.
+ * A change re-derives whatever it invalidated - `syncColorMaps` recomputes
+ * from the *effective* parameters, so going in and out of an animation or a
+ * look preview rebuilds the tree stamp and shade map - and a no-op change does
+ * nothing. Called by the animation frame loop (docs/architecture.md rule 11)
+ * and by `render/lookOverride.ts`.
  */
 export function setColorMapsOverride(next: ColorMapsOverride | null, owner: object): void {
-  if (next === null) {
-    if (overrideOwner !== owner) return;
-    overrideOwner = null;
-    applyOverride(null);
-    return;
-  }
-  overrideOwner = owner;
-  applyOverride(next);
+  overrideEntries.delete(owner);
+  // Re-inserted last so the latest owner wins a merge.
+  if (next !== null) overrideEntries.set(owner, next);
+  applyOverride();
 }
 
-/** Install `next` (or nothing) and re-sync when the effective value moved. */
-function applyOverride(next: ColorMapsOverride | null): void {
-  const polygonSize = next ? int(next.polygonSize) : null;
-  if ((override?.polygonSize ?? null) === polygonSize) return;
-  override = polygonSize === null ? null : { polygonSize };
+/** Merge the entries and re-sync when the effective value moved. */
+function applyOverride(): void {
+  let polygonSize: number | null = null;
+  let settings: Partial<SceneSettings> | null = null;
+  for (const entry of overrideEntries.values()) {
+    if (entry.polygonSize !== undefined) polygonSize = int(entry.polygonSize);
+    if (entry.settings) settings = { ...(settings ?? {}), ...entry.settings };
+  }
+  const merged: ColorMapsOverride | null =
+    polygonSize === null && settings === null
+      ? null
+      : {
+          ...(polygonSize === null ? {} : { polygonSize }),
+          ...(settings === null ? {} : { settings }),
+        };
+  if (sameJson(override, merged)) return;
+  override = merged;
   syncColorMaps();
+}
+
+/** The document the derivation reads: the store's with the override's settings applied. */
+function derivationDocument(document: SceneDocument): SceneDocument {
+  const settings = override?.settings;
+  if (!settings) return document;
+  return { ...document, settings: { ...document.settings, ...settings } };
 }
 
 function emit(): void {
@@ -621,7 +651,7 @@ function currentJob(): Job | null {
   const runtime = getTerrainRuntime();
   const grid = runtime.grid;
   if (!grid) return null;
-  const document = useSceneStore.getState().document;
+  const document = derivationDocument(useSceneStore.getState().document);
   const color = colorParams(document, runtime.stretchPreview !== null || runtime.stretchApplied);
   const shade = shadeParams(document);
   const overlay = combinedOverlay(runtime.waterSlots, document.roads, document.paints, grid);
@@ -640,6 +670,12 @@ function currentJob(): Job | null {
   // and re-plants from the fresh slots.
   const storedCodes = stored ? getTerrainRuntime().storedTreeCodes : null;
   const trees = derivedTreeParams(document, grid);
+  // Ecological placement reads the analysis' wetness once it describes this
+  // grid (null before: the moisture term is 1 until it lands).
+  const wetness =
+    trees.trees !== 0 && trees.ecology && !storedCodes
+      ? ecologyWetness(getTerrainAnalysis().maps, grid)
+      : null;
   const objectParamsForDocument = objectParams(document);
   const objects = houseCells(document);
   // The house layer's rotations: the document's per-house field, aligned
@@ -656,7 +692,7 @@ function currentJob(): Job | null {
   // in the colour key: the colour and placement passes do not read it, only the
   // shade stamp does (see `shadeKey`). The stored codes ride along: they are
   // the layer itself while the stored map is in use (TR12).
-  const treeKey = `${colorKey}|${storedCodes ? `codes:${identityId(storedCodes)}` : 0}|${treeLayerKey(trees, objectsRevision)}`;
+  const treeKey = `${colorKey}|${storedCodes ? `codes:${identityId(storedCodes)}` : 0}|${treeLayerKey(trees, objectsRevision)}${wetness ? `|wet:${wetness.key}` : ''}`;
   // The house layer reads only the placed houses, the cell spacing and the
   // vertical scale, so a camera or colouring edit leaves it alone.
   const houseInputs = houseLayerKey(objectParamsForDocument, objectsRevision);
@@ -679,6 +715,7 @@ function currentJob(): Job | null {
     stored,
     storedCodes,
     trees,
+    wetness,
     objects,
     rotations,
     objectParams: objectParamsForDocument,
@@ -795,20 +832,33 @@ async function computeTrees(
   zone: { color: ColorMapParams; overlay: Uint8Array | null } | null,
   storedCodes: Uint8Array | null,
   cleared: Uint8Array | null,
+  wetness: Uint8Array | null = null,
 ): Promise<TreeLayer> {
   const json = JSON.stringify(params);
   const kernelGrid = relay.kernelGrid(client, grid);
   const placed = storedCodes
     ? await client.treePlacement(kernelGrid, color, json, '', undefined, storedCodes)
     : zone
-      ? await client.treePlacement(
-          kernelGrid,
-          color,
-          json,
-          JSON.stringify(zone.color),
-          zone.overlay ?? undefined,
-        )
-      : await client.treePlacement(kernelGrid, color, json);
+      ? wetness
+        ? await client.treePlacement(
+            kernelGrid,
+            color,
+            json,
+            JSON.stringify(zone.color),
+            zone.overlay ?? undefined,
+            undefined,
+            wetness,
+          )
+        : await client.treePlacement(
+            kernelGrid,
+            color,
+            json,
+            JSON.stringify(zone.color),
+            zone.overlay ?? undefined,
+          )
+      : wetness
+        ? await client.treePlacement(kernelGrid, color, json, '', undefined, undefined, wetness)
+        : await client.treePlacement(kernelGrid, color, json);
   // A deleted cell draws no tree, exactly as its slot-0 colour map does in the
   // original (O11).
   const codes = clearTreeCodes(placed, cleared, grid);
@@ -855,6 +905,7 @@ async function drain(): Promise<void> {
                 job.stored ? null : { color: job.color, overlay: job.overlay },
                 job.storedCodes,
                 job.cleared,
+                job.wetness?.data ?? null,
               );
       // The house layer reads the document's placements, not the colour map, so
       // it is rebuilt only when a placement, the spacing or the vertical scale
@@ -909,7 +960,7 @@ async function drain(): Promise<void> {
         continue;
       }
       const currentGrid = getTerrainRuntime().grid;
-      const currentDocument = useSceneStore.getState().document;
+      const currentDocument = derivationDocument(useSceneStore.getState().document);
       const currentRuntime = getTerrainRuntime();
       if (
         currentGrid !== job.grid ||
@@ -1004,7 +1055,7 @@ export function resetColorMaps(): void {
   // A hard reset also drops a run's derivation override (the run's own
   // teardown owns the normal path; this is for a new landscape or a test).
   override = null;
-  overrideOwner = null;
+  overrideEntries.clear();
   state = { maps: null, status: 'idle', error: null };
   emit();
 }
@@ -1014,3 +1065,5 @@ export function resetColorMaps(): void {
 useSceneStore.subscribe(syncColorMaps);
 subscribeTerrainRuntime(syncColorMaps);
 subscribeFeatureSettings(syncColorMaps);
+// Ecological tree placement reads the analysis' wetness (`treeEcology.ts`).
+subscribeTerrainAnalysis(syncColorMaps);

@@ -155,6 +155,11 @@ export interface ImageWindowProps {
   onSaveJpeg: () => void;
   onSaveBmp: () => void;
   onSaveTarga: () => void;
+  /** 16-bit PNG and OpenEXR saves (the Enhanced HDR frame); both omitted hides the buttons. */
+  onSavePng16?: () => void;
+  onSaveExr?: () => void;
+  /** Why the two HDR saves are unavailable, or null when they can run. */
+  hdrDisabledReason?: string | null;
   onCopy: () => void;
 }
 
@@ -168,6 +173,9 @@ export function ImageWindow({
   onSaveJpeg,
   onSaveBmp,
   onSaveTarga,
+  onSavePng16,
+  onSaveExr,
+  hdrDisabledReason,
   onCopy,
 }: ImageWindowProps) {
   // Fit is the default; the renderer starts scaled to fit and Keypad * scales
@@ -333,6 +341,24 @@ export function ImageWindow({
           <Button onClick={onSaveTarga} disabled={!image}>
             Save Targa
           </Button>
+          {onSavePng16 ? (
+            <Button
+              onClick={onSavePng16}
+              disabled={!image || Boolean(hdrDisabledReason)}
+              title={hdrDisabledReason ?? 'Save the display image as a 16-bit PNG'}
+            >
+              Save PNG16
+            </Button>
+          ) : null}
+          {onSaveExr ? (
+            <Button
+              onClick={onSaveExr}
+              disabled={!image || Boolean(hdrDisabledReason)}
+              title={hdrDisabledReason ?? 'Save the scene-linear frame as OpenEXR'}
+            >
+              Save EXR
+            </Button>
+          ) : null}
           <Button onClick={onCopy} disabled={!image}>
             Copy
           </Button>

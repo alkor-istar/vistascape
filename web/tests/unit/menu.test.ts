@@ -8,8 +8,8 @@ import { cycleScreenId } from '@/app/layout/screenCycle';
 const labels = menuDefinitions.map((menu) => menu.label);
 
 describe('menu bar', () => {
-  it('has the five menus from the renderer, without Communities', () => {
-    expect(labels).toEqual(['File', 'Image', 'Quality', 'Window', 'Help']);
+  it('has the three menus: File, Image and Help', () => {
+    expect(labels).toEqual(['File', 'Image', 'Help']);
   });
 
   it('lists the File items from docs/user-guide.md', () => {
@@ -28,12 +28,9 @@ describe('menu bar', () => {
       'Save Color Scheme…',
       'Settings…',
       'VistaScape Scene (.V4S)…',
-      'Exit',
     ]) {
       expect(text).toContain(expected);
     }
-    // Alt-X is displayed from the shortcut registry (S2), not stored on the item.
-    expect(text).toContain('"label":"Exit","action":"exit"');
     expect(text).not.toContain('accelerator');
   });
 
@@ -69,14 +66,6 @@ describe('menu bar', () => {
     expect(elevations.items).toHaveLength(3);
   });
 
-  it('has the four quality presets plus User', () => {
-    const quality = menuDefinitions.find((menu) => menu.id === 'quality');
-    const labels = (quality?.items ?? [])
-      .filter((entry) => entry.kind === 'item')
-      .map((entry) => (entry.kind === 'item' ? entry.label : ''));
-    expect(labels).toEqual(['Low', 'Medium', 'High', 'Ultra', 'User']);
-  });
-
   it('has the Help items including the three About dialogs', () => {
     const help = menuDefinitions.find((menu) => menu.id === 'help');
     const text = JSON.stringify(help?.items);
@@ -84,21 +73,6 @@ describe('menu bar', () => {
     expect(text).toContain('About VistaScape');
     expect(text).toContain('About Landscape');
     expect(text).toContain('About Image');
-  });
-
-  it('wires the five Quality presets (M8 step 5)', () => {
-    const quality = menuDefinitions.find((menu) => menu.id === 'quality');
-    const actions = (quality?.items ?? []).map((entry) =>
-      entry.kind === 'item' ? entry.action : undefined,
-    );
-    expect(actions).toEqual([
-      'quality-low',
-      'quality-medium',
-      'quality-high',
-      'quality-ultra',
-      undefined, // separator
-      'quality-user',
-    ]);
   });
 
   it('wires Image ▸ Load and Save (M8 step 6, F1)', () => {
@@ -169,34 +143,7 @@ describe('menu bar', () => {
   });
 });
 
-describe('Window menu (S1)', () => {
-  const windowMenu = menuDefinitions.find((menu) => menu.id === 'window');
-
-  it('cycles the screen sections with Next and Previous', () => {
-    const items = (windowMenu?.items ?? []).filter((entry) => entry.kind === 'item');
-    expect(items.map((entry) => (entry.kind === 'item' ? entry.action : undefined))).toEqual([
-      'window-next',
-      'window-previous',
-      'window-focus-topo',
-      'window-focus-view',
-      'window-focus-screens',
-      'window-image',
-    ]);
-  });
-
-  it('removes the MDI-only commands instead of leaving dead items', () => {
-    const text = JSON.stringify(windowMenu?.items);
-    for (const removed of ['Cascade', 'Tile Horizontally', 'Tile Vertically', 'Arrange Icons']) {
-      expect(text).not.toContain(removed);
-    }
-    // Every leaf in this menu works: no placeholders and no disabled entries.
-    const leaves = (windowMenu?.items ?? []).filter((entry) => entry.kind === 'item');
-    expect(leaves).not.toHaveLength(0);
-    for (const leaf of leaves) {
-      expect(leaf.kind === 'item' ? leaf.action : undefined).toBeTruthy();
-    }
-  });
-
+describe('Screen cycling (S1)', () => {
   it('walks every section in page order and wraps at the ends', () => {
     expect(cycleScreenId('camera', 1)).toBe('image');
     expect(cycleScreenId('image', 1)).toBe('path');

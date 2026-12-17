@@ -99,7 +99,7 @@ describe('the house blend (R16)', () => {
     const call = HOUSE_FRAGMENT.indexOf(
       'm = blendTranslucentTexel(texel.rgb * 255.0, texel.a, untextured, blend);',
     );
-    const lightsAt = HOUSE_FRAGMENT.indexOf('vec3 ambient = floor(m * uAmbient.rgb / 256.0);');
+    const lightsAt = HOUSE_FRAGMENT.indexOf('vec3 ambient = LIT_FLOOR(m * uAmbient.rgb / 256.0);');
     expect(call).toBeGreaterThan(-1);
     expect(lightsAt).toBeGreaterThan(call);
   });

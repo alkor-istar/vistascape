@@ -133,15 +133,6 @@ export function CreationScreen() {
           />
         </Field>
 
-        <SeedField
-          value={session.draft.seed}
-          onChange={(seed) => updateSource({ seed: seed | 0 })}
-          onRandomize={() =>
-            updateSource({ seed: Math.floor(Math.random() * 0x7fffffff) - 0x40000000 })
-          }
-          disabled={busy}
-        />
-
         <Field label="Feature size" help="The renderer's fractal_divisor: 1 small … 8 large.">
           <FeatureSizeButtons
             value={session.draft.featureSize}
@@ -163,19 +154,21 @@ export function CreationScreen() {
           disabled={busy}
         />
 
-        <Row>
-          <Button
-            primary
-            onClick={() => void generateTerrain()}
-            disabled={busy}
-            data-testid="generate"
-          >
-            Generate
-          </Button>
-          {session.status === 'generating' ? (
+        <SeedField
+          value={session.draft.seed}
+          onChange={(seed) => updateSource({ seed: seed | 0 })}
+          onRandomize={() => {
+            updateSource({ seed: Math.floor(Math.random() * 0x7fffffff) - 0x40000000 });
+            generateTerrain();
+          }}
+          disabled={busy}
+        />
+
+        {session.status === 'generating' ? (
+          <Row>
             <Button onClick={cancelTerrainGeneration}>Cancel</Button>
-          ) : null}
-        </Row>
+          </Row>
+        ) : null}
 
         {session.status === 'generating' && session.progress !== null ? (
           <Progress

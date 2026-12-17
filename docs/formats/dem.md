@@ -47,7 +47,7 @@ The app can assemble a set of overlapping legacy tiles into one landscape:
 
 1. Pick several files. The content, not the extension, selects the reader: a
    legacy `.DEM`/`.V4S` container, a USGS ASCII DEM, an ESRI ASCII grid, a
-   16-bit PNG or a GeoTIFF.
+   16-bit PNG, a GeoTIFF, an SRTM `.hgt` tile or a Terrarium PNG tile.
 2. Infer the layout from `base_RRR_CCC.dem` names where present, otherwise
    from the tiles' header origins. Missing or duplicated positions are errors.
 3. Validate that every tile has the same sample size, cell spacing and unit,
@@ -148,27 +148,104 @@ The A record is read at its documented fixed offsets:
 
 ### GeoTIFF (`.tif`, `.tiff`)
 
-- Classic TIFF (`II`/`MM`, magic 42), first IFD, single band, 16-bit integer
-  samples (unsigned or signed), `BlackIsZero`, chunky planar. Both byte orders
-  are accepted.
-- Strips (not tiles): `StripOffsets`/`StripByteCounts`, `RowsPerStrip`;
-  compression none (1), Deflate / Adobe Deflate (8 / 32946) or PackBits
-  (32773); `Predictor` 1 or 2.
+- Classic TIFF (`II`/`MM`, magic 42), first IFD, single band, `BlackIsZero`,
+  chunky planar. Both byte orders are accepted.
+- Samples: 16- or 32-bit integer (unsigned or signed) and 32- or 64-bit float.
+  Floats and 32-bit integers are converted to metres and stored as whole
+  metres by the kernel (the grid is 16-bit); the status message says so.
+- Layout: strips (`StripOffsets`/`StripByteCounts`/`RowsPerStrip`) or tiles
+  (`TileWidth` 322, `TileLength` 323, `TileOffsets` 324, `TileByteCounts` 325;
+  edge tiles are padded and cropped).
+- Compression: none (1), LZW (5), Deflate / Adobe Deflate (8 / 32946) or
+  PackBits (32773). `Predictor` 1, 2 (horizontal differencing, 16/32-bit
+  integers) or 3 (floating point).
 - Georeferencing: `ModelPixelScale` (33550) + `ModelTiepoint` (33922) or
   `ModelTransformation` (34264), `GeoKeyDirectory` (34735):
   `GTModelTypeGeoKey` (1024), `GTRasterTypeGeoKey` (1025),
-  `ProjLinearUnitsGeoKey` (3076), `VerticalUnitsGeoKey` (4099).
-  PixelIsArea ties the top-left corner and PixelIsPoint its centre; the origin
-  is converted to the model coordinate of the south-west sample.
+  `GeographicTypeGeoKey` (2048), `GeogAngularUnitsGeoKey` (2054),
+  `ProjectedCSTypeGeoKey` (3072), `ProjLinearUnitsGeoKey` (3076),
+  `VerticalUnitsGeoKey` (4099). PixelIsArea ties the top-left corner and
+  PixelIsPoint its centre; the origin is converted to the model coordinate of
+  the south-west sample.
+- Coordinate systems with a location: geographic degrees (EPSG 4326 and the
+  other WGS84-class geographic codes) and UTM zones (WGS84 326xx/327xx, NAD83
+  269xx, ETRS89 258xx). The location is the centre of the raster in WGS84
+  degrees (`document.geo`). A geographic raster's cell spacing is its degree
+  scale converted to metres at the centre latitude (`cos(lat)` for
+  longitude), so cells are not square away from the equator. Any other CRS is
+  imported with its units and a warning "unsupported CRS (...), imported
+  without location".
 - Spacing = `ModelPixelScale` × the linear unit. Horizontal units: metres
   (9001), international feet (9002) or US survey feet (9003); vertical units
   fall back to the horizontal unit when 4099 is absent.
-- Elevations = sample × vertical unit factor; `GDAL_NODATA` (42113) becomes the
-  `-0x8000` sentinel. Image row 0 is north and is flipped.
-- Rejected: float32 samples and other non-16-bit integer layouts, LZW/JPEG/
-  other compression, tiled or rotated grids, multi-band or planar files,
-  geographic/degree GeoKeys, unknown units, missing
-  scale/tiepoint/transform, more than 4097 samples per side.
+- Elevations = sample × vertical unit factor; `GDAL_NODATA` (42113) and
+  non-finite floats become the `-0x8000` sentinel. Image row 0 is north and is
+  flipped.
+- Rejected: multi-band or planar files, JPEG/CCITT compression, rotated grids,
+  non-degree angular units, unknown linear units, missing scale/tiepoint/
+  transform, more than 4097 samples per side.
+
+### SRTM `.hgt`
+
+- Big-endian `int16`, 1201 × 1201 (3 arc-second) or 3601 × 3601 (1 arc-second)
+  samples, exactly `2·n²` bytes, one degree square, **north row first** (so
+  the rows are flipped). Neighbouring tiles share one edge row/column, like
+  the Vista tiles, so a set of `.hgt` files assembles with File ▸ Open Region….
+- The south-west corner comes from the file name (`N46E007.hgt`, case
+  insensitive). Without it the tile imports with no location.
+- `-32768` is a void and stays the no-data sentinel.
+- Cell spacing = one arc-step converted to metres at the tile's centre
+  latitude. Tiles of one set must share a spacing: a set spanning several
+  latitude rows is rejected with the spacing message (resample them first).
+
+### Terrarium tiles (`.png`)
+
+- 8-bit RGB (or RGBA) PNG, `height = R·256 + G + B/256 − 32768` metres, rounded
+  to whole metres. A File ▸ Open Region… PNG that is 8-bit RGB is treated as a
+  Terrarium tile; 16-bit greyscale remains a heightmap.
+- The Web-Mercator tile address `z/x/y` comes from the file name
+  (`12_2146_1458.png`, `z12_x2146_y1458.png`) and gives the latitude/longitude
+  and the ground size of a pixel at the tile's centre latitude. A name without
+  an address imports at 30 m with no location.
+- Terrarium tiles abut (they share no edge row), so a region assembly steps by
+  the full tile size and skips the seam check. A set is given one spacing,
+  that at the mean latitude of its tiles; tiles at different zoom levels are
+  rejected.
+
+### Online elevation (File ▸ Import ▸ Online Elevation Tiles…)
+
+`io/onlineTiles.ts` builds a grid from Terrarium tiles fetched from a
+`{z}/{x}/{y}` URL template (default: AWS Terrain Tiles,
+`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png`).
+
+- **Request:** centre latitude/longitude, `n` samples a side (257, 513, 1025,
+  2049 or 4097) and spacing `s` metres. The area is the square of side
+  `(n − 1)·s` centred on the point and must stay within ±85.0511°.
+- **Zoom:** `ceil(log2(C·cos(lat) / (256·s)))`, clamped to 0…15, where `C` is
+  the Web-Mercator equator (40 075 016.686 m). That is the coarsest zoom whose
+  pixels are no larger than `s`. While the covering block exceeds 256 tiles the
+  zoom drops by one and a warning is added.
+- **Tiles:** the block covering the area plus half a pixel of margin, north row
+  first. Columns are unwrapped across the antimeridian and requested modulo
+  `2^z`. Downloads run six at a time, with `credentials: 'omit'` and
+  `referrerPolicy: 'no-referrer'`. Any failure aborts the whole import.
+- **Grid:** sample `(c, r)` (row 0 = south) sits at `x = (c − (n−1)/2)·s`
+  east and `y = (r − (n−1)/2)·s` north of the point. It maps to latitude and
+  longitude with `metresPerDegree(lat)` (the inverse of `latLonAt` in
+  `scene/geo.ts`) and is sampled bilinearly from the stitched tile mosaic, in
+  float metres, rounded once and clamped to ±32767.
+- **Result:** origin `(0, 0)`, `grid_spacing = s`, and
+  `geo = { lat, lon, crs: 'WGS84 (resampled from Web Mercator tiles)',
+  northUp: true }`. It then follows the normal import path (summary, fixed-size
+  check, install).
+
+### Location (`document.geo`)
+
+An import that knows where the raster is writes the optional scene field
+`geo = { lat, lon, crs, cellMetres, northUp, source }` (centre of the extent,
+WGS84 degrees). It is kept in `.vscape`, never read or written by the `.V4S`,
+`.SCM` or `.DEM` codecs (their output is byte-identical with or without it),
+and is shown in the status bar and as a north arrow on the topo map.
 
 ### Raw int16 elevations
 

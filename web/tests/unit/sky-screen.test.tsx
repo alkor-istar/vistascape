@@ -7,10 +7,12 @@
  * need no store; the screen cases drive the real screen against the app store,
  * which is reset after each test the way the other screen tests do.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { DEFAULT_FEATURE_SETTINGS, setFeatureSettings } from '@/app/featureSettings';
+import { MaterialsPanel } from '@/screens/materials/MaterialEditor';
 import { SkyScreen, STARS_MOON_SKY_HAZE, setStarsMoon } from '@/screens/SkyScreen';
 import { SKY_COLOUR_SLOTS, SKY_GRADIENT_PRESETS } from '@/screens/sky/colours';
 import { MOON_DISTANCE, moonAngles, moonDistance, moonPosition } from '@/screens/sky/moon';
@@ -21,6 +23,7 @@ import { useUiStore } from '@/scene/uiState';
 import { renderWithTheme } from './helpers';
 
 afterEach(() => {
+  setFeatureSettings(DEFAULT_FEATURE_SETTINGS);
   vi.unstubAllGlobals();
   useSceneStore.getState().replaceDocument(createDefaultDocument());
   useUiStore.getState().setStarsMoonSkyHaze(null);
@@ -92,6 +95,27 @@ describe('Sky screen', () => {
     expect(settings().sky).toBe(0);
     await user.click(within(fieldOf('Horizon')).getByRole('checkbox'));
     expect(settings().horizon).toBe(0);
+  });
+
+  it('turns the physical sky on and edits its atmosphere in one undo entry each', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<SkyScreen />);
+    // Enhanced off: no switch at all. Enhanced on: its own switch, off by default.
+    expect(screen.queryByRole('checkbox', { name: 'Physical sky (Enhanced)' })).toBeNull();
+    act(() => setFeatureSettings({ enhanced: true }));
+    expect(screen.queryByRole('checkbox', { name: 'Physical sky' })).toBeNull();
+    await user.click(screen.getByRole('checkbox', { name: 'Physical sky (Enhanced)' }));
+    expect(screen.queryByLabelText('Atmosphere aerosols')).toBeNull();
+    await user.click(screen.getByRole('checkbox', { name: 'Physical sky' }));
+    expect(settings().sky_model).toBe(1);
+    const aerosols = screen.getByLabelText('Atmosphere aerosols');
+    fireEvent.change(aerosols, { target: { value: '3' } });
+    fireEvent.blur(aerosols);
+    await waitFor(() => expect(settings().atmosphere[1]).toBe(3));
+    expect(settings().atmosphere).toEqual([1, 3, 0.8, 1, 0.3]);
+    useSceneStore.getState().undo();
+    expect(settings().atmosphere[1]).toBe(1);
+    expect(settings().sky_model).toBe(1);
   });
 
   it('edits the haze density and turns a negative value positive', async () => {
@@ -224,6 +248,11 @@ describe('Sky screen', () => {
     await user.clear(detail);
     await user.type(detail, '8{Enter}');
     expect(settings().cloud_detail).toEqual([8, 25]);
+  });
+
+  it('has no separate Generate button', () => {
+    renderWithTheme(<SkyScreen />);
+    expect(screen.queryByRole('button', { name: 'Generate' })).not.toBeInTheDocument();
   });
 
   it('edits and randomises the cloud generation seed', async () => {
@@ -365,7 +394,7 @@ describe('Sky screen cloud patterns', () => {
   it('reports a failure when the kernel cannot generate a pattern', async () => {
     const user = userEvent.setup();
     renderWithTheme(<SkyScreen />);
-    await user.click(screen.getByRole('button', { name: 'Generate' }));
+    await user.click(screen.getByRole('button', { name: 'Randomize' }));
     await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
     expect(useSceneStore.getState().document.cloudPatternBlobId).toBeNull();
   });
@@ -401,17 +430,50 @@ describe('Sky dialogs', () => {
   });
 
   it('opens the shared colour editor on the sky page', async () => {
-    renderWithTheme(<SkyScreen />);
+    renderWithTheme(
+      <>
+        <SkyScreen />
+        <MaterialsPanel />
+      </>,
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Sky colour…' }));
-    expect(screen.getByRole('dialog', { name: 'Colors' })).toBeInTheDocument();
-    expect(await screen.findByLabelText('Colour sky')).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: 'Materials' });
+    expect(await within(dialog).findByRole('option', { name: /^sky \(#/ })).toBeInTheDocument();
   });
 
   it('hands the attributes dialog over to the colour editor', () => {
-    renderWithTheme(<SkyScreen />);
+    renderWithTheme(
+      <>
+        <SkyScreen />
+        <MaterialsPanel />
+      </>,
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Sky attributes…' }));
     fireEvent.click(screen.getByRole('button', { name: 'All sky colours…' }));
     expect(screen.queryByRole('dialog', { name: 'Sky attributes' })).not.toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Colors' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Materials' })).toBeInTheDocument();
+  });
+});
+
+describe('Sky screen Enhanced switches', () => {
+  it('hides volumetric cloud settings until their own switch is on', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<SkyScreen />);
+    expect(screen.queryByRole('checkbox', { name: 'Volumetric clouds (Enhanced)' })).toBeNull();
+    expect(screen.queryByLabelText('Cloud thickness')).toBeNull();
+
+    // Enhanced on, feature off (the default): only the switch shows.
+    act(() => setFeatureSettings({ enhanced: true }));
+    const clouds = screen.getByRole('checkbox', { name: 'Volumetric clouds (Enhanced)' });
+    expect(clouds).not.toBeChecked();
+    expect(screen.queryByLabelText('Cloud thickness')).toBeNull();
+    expect(screen.queryByLabelText('Cloud density')).toBeNull();
+
+    await user.click(clouds);
+    expect(screen.getByLabelText('Cloud thickness')).toBeInTheDocument();
+    expect(screen.getByLabelText('Cloud density')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: 'Volumetric clouds (Enhanced)' }));
+    expect(screen.queryByLabelText('Cloud thickness')).toBeNull();
   });
 });

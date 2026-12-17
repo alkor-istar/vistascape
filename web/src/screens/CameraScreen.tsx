@@ -139,6 +139,7 @@ export function CameraScreen() {
           <FieldStack>
             <NumberField
               value={settings.camera_height}
+              dataParam="camera_height"
               onChange={(value) => {
                 const grid = terrain.grid;
                 if (!grid) return;
@@ -180,6 +181,7 @@ export function CameraScreen() {
         >
           <NumberField
             value={settings.bank}
+            dataParam="bank"
             onChange={(value) => apply(withBank(value), 'bank')}
             step={1}
             precision={0}

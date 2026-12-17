@@ -7,6 +7,7 @@
  * the renderer reading the store. The derived-input waits are stubbed out:
  * this test is about the request, not the scene.
  */
+import { allEnhancedToggles } from '@/render/features';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/scene/terrainRuntime', async (importOriginal) => ({
@@ -57,7 +58,7 @@ describe('renderFinal feature mode', () => {
   });
 
   it('passes enhanced and its resolved flags when the switch is on', async () => {
-    setFeatureSettings({ enhanced: true });
+    setFeatureSettings({ enhanced: true, toggles: allEnhancedToggles() });
     const hook = vi.fn(async (_options: RenderHookOptions) => null);
     setRenderHook(hook);
 

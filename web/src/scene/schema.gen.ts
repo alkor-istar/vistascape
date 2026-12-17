@@ -16,6 +16,9 @@ export interface V4sFieldRef {
   type: string;
 }
 
+/** Keyframe cost class of a setting (usability plan U8); absent: not animatable. */
+export type AnimateClass = 'uniform' | 'shade' | 'colour' | 'trees';
+
 /** One row of the parameter catalog. */
 export interface ParameterRow {
   id: string;
@@ -23,6 +26,8 @@ export interface ParameterRow {
   /** The `.V4S` header fields the row is stored in (empty for GUI-only rows). */
   v4s: readonly V4sFieldRef[];
   default: unknown;
+  /** What keyframing a setting costs per frame; absent when it cannot be animated. */
+  animate?: AnimateClass;
 }
 
 /** A row of kind *setting*: part of the scene document. */
@@ -235,6 +240,62 @@ export interface SceneSettings {
   background_placement: [number, number, number, number];
   /** Foreground placement (px, px, ×, ×) — Foreground overlay placement [x, y, scaleX, scaleY]: x/y are the image top-left corner in output pixels (0, 0 = the render top-left), scaleX/scaleY scale the image so 1.00 spans the full output width/height. The image is sampled nearest-neighbour, never tiled. Port addition: the renderer copies the image 1:1 from the top-left; the port scales it to the image size. The letterboxed preview frames the overlay against the image size too, so preview placement matches the render. */
   foreground_placement: [number, number, number, number];
+  /** Sun from date and time — When on, `sun_azimuth` and `sun_declination` are computed from the date, time, time zone and location below, and rewritten together whenever one of them changes. A sun below the horizon is clamped to declination 0. Enhanced features only: the stored sun angles are what Classic rendering and a `.V4S` export use, so they see the computed sun. */
+  sun_from_time: number;
+  /** Sun date and time (Y, M, D, h, m) — Local date and time [year, month, day, hour, minute] of the computed sun. Enhanced features only: the stored sun angles are what Classic rendering and a `.V4S` export use, so they see the computed sun. */
+  sun_datetime: [number, number, number, number, number];
+  /** UTC offset (h) — Time-zone offset of the local time, in hours east of UTC (fractions allowed, e.g. 5.5). Daylight saving is part of the offset. Enhanced features only: the stored sun angles are what Classic rendering and a `.V4S` export use, so they see the computed sun. */
+  utc_offset_h: number;
+  /** Geographic location (deg, deg) — Observer [latitude, longitude] for the computed sun. Enhanced features only: the stored sun angles are what Classic rendering and a `.V4S` export use, so they see the computed sun. */
+  geo_location: [number, number];
+  /** Sky model — Which model colours the sky dome, the aerial perspective and the sun. 0 keeps the colour-slot sky; 1 uses the physically based atmosphere (Rayleigh, Mie and ozone, with multiple scattering), which also reddens the sun light near the horizon. The haze colour slot tints the aerosol (Mie) scattering. Enhanced features only: Classic rendering, and Enhanced with the physical-sky feature off, always use the slot sky. */
+  sky_model: number;
+  /** Atmosphere (scale, density, g, scale, albedo) — Physical sky atmosphere [Rayleigh scale, aerosol (Mie) density, Mie anisotropy g, ozone scale, ground albedo]. 1, 1, 0.8, 1, 0.3 is a clear Earth sky; raise the aerosol density for haze, lower the Rayleigh scale for a paler sky. Enhanced features only: used when the sky model is physical. */
+  atmosphere: [number, number, number, number, number];
+  /** Exposure (EV) (EV) — Exposure offset of the HDR pipeline, in stops: the linear frame is scaled by 2^EV before the tone curve. It adds to the Exposure / Auto exposure gain, which still applies; 0 leaves the picture as lit. Enhanced features only: read by the HDR resolve pass; Classic rendering and the tone-mapped fallback (no half-float render targets) ignore it. */
+  exposure_ev: number;
+  /** Tone curve — The HDR pipeline's tone curve, applied to linear light after the exposure: 0 the soft highlight knee (linear up to 0.92, white at 2.0), 1 AgX (a filmic curve that desaturates bright highlights toward white), 2 ACES (the Hill fit of the ACES film look, more contrast and saturation). Enhanced features only: read by the HDR resolve pass; Classic rendering and the tone-mapped fallback (no half-float render targets) ignore it. */
+  tone_curve: number;
+  /** Bloom (fraction, linear level, spread) — HDR bloom [intensity, threshold, radius]: intensity is the fraction of the blurred light mixed into the picture (0 turns bloom off; 0.04 is a subtle lens glow); threshold is the exposed linear level below which light does not bloom (0 lets all light bloom, which keeps the total brightness unchanged); radius weights the wide halo against the tight glow (0 tight, 1 balanced, larger wider). Colour slots with a flare intensity glow into the bloom while Flare effects is on. Enhanced features only: read by the HDR resolve pass; replaces the per-slot flare pass there. Classic rendering and the tone-mapped fallback (no half-float render targets) ignore it. */
+  bloom: [number, number, number];
+  /** Progressive passes (passes) — Progressive final render: each tile is drawn this many times with a different sub-pixel offset, lens point (Depth of field) and point on the sun disc (soft shadow edges), and the passes are averaged in linear light. 1 is the ordinary render; 8–16 smooths edges, 32 or more is needed for a strong depth of field. The render takes about this many times as long. Enhanced features only: needs the HDR pipeline (half-float render targets); Classic rendering, the preview and the tone-mapped fallback ignore it. The device quality tier caps the count (16 low, 64 mid, 256 high). Complements Supersampling: the passes jitter within each supersampled pixel. */
+  progressive_samples: number;
+  /** Depth of field (m, m) — Thin-lens depth of field [aperture, focus distance]: aperture is the lens diameter in metres (0 is a pinhole, everything sharp; a few metres blur the foreground of a landscape, tens of metres give a miniature look); focus distance is how far along the view axis the plane in focus lies. Enhanced features only: applied by the progressive passes, so it needs Progressive passes above 1 (the blur is the average of the passes). Classic rendering and the preview ignore it. */
+  dof: [number, number];
+  /** Surface smoothness — Smooth terrain surface [smoothness, peak sharpness, steep-face damping]: smoothness blends the linear sub-cell surface (0) with a monotone bicubic through the grid heights (1); peak sharpness rounds peaks and ridges (0) or keeps a sharp crest at the grid sample (1); steep-face damping scales down the subdivision z kicks on faces steeper than 30° (full at 55°). Enhanced features only: the renderer ignores the setting when Enhanced is off. Every grid height is kept exactly and the surface never rises above or dips below the corners of its cell. Smooth shading is implied while the surface is on. */
+  surface_smoothness: [number, number, number];
+  /** Water clarity (m) — How deep you can see into the sea: the Beer–Lambert absorption is scaled so that light going down and back up through this depth keeps 1/e of its strength (averaged over red, green and blue). The water colour slot sets the tint: channels it is dark in are absorbed faster, and the beach colour shows through as the bottom in the shallows. The depth comes from the terrain below the sea level; lakes made by the water tools have no recorded depth and use the water colour. Enhanced features only: used by the water-shading feature; Classic rendering and a `.V4S` export ignore it. */
+  water_clarity: number;
+  /** Water foam — Amount of white foam along the shoreline, where the water is less than about 2 m deep. With FFT waves the foam gathers on the wave crests. 0 turns the foam off. Enhanced features only: used by the water-shading feature; Classic rendering and a `.V4S` export ignore it. */
+  water_foam: number;
+  /** Wave spectrum (×, ×, m/s, km) — FFT ocean waves [amplitude, choppiness, wind speed, fetch]: a JONSWAP wind-sea spectrum for the wind speed and the distance it has blown over open water (fetch), scaled by the amplitude. Choppiness sharpens the crests (0 = rounded swell). The waves come from the Wave direction like the classic waves, animate with the wave phase, and tile every 256 m. The Waves switch turns them off with the classic waves. Enhanced features only: used by the FFT-waves feature; Classic rendering and a `.V4S` export ignore it. The random phases come from the random seed. */
+  wave_spectrum: [number, number, number, number];
+  /** Tree ecology (×, deg, ×) — Ecological tree placement [moisture weight, max slope, aspect bias]: each forest cell keeps its tree with a probability scaled by how suitable the ground is. Moisture weight thins trees on dry ground (ridges, convex slopes) using the terrain analysis wetness, 0 ignores it; trees thin out on slopes steeper than half the max slope and vanish at it (90 turns the slope term off); a positive aspect bias favours north-facing slopes (thins the south-facing ones), a negative one the reverse. Trees also thin toward the top of the forest band. The density settings still set the overall number of trees, scaled by the mean suitability. Enhanced features only: used by ecological placement, which needs Poisson tree placement; Classic placement and a `.V4S` export ignore it. Placement is deterministic for a given random seed. */
+  tree_ecology: [number, number, number];
+  /** Wind (m/s, deg, ×) — Wind that sways the trees [speed, direction, gust]: the crown bends downwind with the square of the height up the tree and oscillates with a per-tree phase; gust adds slow gusts that travel across the landscape. Direction is where the wind blows toward, counter-clockwise from north like the sun azimuth. 0 speed keeps the trees still. Still renders show the trees at time 0; animation frames advance the time by one frame each. Enhanced features only: used by the tree-wind feature; Classic rendering and a `.V4S` export ignore it. */
+  wind: [number, number, number];
+  /** Shadow softness (×) — Width of the soft edge (penumbra) of the sun shadows, as a multiple of the real sun disc (0.27° radius). A shadow sharpens where the caster is close to the ground and widens further away from it. 0 gives hard-edged shadows; the far-field shadow past the shadow maps is softened by the same amount. Enhanced features only: used by the cascaded-shadows feature; Classic rendering and a `.V4S` export ignore it. */
+  shadow_softness: number;
+  /** Material rules (°, elevation, °, ×, 1/m, index, index, m, °, ×, ×, ×, slot) — Material splatting rules, 13 numbers: [cliff blend, snow blend, snow max slope, sediment amount, sediment concavity, wetness low, wetness high, deposition full, sediment max slope, wet darkening, height blend, normal strength, sediment slot]. The terrain blends up to four colour slots instead of picking one: the zone band, the cliff slot (fading in over ±cliff blend degrees around the cliff angle), the snow band (over ±snow blend around the snow line, fading out on slopes steeper than snow max slope; 90 keeps snow on any slope) and the sediment slot, which collects in concave ground (mean curvature reaching the concavity value), wet ground (wetness index from wetness low to wetness high) and erosion deposits (deposition full metres), fading out on slopes steeper than sediment max slope. Wet ground darkens by up to wet darkening. Height blend sharpens the boundaries with the textures' relief (0 = smooth linear blend); normal strength scales the textures' relief normals (0 = flat). With both blends at 0 and sediment 0 the layers reproduce the Classic slot choice. Enhanced features only: used by the material-splatting feature; Classic rendering and a `.V4S` export ignore it. Sediment, wetness and deposition need the terrain analysis (computed automatically while the feature is on). */
+  material_rules: [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  /** Cloud thickness (m) — Depth of the volumetric cloud layer above the Cloud altitude, in metres. The clouds are ray-marched through this slab: the cloud pattern (with Cloud coverage and Cloud edge sharpness, exactly as the flat layer uses them) says where clouds are, a tiling 3D noise shapes them, and they are lit by the sun (with forward scattering and self-shadowing) and the sky. Thicker cover grows taller. The clouds also cast soft shadows on the terrain. 0 draws the flat cloud layer instead. Enhanced features only: used by the volumetric-clouds feature; Classic rendering and a `.V4S` export ignore it and draw the flat layer. */
+  cloud_thickness: number;
+  /** Cloud density (×) — Optical density of the volumetric clouds: scales the extinction (1 = 0.02 per metre in a cloud core, a fair-weather cumulus). Lower values give wispy, translucent clouds and paler shadows; higher values dense, dark-bottomed clouds. Enhanced features only: used by the volumetric-clouds feature; Classic rendering and a `.V4S` export ignore it. */
+  cloud_density: number;
 }
 
 /** The compiled-in default scene (docs/parameters.md "Conventions"). */
@@ -339,6 +400,27 @@ export const SCENE_DEFAULTS: SceneSettings = {
   smooth_shading: 0,
   background_placement: [0, 0, 1, 1],
   foreground_placement: [0, 0, 1, 1],
+  sun_from_time: 0,
+  sun_datetime: [2026, 6, 21, 12, 0],
+  utc_offset_h: 0,
+  geo_location: [40, 0],
+  sky_model: 0,
+  atmosphere: [1, 1, 0.8, 1, 0.3],
+  exposure_ev: 0,
+  tone_curve: 1,
+  bloom: [0.04, 0, 1],
+  progressive_samples: 1,
+  dof: [0, 1000],
+  surface_smoothness: [1, 0.5, 0.5],
+  water_clarity: 8,
+  water_foam: 0.5,
+  wave_spectrum: [1, 1, 8, 50],
+  tree_ecology: [0.6, 40, 0.2],
+  wind: [4, 45, 0.3],
+  shadow_softness: 1,
+  material_rules: [4, 15, 90, 0.6, 0.004, 10, 16, 0.5, 25, 0.25, 0.2, 0.6, 38],
+  cloud_thickness: 1500,
+  cloud_density: 1,
 };
 
 /** Runtime metadata for every setting (V4S fields, default). */
@@ -391,6 +473,7 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
     id: 'focal_length',
     kind: 'setting',
     v4s: [{ key: 'focal_length', offset: '0x114', type: 'f32' }],
+    animate: 'uniform',
     default: 2,
   },
   camera_locks: {
@@ -413,24 +496,28 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
     id: 'sun_azimuth',
     kind: 'setting',
     v4s: [{ key: 'sun_azimuth', offset: '0x128', type: 'i32' }],
+    animate: 'shade',
     default: -90,
   },
   sun_declination: {
     id: 'sun_declination',
     kind: 'setting',
     v4s: [{ key: 'sun_declination', offset: '0x12c', type: 'i32' }],
+    animate: 'shade',
     default: 45,
   },
   exposure: {
     id: 'exposure',
     kind: 'setting',
     v4s: [{ key: 'exposure', offset: '0x134', type: 'i32' }],
+    animate: 'uniform',
     default: 128,
   },
   contrast: {
     id: 'contrast',
     kind: 'setting',
     v4s: [{ key: 'contrast', offset: '0x130', type: 'i32' }],
+    animate: 'shade',
     default: 192,
   },
   exaggeration: {
@@ -449,12 +536,14 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
     id: 'lighting_roughness',
     kind: 'setting',
     v4s: [{ key: 'lighting_roughness', offset: '0x140', type: 'i32' }],
+    animate: 'shade',
     default: 100,
   },
   sun_size: {
     id: 'sun_size',
     kind: 'setting',
     v4s: [{ key: 'sun_size', offset: '0x1ac', type: 'i32' }],
+    animate: 'uniform',
     default: 10,
   },
   sun_rotation: {
@@ -530,6 +619,7 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
     id: 'haze',
     kind: 'setting',
     v4s: [{ key: 'haze', offset: '0x14c', type: 'i32' }],
+    animate: 'uniform',
     default: 100,
   },
   clouds: {
@@ -554,6 +644,7 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
     id: 'cloud_altitude',
     kind: 'setting',
     v4s: [{ key: 'cloud_altitude', offset: '0x168', type: 'i32' }],
+    animate: 'uniform',
     default: 4000,
   },
   cloud_edge_brightness: {
@@ -581,12 +672,14 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
     id: 'tree_line',
     kind: 'setting',
     v4s: [{ key: 'tree_line', offset: '0x1cc', type: 'i32' }],
+    animate: 'colour',
     default: 908,
   },
   snow_line: {
     id: 'snow_line',
     kind: 'setting',
     v4s: [{ key: 'snow_line', offset: '0x1c8', type: 'i32' }],
+    animate: 'colour',
     default: 1705,
   },
   dither: {
@@ -611,6 +704,7 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
     id: 'valley_strength',
     kind: 'setting',
     v4s: [{ key: 'valley_strength', offset: '0x1d8', type: 'i32' }],
+    animate: 'colour',
     default: 100,
   },
   cliffs: {
@@ -623,6 +717,7 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
     id: 'cliff_threshold',
     kind: 'setting',
     v4s: [{ key: 'cliff_threshold', offset: '0x1e4', type: 'i32' }],
+    animate: 'colour',
     default: 45,
   },
   cliff_strata: {
@@ -657,6 +752,7 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
     id: 'sea_level',
     kind: 'setting',
     v4s: [{ key: 'sea_level', offset: '0x204', type: 'i32' }],
+    animate: 'colour',
     default: 0,
   },
   waves: {
@@ -675,18 +771,21 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
     id: 'wave_length',
     kind: 'setting',
     v4s: [{ key: 'wave_length', offset: '0x20c', type: 'f32' }],
+    animate: 'uniform',
     default: 10,
   },
   wave_amplitude: {
     id: 'wave_amplitude',
     kind: 'setting',
     v4s: [{ key: 'wave_amplitude', offset: '0x214', type: 'f32' }],
+    animate: 'uniform',
     default: 10,
   },
   wave_speed: {
     id: 'wave_speed',
     kind: 'setting',
     v4s: [{ key: 'wave_speed', offset: '0x210', type: 'f32' }],
+    animate: 'uniform',
     default: 25,
   },
   wave_phase: {
@@ -728,6 +827,7 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
       { key: 'tree3_density', offset: '0x228', type: 'i32' },
       { key: 'tree4_density', offset: '0x22c', type: 'i32' },
     ],
+    animate: 'trees',
     default: [50, 50, 50, 50],
   },
   tree_size: {
@@ -739,6 +839,7 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
       { key: 'tree3_size', offset: '0x238', type: 'i32' },
       { key: 'tree4_size', offset: '0x23c', type: 'i32' },
     ],
+    animate: 'trees',
     default: [35, 25, 20, 60],
   },
   tree_zone_types: {
@@ -772,6 +873,7 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
       { key: 'tree3_bend', offset: '0x276', type: 'u8' },
       { key: 'tree4_bend', offset: '0x277', type: 'u8' },
     ],
+    animate: 'trees',
     default: [50, 100, 50, 75],
   },
   texture_mode_level: {
@@ -1031,6 +1133,143 @@ export const SETTING_ROWS: { readonly [K in keyof SceneSettings]: SettingRow } =
     v4s: [],
     default: [0, 0, 1, 1],
   },
+  sun_from_time: {
+    id: 'sun_from_time',
+    kind: 'setting',
+    v4s: [],
+    default: 0,
+  },
+  sun_datetime: {
+    id: 'sun_datetime',
+    kind: 'setting',
+    v4s: [],
+    default: [2026, 6, 21, 12, 0],
+  },
+  utc_offset_h: {
+    id: 'utc_offset_h',
+    kind: 'setting',
+    v4s: [],
+    default: 0,
+  },
+  geo_location: {
+    id: 'geo_location',
+    kind: 'setting',
+    v4s: [],
+    default: [40, 0],
+  },
+  sky_model: {
+    id: 'sky_model',
+    kind: 'setting',
+    v4s: [],
+    default: 0,
+  },
+  atmosphere: {
+    id: 'atmosphere',
+    kind: 'setting',
+    v4s: [],
+    default: [1, 1, 0.8, 1, 0.3],
+  },
+  exposure_ev: {
+    id: 'exposure_ev',
+    kind: 'setting',
+    v4s: [],
+    animate: 'uniform',
+    default: 0,
+  },
+  tone_curve: {
+    id: 'tone_curve',
+    kind: 'setting',
+    v4s: [],
+    animate: 'uniform',
+    default: 1,
+  },
+  bloom: {
+    id: 'bloom',
+    kind: 'setting',
+    v4s: [],
+    animate: 'uniform',
+    default: [0.04, 0, 1],
+  },
+  progressive_samples: {
+    id: 'progressive_samples',
+    kind: 'setting',
+    v4s: [],
+    default: 1,
+  },
+  dof: {
+    id: 'dof',
+    kind: 'setting',
+    v4s: [],
+    animate: 'uniform',
+    default: [0, 1000],
+  },
+  surface_smoothness: {
+    id: 'surface_smoothness',
+    kind: 'setting',
+    v4s: [],
+    default: [1, 0.5, 0.5],
+  },
+  water_clarity: {
+    id: 'water_clarity',
+    kind: 'setting',
+    v4s: [],
+    animate: 'uniform',
+    default: 8,
+  },
+  water_foam: {
+    id: 'water_foam',
+    kind: 'setting',
+    v4s: [],
+    animate: 'uniform',
+    default: 0.5,
+  },
+  wave_spectrum: {
+    id: 'wave_spectrum',
+    kind: 'setting',
+    v4s: [],
+    animate: 'uniform',
+    default: [1, 1, 8, 50],
+  },
+  tree_ecology: {
+    id: 'tree_ecology',
+    kind: 'setting',
+    v4s: [],
+    default: [0.6, 40, 0.2],
+  },
+  wind: {
+    id: 'wind',
+    kind: 'setting',
+    v4s: [],
+    animate: 'uniform',
+    default: [4, 45, 0.3],
+  },
+  shadow_softness: {
+    id: 'shadow_softness',
+    kind: 'setting',
+    v4s: [],
+    animate: 'uniform',
+    default: 1,
+  },
+  material_rules: {
+    id: 'material_rules',
+    kind: 'setting',
+    v4s: [],
+    default: [4, 15, 90, 0.6, 0.004, 10, 16, 0.5, 25, 0.25, 0.2, 0.6, 38],
+  },
+  cloud_thickness: {
+    id: 'cloud_thickness',
+    kind: 'setting',
+    v4s: [],
+    animate: 'uniform',
+    default: 1500,
+  },
+  cloud_density: {
+    id: 'cloud_density',
+    kind: 'setting',
+    v4s: [],
+    animate: 'uniform',
+    default: 1,
+  },
 };
 
 /** Rows of kind *derived*: recomputed by `scene/derived.ts`, never stored. */
@@ -1156,6 +1395,7 @@ export const PARAMETER_ROWS: readonly ParameterRow[] = [
     id: 'focal_length',
     kind: 'setting',
     v4s: [{ key: 'focal_length', offset: '0x114', type: 'f32' }],
+    animate: 'uniform',
     default: 2,
   },
   {
@@ -1178,24 +1418,28 @@ export const PARAMETER_ROWS: readonly ParameterRow[] = [
     id: 'sun_azimuth',
     kind: 'setting',
     v4s: [{ key: 'sun_azimuth', offset: '0x128', type: 'i32' }],
+    animate: 'shade',
     default: -90,
   },
   {
     id: 'sun_declination',
     kind: 'setting',
     v4s: [{ key: 'sun_declination', offset: '0x12c', type: 'i32' }],
+    animate: 'shade',
     default: 45,
   },
   {
     id: 'exposure',
     kind: 'setting',
     v4s: [{ key: 'exposure', offset: '0x134', type: 'i32' }],
+    animate: 'uniform',
     default: 128,
   },
   {
     id: 'contrast',
     kind: 'setting',
     v4s: [{ key: 'contrast', offset: '0x130', type: 'i32' }],
+    animate: 'shade',
     default: 192,
   },
   {
@@ -1214,6 +1458,7 @@ export const PARAMETER_ROWS: readonly ParameterRow[] = [
     id: 'lighting_roughness',
     kind: 'setting',
     v4s: [{ key: 'lighting_roughness', offset: '0x140', type: 'i32' }],
+    animate: 'shade',
     default: 100,
   },
   {
@@ -1236,6 +1481,7 @@ export const PARAMETER_ROWS: readonly ParameterRow[] = [
     id: 'sun_size',
     kind: 'setting',
     v4s: [{ key: 'sun_size', offset: '0x1ac', type: 'i32' }],
+    animate: 'uniform',
     default: 10,
   },
   {
@@ -1317,6 +1563,7 @@ export const PARAMETER_ROWS: readonly ParameterRow[] = [
     id: 'haze',
     kind: 'setting',
     v4s: [{ key: 'haze', offset: '0x14c', type: 'i32' }],
+    animate: 'uniform',
     default: 100,
   },
   {
@@ -1350,6 +1597,7 @@ export const PARAMETER_ROWS: readonly ParameterRow[] = [
     id: 'cloud_altitude',
     kind: 'setting',
     v4s: [{ key: 'cloud_altitude', offset: '0x168', type: 'i32' }],
+    animate: 'uniform',
     default: 4000,
   },
   {
@@ -1377,12 +1625,14 @@ export const PARAMETER_ROWS: readonly ParameterRow[] = [
     id: 'tree_line',
     kind: 'setting',
     v4s: [{ key: 'tree_line', offset: '0x1cc', type: 'i32' }],
+    animate: 'colour',
     default: 908,
   },
   {
     id: 'snow_line',
     kind: 'setting',
     v4s: [{ key: 'snow_line', offset: '0x1c8', type: 'i32' }],
+    animate: 'colour',
     default: 1705,
   },
   {
@@ -1407,6 +1657,7 @@ export const PARAMETER_ROWS: readonly ParameterRow[] = [
     id: 'valley_strength',
     kind: 'setting',
     v4s: [{ key: 'valley_strength', offset: '0x1d8', type: 'i32' }],
+    animate: 'colour',
     default: 100,
   },
   {
@@ -1419,6 +1670,7 @@ export const PARAMETER_ROWS: readonly ParameterRow[] = [
     id: 'cliff_threshold',
     kind: 'setting',
     v4s: [{ key: 'cliff_threshold', offset: '0x1e4', type: 'i32' }],
+    animate: 'colour',
     default: 45,
   },
   {
@@ -1453,6 +1705,7 @@ export const PARAMETER_ROWS: readonly ParameterRow[] = [
     id: 'sea_level',
     kind: 'setting',
     v4s: [{ key: 'sea_level', offset: '0x204', type: 'i32' }],
+    animate: 'colour',
     default: 0,
   },
   {
@@ -1471,18 +1724,21 @@ export const PARAMETER_ROWS: readonly ParameterRow[] = [
     id: 'wave_length',
     kind: 'setting',
     v4s: [{ key: 'wave_length', offset: '0x20c', type: 'f32' }],
+    animate: 'uniform',
     default: 10,
   },
   {
     id: 'wave_amplitude',
     kind: 'setting',
     v4s: [{ key: 'wave_amplitude', offset: '0x214', type: 'f32' }],
+    animate: 'uniform',
     default: 10,
   },
   {
     id: 'wave_speed',
     kind: 'setting',
     v4s: [{ key: 'wave_speed', offset: '0x210', type: 'f32' }],
+    animate: 'uniform',
     default: 25,
   },
   {
@@ -1524,6 +1780,7 @@ export const PARAMETER_ROWS: readonly ParameterRow[] = [
       { key: 'tree3_density', offset: '0x228', type: 'i32' },
       { key: 'tree4_density', offset: '0x22c', type: 'i32' },
     ],
+    animate: 'trees',
     default: [50, 50, 50, 50],
   },
   {
@@ -1535,6 +1792,7 @@ export const PARAMETER_ROWS: readonly ParameterRow[] = [
       { key: 'tree3_size', offset: '0x238', type: 'i32' },
       { key: 'tree4_size', offset: '0x23c', type: 'i32' },
     ],
+    animate: 'trees',
     default: [35, 25, 20, 60],
   },
   {
@@ -1600,6 +1858,7 @@ export const PARAMETER_ROWS: readonly ParameterRow[] = [
       { key: 'tree3_bend', offset: '0x276', type: 'u8' },
       { key: 'tree4_bend', offset: '0x277', type: 'u8' },
     ],
+    animate: 'trees',
     default: [50, 100, 50, 75],
   },
   {
