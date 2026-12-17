@@ -59,7 +59,7 @@ afterEach(() => {
 
 async function openPalette() {
   renderWithTheme(<App />);
-  await screen.findByRole('menubar');
+  await screen.findByRole('toolbar', { name: 'Quick actions' });
   fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true });
   return screen.findByRole('combobox', { name: /search settings/i });
 }
@@ -84,7 +84,7 @@ describe('command palette (U5)', { timeout: 30000 }, () => {
 
   it('also opens on Ctrl+Shift+P and toggles closed on Ctrl+K', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
     fireEvent.keyDown(document.body, { key: 'P', ctrlKey: true, shiftKey: true });
     const input = await screen.findByRole('combobox', { name: /search settings/i });
     fireEvent.keyDown(input, { key: 'k', ctrlKey: true });
@@ -95,7 +95,7 @@ describe('command palette (U5)', { timeout: 30000 }, () => {
 
   it('keeps Ctrl+K for a focused text field', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
     const field = screen.getAllByRole('spinbutton')[0]!;
     field.focus();
     fireEvent.keyDown(field, { key: 'k', ctrlKey: true });

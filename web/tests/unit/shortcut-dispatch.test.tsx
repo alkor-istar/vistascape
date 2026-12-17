@@ -59,7 +59,7 @@ afterEach(() => {
 describe('App shortcut dispatch (S2)', { timeout: 20000 }, () => {
   it('undoes and redoes the scene history from the body', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
     const original = focal();
 
     useSceneStore.getState().update((draft) => {
@@ -81,7 +81,7 @@ describe('App shortcut dispatch (S2)', { timeout: 20000 }, () => {
 
   it('does not undo while a field has the focus', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
     const original = focal();
 
     useSceneStore.getState().update((draft) => {
@@ -99,7 +99,7 @@ describe('App shortcut dispatch (S2)', { timeout: 20000 }, () => {
 
   it('closes the session on Alt+X, once, and ignores key repeat', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     // A repeat must not open a second exit path while the first is handled.
     fireEvent.keyDown(document.body, { key: 'x', altKey: true, repeat: true });
@@ -115,7 +115,7 @@ describe('App shortcut dispatch (S2)', { timeout: 20000 }, () => {
 
   it('does not undo without an undo step', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
     expect(useSceneStore.getState().past).toHaveLength(0);
     const event = new KeyboardEvent('keydown', {
       key: 'z',

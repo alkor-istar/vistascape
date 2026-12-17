@@ -142,7 +142,7 @@ describe('the App Escape shortcut', { timeout: 20000 }, () => {
 
   it('cancels from the body and the canvas', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
     keyEscape(document.body);
     expect(cancelGeneration).toHaveBeenCalledTimes(1);
     expect(cancelRender).toHaveBeenCalledTimes(1);
@@ -153,7 +153,7 @@ describe('the App Escape shortcut', { timeout: 20000 }, () => {
 
   it('does not cancel while a number field reverts its draft', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
     const user = userEvent.setup();
     // Open a section with enabled fields (the worker is absent in unit tests,
     // so the Creation controls are disabled).
@@ -175,7 +175,7 @@ describe('the App Escape shortcut', { timeout: 20000 }, () => {
         </Dialog>
       </>,
     );
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(cancelGeneration).not.toHaveBeenCalled();

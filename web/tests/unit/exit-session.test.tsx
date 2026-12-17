@@ -100,7 +100,7 @@ afterEach(() => {
 describe('File ▸ Exit (F4)', { timeout: 20000 }, () => {
   it('closes a saved scene at once, with no confirmation', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
     expect(useSceneStore.getState().isDirty()).toBe(false);
 
     await chooseExit();
@@ -108,14 +108,14 @@ describe('File ▸ Exit (F4)', { timeout: 20000 }, () => {
     expect(await screen.findByTestId('session-closed')).toBeInTheDocument();
     expect(screen.queryByText('Exit VistaScape')).toBeNull();
     // The editor's menu and workspace are gone from the closed screen.
-    expect(screen.queryByRole('menubar')).toBeNull();
+    expect(screen.queryByRole('toolbar', { name: 'Quick actions' })).toBeNull();
     expect(clearMock).toHaveBeenCalledTimes(1);
   });
 
   it('asks about unsaved work, with all three choices', async () => {
     editDocument();
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     await chooseExit();
 
@@ -130,7 +130,7 @@ describe('File ▸ Exit (F4)', { timeout: 20000 }, () => {
   it('Cancel leaves the editor open and the session unclosed', async () => {
     editDocument();
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     await chooseExit();
     const dialog = await screen.findByRole('dialog', { name: 'Exit VistaScape' });
@@ -138,7 +138,7 @@ describe('File ▸ Exit (F4)', { timeout: 20000 }, () => {
 
     await waitFor(() => expect(screen.queryByText('Exit VistaScape')).toBeNull());
     expect(screen.queryByTestId('session-closed')).toBeNull();
-    expect(screen.getByRole('menubar')).toBeInTheDocument();
+    expect(screen.getByRole('toolbar', { name: 'Quick actions' })).toBeInTheDocument();
     expect(useSceneStore.getState().isDirty()).toBe(true);
   });
 
@@ -146,7 +146,7 @@ describe('File ▸ Exit (F4)', { timeout: 20000 }, () => {
     editDocument();
     const heading = useSceneStore.getState().document.settings.heading;
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     await chooseExit();
     await screen.findByText('Exit VistaScape');
@@ -154,13 +154,13 @@ describe('File ▸ Exit (F4)', { timeout: 20000 }, () => {
     await user.click(screen.getByRole('button', { name: 'Exit without saving' }));
 
     expect(await screen.findByTestId('session-closed')).toBeInTheDocument();
-    expect(screen.queryByRole('menubar')).toBeNull();
+    expect(screen.queryByRole('toolbar', { name: 'Quick actions' })).toBeNull();
     await waitFor(() => expect(clearMock).toHaveBeenCalledTimes(1));
 
     await user.click(screen.getByRole('button', { name: 'Reopen' }));
 
     expect(screen.queryByTestId('session-closed')).toBeNull();
-    expect(screen.getByRole('menubar')).toBeInTheDocument();
+    expect(screen.getByRole('toolbar', { name: 'Quick actions' })).toBeInTheDocument();
     // The same editor, not a reloaded scene: the edit and its dirty flag hold.
     expect(useSceneStore.getState().document.settings.heading).toBe(heading);
     expect(useSceneStore.getState().isDirty()).toBe(true);
@@ -169,7 +169,7 @@ describe('File ▸ Exit (F4)', { timeout: 20000 }, () => {
   it('Save and exit downloads the native scene, then closes', async () => {
     editDocument();
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     await chooseExit();
     await screen.findByText('Exit VistaScape');
@@ -185,7 +185,7 @@ describe('File ▸ Exit (F4)', { timeout: 20000 }, () => {
   it('Alt-X is the same action and stays out of text fields', async () => {
     editDocument();
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     const input = document.createElement('input');
     document.body.appendChild(input);
@@ -208,11 +208,11 @@ describe('File ▸ Exit (F4)', { timeout: 20000 }, () => {
     editDocument();
     const heading = useSceneStore.getState().document.settings.heading;
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole('menuitem', { name: 'File' }));
-    const menu = await screen.findByRole('menu', { name: 'File' });
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    const menu = await screen.findByRole('menu', { name: 'Open' });
     await user.click(within(menu).getByText('Open Landscape…'));
 
     const dialog = await screen.findByRole('dialog');

@@ -340,3 +340,57 @@ export const COMMANDS: readonly Command[] = [
   ...commandsFromMenus(menuDefinitions),
   ...extraCommands,
 ];
+
+function findLeaf(items: readonly MenuItem[], match: (leaf: MenuLeaf) => boolean): MenuLeaf {
+  for (const entry of items) {
+    if (entry.kind !== 'item') continue;
+    if (match(entry)) return entry;
+    const nested = entry.items && findNested(entry.items, match);
+    if (nested) return nested;
+  }
+  throw new Error('menu leaf not found');
+}
+
+function findNested(items: readonly MenuItem[], match: (leaf: MenuLeaf) => boolean) {
+  try {
+    return findLeaf(items, match);
+  } catch {
+    return undefined;
+  }
+}
+
+const fileItems = menuDefinitions.find((menu) => menu.id === 'file')!.items;
+const imageItems = menuDefinitions.find((menu) => menu.id === 'image')!.items;
+const byAction = (items: readonly MenuItem[], id: string) =>
+  findLeaf(items, (leaf) => leaf.action === id);
+const byLabel = (items: readonly MenuItem[], label: string) =>
+  findLeaf(items, (leaf) => leaf.label === label && leaf.items !== undefined);
+
+/**
+ * The sidebar toolbar's Open menu: the File-menu open/import leaves and the
+ * Image ▸ Load submenu, reusing the same leaves so the actions cannot drift.
+ */
+export const openToolbarItems: readonly MenuItem[] = [
+  byAction(fileItems, 'open-landscape'),
+  byAction(fileItems, 'open-region'),
+  byLabel(fileItems, 'Import'),
+  { ...byLabel(imageItems, 'Load'), label: 'Load Image' },
+  byAction(fileItems, 'load-scheme'),
+  separator,
+  byAction(fileItems, 'run-script'),
+];
+
+/** The sidebar toolbar's Save menu: every save and export leaf. */
+export const saveToolbarItems: readonly MenuItem[] = [
+  byAction(fileItems, 'save-landscape'),
+  byAction(fileItems, 'save-elevations-only'),
+  byAction(fileItems, 'save-scheme'),
+  separator,
+  byLabel(fileItems, 'Export'),
+  { ...byLabel(imageItems, 'Save'), label: 'Save Image' },
+];
+
+/** The sidebar toolbar's Help menu: every item of the Help menu. */
+export const helpToolbarItems: readonly MenuItem[] = menuDefinitions.find(
+  (menu) => menu.id === 'help',
+)!.items;

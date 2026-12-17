@@ -185,14 +185,14 @@ describe('accessible names — screens', { timeout: 30000 }, () => {
 describe('accessible names — app shell and dialogs', { timeout: 30000 }, () => {
   it('names the shell, its menus and the Keyboard Shortcuts dialog', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
     expectAudited('app');
 
     // Open each menu once so its leaves are in the DOM, then close it with
     // Escape before the next (the menu bar owns Escape while a menu is open).
     const user = userEvent.setup();
-    for (const label of ['File', 'Image', 'Help']) {
-      await user.click(screen.getByRole('menuitem', { name: label }));
+    for (const label of ['Open', 'Save and export', 'Help']) {
+      await user.click(screen.getByRole('button', { name: label }));
       await screen.findByRole('menu', { name: label });
       expectAudited(`menu ${label}`);
       if (label !== 'Help') await user.keyboard('{Escape}');
@@ -221,7 +221,7 @@ describe('accessible names — app shell and dialogs', { timeout: 30000 }, () =>
 
   it('names the per-screen help button and its dialog', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Help for Creation' }));
     const dialog = await screen.findByRole('dialog', { name: 'Creation help' });

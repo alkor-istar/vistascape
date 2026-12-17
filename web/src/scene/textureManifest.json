@@ -361,6 +361,14 @@
  },
  {
   "group": "ForeGr",
+  "name": "dragons1",
+  "file": "ForeGr/dragons1.webp",
+  "width": 1024,
+  "height": 512,
+  "alpha": true
+ },
+ {
+  "group": "ForeGr",
   "name": "Dragons2",
   "file": "ForeGr/Dragons2.webp",
   "width": 1024,
@@ -372,7 +380,7 @@
   "name": "Drkcastl",
   "file": "ForeGr/Drkcastl.webp",
   "width": 1024,
-  "height": 762,
+  "height": 1024,
   "alpha": true
  },
  {

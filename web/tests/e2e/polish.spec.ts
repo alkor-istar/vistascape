@@ -62,9 +62,9 @@ async function measureShell(page: Page): Promise<Layout> {
       header: box(header),
       main: box(main),
       footer: box(footer),
-      menuButtons: Array.from(document.querySelectorAll('[role="menubar"] [role="menuitem"]')).map(
-        box,
-      ),
+      menuButtons: Array.from(
+        document.querySelectorAll('[role="toolbar"][aria-label="Quick actions"] button'),
+      ).map(box),
     };
   });
 }
@@ -87,18 +87,18 @@ for (const { width, height } of [
       expect(region.right).toBeLessThanOrEqual(width + 1);
     }
 
-    // Every top-level menu stays reachable, even with the drawer buttons and
+    // Every toolbar button stays reachable, even with the drawer buttons and
     // the theme switch in the header (they wrap below the menus at 400px).
-    const menus = page.getByRole('menubar').getByRole('menuitem');
-    await expect(menus).toHaveCount(5);
-    expect(layout.menuButtons).toHaveLength(5);
+    const menus = page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button');
+    await expect(menus).toHaveCount(8);
+    expect(layout.menuButtons).toHaveLength(8);
     for (const button of layout.menuButtons) {
       expect(button.width).toBeGreaterThan(0);
       expect(button.left).toBeGreaterThanOrEqual(0);
       expect(button.right).toBeLessThanOrEqual(width + 1);
     }
-    for (const label of ['File', 'Image', 'Quality', 'Window', 'Help']) {
-      await expect(page.getByRole('menuitem', { name: label })).toBeVisible();
+    for (const label of ['Open', 'Save and export', 'Settings', 'Help']) {
+      await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
     }
 
     if (width < 900) {

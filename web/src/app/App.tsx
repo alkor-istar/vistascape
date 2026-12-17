@@ -27,6 +27,7 @@ import { useBeforeUnloadPrompt } from '@/app/useBeforeUnloadPrompt';
 import { useGlobalShortcuts } from '@/app/useGlobalShortcuts';
 import { pushToast } from '@/app/ui/toasts';
 import { GlobalStyle } from '@/app/GlobalStyle';
+import { QuickToolbar } from '@/app/layout/QuickToolbar';
 import { LeftColumn } from '@/app/layout/LeftColumn';
 import { ActionButton, MenuBar } from '@/app/layout/MenuBar';
 import { RightColumn } from '@/app/layout/RightColumn';
@@ -846,11 +847,9 @@ export function App() {
         renderDisabled={rendering || finalRenderBusy}
         swapped={swapped}
         onSwap={handleSwap}
-        onNewScene={() => void handleMenuAction('new-scene')}
-        onSearch={() => setPaletteOpen(true)}
       />
     ),
-    [finalRenderBusy, handleRender, rendering, swapped, handleSwap, handleMenuAction],
+    [finalRenderBusy, handleRender, rendering, swapped, handleSwap],
   );
   const right = useMemo(
     () => (
@@ -884,8 +883,14 @@ export function App() {
   const menuBar = (
     <MenuBar
       actions={themeActions}
-      onAction={handleMenuAction}
-      disabledActions={hdrDisabledActions}
+      toolbar={
+        <QuickToolbar
+          onNewScene={() => void handleMenuAction('new-scene')}
+          onSearch={() => setPaletteOpen(true)}
+          onAction={handleMenuAction}
+          disabledActions={hdrDisabledActions}
+        />
+      }
       stacked={!isNarrow && !isGallery}
     />
   );

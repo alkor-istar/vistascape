@@ -64,10 +64,14 @@ function currentSection(): string | null {
   );
 }
 
-/** Open a top-level menu and click one of its leaves by label. */
+/** Run a toolbar command: a plain button, or a leaf of one of its drop-down menus. */
 async function choose(menuLabel: string, itemLabel: string): Promise<void> {
   const user = userEvent.setup();
-  await user.click(screen.getByRole('menuitem', { name: menuLabel }));
+  if (menuLabel === 'Button') {
+    await user.click(screen.getByRole('button', { name: itemLabel }));
+    return;
+  }
+  await user.click(screen.getByRole('button', { name: menuLabel }));
   const menu = await screen.findByRole('menu', { name: menuLabel });
   await user.click(within(menu).getByText(itemLabel));
 }
@@ -94,10 +98,10 @@ describe('File ▸ New Landscape (web port)', { timeout: 20000 }, () => {
       draft.settings.haze = 42;
     });
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
     expect(useSceneStore.getState().isDirty()).toBe(true);
 
-    await choose('File', 'New Landscape');
+    await choose('Button', 'New scene');
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('New Landscape')).toBeInTheDocument();
     expect(within(dialog).getByText(/the startup scene will replace it/)).toBeInTheDocument();
@@ -122,12 +126,12 @@ describe('File ▸ New Landscape (web port)', { timeout: 20000 }, () => {
 describe('File ▸ Settings (feature switches)', { timeout: 20000 }, () => {
   it('opens the dialog and gates the OhMyGod tier on the experimental switch', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     // Hidden by default, including in the current Creation section.
     expect(screen.queryByLabelText(/OhMyGod/)).toBeNull();
 
-    await choose('File', 'Settings…');
+    await choose('Button', 'Settings');
     const dialog = await screen.findByRole('dialog', { name: 'Settings' });
     const experimental = within(dialog).getByRole('checkbox', {
       name: 'Enable experimental features',
@@ -149,11 +153,11 @@ describe('File ▸ Settings (feature switches)', { timeout: 20000 }, () => {
 describe('File menu exclusions (T7, F7, F2)', { timeout: 20000 }, () => {
   it('shows the excluded formats as disabled leaves with a tooltip', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole('menuitem', { name: 'File' }));
-    const menu = await screen.findByRole('menu', { name: 'File' });
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    const menu = await screen.findByRole('menu', { name: 'Open' });
 
     const sdts = within(menu).getByText(/USGS SDTS DEM \(\.ddf\)/);
     expect(sdts).toHaveAttribute('title', expect.stringContaining('ISO 8211'));
@@ -168,7 +172,7 @@ describe('File menu exclusions (T7, F7, F2)', { timeout: 20000 }, () => {
 describe('Help menu (S1)', { timeout: 20000 }, () => {
   it('Hints lists VistaScape hints, not numbered placeholders', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     await choose('Help', 'Hints…');
 
@@ -181,7 +185,7 @@ describe('Help menu (S1)', { timeout: 20000 }, () => {
 
   it('Keyboard Shortcuts is generated from the registry', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     await choose('Help', 'Keyboard Shortcuts…');
 
@@ -201,7 +205,7 @@ describe('Help menu (S1)', { timeout: 20000 }, () => {
 
   it('About Landscape reports the current grid, spacing and source', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     await choose('Help', 'About Landscape');
 
@@ -216,7 +220,7 @@ describe('Help menu (S1)', { timeout: 20000 }, () => {
 
   it('About VistaScape reads the package version, kernel and build mode', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     await choose('Help', 'About VistaScape');
 
@@ -229,7 +233,7 @@ describe('Help menu (S1)', { timeout: 20000 }, () => {
 
   it('About Image explains the empty window, and reports a real picture', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     await choose('Help', 'About Image');
     let dialog = await screen.findByRole('dialog');

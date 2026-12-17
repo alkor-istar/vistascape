@@ -140,7 +140,7 @@ afterEach(() => {
 describe('one WebGL viewport across layout swaps (S8)', { timeout: 20000 }, () => {
   it('keeps the same canvas and renderer when the wide layout swaps views', async () => {
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     const viewport = await screen.findByTestId('viewport');
     const canvas = within(viewport).getByRole('img', { name: '3D preview' });
@@ -183,7 +183,7 @@ describe('one WebGL viewport across layout swaps (S8)', { timeout: 20000 }, () =
     stubNarrow(true);
     const user = userEvent.setup();
     renderWithTheme(<App />);
-    await screen.findByRole('menubar');
+    await screen.findByRole('toolbar', { name: 'Quick actions' });
 
     const viewport = await screen.findByTestId('viewport');
     expect(previews.created).toBe(1);
