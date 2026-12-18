@@ -1,18 +1,18 @@
 import {
   ArrowLeftRight,
   BookmarkPlus,
-  Crosshair,
   Maximize,
+  MoreHorizontal,
   Orbit,
   Plane,
   Sun as SunIcon,
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import styled, { css } from 'styled-components';
 
-import { Button, isTouch, pushToast, TOUCH_TARGET_PX } from '@/app/ui';
+import { Button, isTouch, useDensity, pushToast, TOUCH_TARGET_PX } from '@/app/ui';
 import { placementHint } from '@/app/layout/viewportGestures';
 import { currentRenderMode } from '@/render/features';
 import { sunMarker } from '@/render/navigation';
@@ -94,8 +94,6 @@ export interface ViewportToolsProps {
   frame: { width: number; height: number };
   /** Frame the whole terrain (the `F` key). */
   onFrameAll: () => void;
-  /** Focus the terrain point at the middle of the frame. */
-  onFocusCentre: () => void;
   /** Swap the viewport with the topographic map. */
   onSwap?: () => void;
   /** True when the viewport is in the sidebar (map in the centre). */
@@ -127,13 +125,10 @@ const TOOLS: readonly { id: ViewportTool; label: string; title: string; icon: Lu
  * The viewport's overlay (usability plan U4): the tool strip, the saved-views
  * controls, the sun gizmo and the armed-placement prompt.
  */
-export function ViewportTools({
-  frame,
-  onFrameAll,
-  onFocusCentre,
-  onSwap,
-  swapped = false,
-}: ViewportToolsProps) {
+export function ViewportTools({ frame, onFrameAll, onSwap, swapped = false }: ViewportToolsProps) {
+  // Shown by default; collapsed by default on touch devices.
+  const touchDensity = useDensity() === 'touch';
+  const [open, setOpen] = useState(!touchDensity);
   const tool = useUiStore((state) => state.viewportTool);
   const setTool = useUiStore((state) => state.setViewportTool);
   const placement = useUiStore((state) => state.placement);
@@ -171,96 +166,102 @@ export function ViewportTools({
         </Gizmo>
       ) : null}
       <Strip data-testid="viewport-tools">
-        {TOOLS.map((entry) => (
-          <Button
-            key={entry.id}
-            size="sm"
-            square
-            active={tool === entry.id}
-            title={entry.title}
-            aria-label={entry.label}
-            aria-pressed={tool === entry.id}
-            onClick={() => setTool(entry.id)}
-          >
-            <entry.icon size={16} aria-hidden />
-          </Button>
-        ))}
         <Button
           size="sm"
           square
-          title="Frame the whole terrain (F)"
-          aria-label="Frame all"
-          onClick={onFrameAll}
+          active={open}
+          title="Viewport tools"
+          aria-label="Viewport tools"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
         >
-          <Maximize size={16} aria-hidden />
+          <MoreHorizontal size={16} aria-hidden />
         </Button>
-        <Button
-          size="sm"
-          square
-          title="Aim at the terrain in the middle of the view"
-          aria-label="Focus"
-          onClick={onFocusCentre}
-        >
-          <Crosshair size={16} aria-hidden />
-        </Button>
-        <Button
-          size="sm"
-          square
-          title="Save the camera as a view (recall with Ctrl+Shift+1..9)"
-          aria-label="Save view"
-          onClick={() => {
-            const view = saveCurrentView();
-            pushToast({ tone: 'success', message: `Saved ${view.name}` });
-          }}
-        >
-          <BookmarkPlus size={16} aria-hidden />
-        </Button>
-        {views && views.length > 0 ? (
+        {open ? (
           <>
-            <Select
-              aria-label="Saved views"
-              value=""
-              onChange={(event) => {
-                if (event.target.value) recallView(event.target.value);
-              }}
-            >
-              <option value="">Views…</option>
-              {views.map((view, index) => (
-                <option key={view.id} value={view.id}>
-                  {index < 9 ? `${index + 1}. ` : ''}
-                  {view.name}
-                </option>
-              ))}
-            </Select>
+            {TOOLS.map((entry) => (
+              <Button
+                key={entry.id}
+                size="sm"
+                square
+                active={tool === entry.id}
+                title={entry.title}
+                aria-label={entry.label}
+                aria-pressed={tool === entry.id}
+                onClick={() => setTool(entry.id)}
+              >
+                <entry.icon size={16} aria-hidden />
+              </Button>
+            ))}
             <Button
               size="sm"
               square
-              title="Delete the last saved view"
-              aria-label="Delete the last saved view"
+              title="Frame the whole terrain (F)"
+              aria-label="Frame all"
+              onClick={onFrameAll}
+            >
+              <Maximize size={16} aria-hidden />
+            </Button>
+            <Button
+              size="sm"
+              square
+              title="Save the camera as a view (recall with Ctrl+Shift+1..9)"
+              aria-label="Save view"
               onClick={() => {
-                const last = views[views.length - 1];
-                if (last) deleteView(last.id);
+                const view = saveCurrentView();
+                pushToast({ tone: 'success', message: `Saved ${view.name}` });
               }}
             >
-              <X size={16} aria-hidden />
+              <BookmarkPlus size={16} aria-hidden />
             </Button>
+            {views && views.length > 0 ? (
+              <>
+                <Select
+                  aria-label="Saved views"
+                  value=""
+                  onChange={(event) => {
+                    if (event.target.value) recallView(event.target.value);
+                  }}
+                >
+                  <option value="">Views…</option>
+                  {views.map((view, index) => (
+                    <option key={view.id} value={view.id}>
+                      {index < 9 ? `${index + 1}. ` : ''}
+                      {view.name}
+                    </option>
+                  ))}
+                </Select>
+                <Button
+                  size="sm"
+                  square
+                  title="Delete the last saved view"
+                  aria-label="Delete the last saved view"
+                  onClick={() => {
+                    const last = views[views.length - 1];
+                    if (last) deleteView(last.id);
+                  }}
+                >
+                  <X size={16} aria-hidden />
+                </Button>
+              </>
+            ) : null}
+            {onSwap ? (
+              <Button
+                size="sm"
+                square
+                title={
+                  swapped
+                    ? 'Put the topographic map back in the sidebar and the 3D viewport in the centre'
+                    : 'Put the 3D viewport in the sidebar and the topographic map in the centre'
+                }
+                aria-label="Swap views"
+                aria-pressed={swapped}
+                onClick={onSwap}
+              >
+                <ArrowLeftRight size={16} aria-hidden />
+              </Button>
+            ) : null}
           </>
-        ) : null}
-        {onSwap ? (
-          <Button
-            size="sm"
-            square
-            title={
-              swapped
-                ? 'Put the topographic map back in the sidebar and the 3D viewport in the centre'
-                : 'Put the 3D viewport in the sidebar and the topographic map in the centre'
-            }
-            aria-label="Swap views"
-            aria-pressed={swapped}
-            onClick={onSwap}
-          >
-            <ArrowLeftRight size={16} aria-hidden />
-          </Button>
         ) : null}
       </Strip>
       {hint ? <Hint aria-hidden>{hint}</Hint> : null}

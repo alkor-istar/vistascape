@@ -1010,13 +1010,6 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
 
   const pickMode = useMaterialUi((state) => state.pickMode);
 
-  const focusCentre = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    focusAt(canvas, rect.left + rect.width / 2, rect.top + rect.height / 2, false);
-  }, [focusAt]);
-
   return (
     <Wrap ref={wrapRef} data-testid="viewport">
       <Canvas
@@ -1059,7 +1052,6 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
       <ViewportTools
         frame={frame}
         onFrameAll={frameAll}
-        onFocusCentre={focusCentre}
         onSwap={onSwap}
         swapped={swapped}
       />

@@ -96,6 +96,7 @@ function mount(touchDensity: boolean): HTMLCanvasElement {
 describe('topo touch toolbar', () => {
   it('has Centre on camera and Centre on target buttons at touch density only', () => {
     mount(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Map tools' }));
     expect(screen.getByRole('group', { name: 'Map view' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Centre on camera' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Centre on target' })).toBeInTheDocument();
@@ -110,6 +111,7 @@ describe('topo touch toolbar', () => {
 
   it('centres on the target like the T key', () => {
     mount(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Map tools' }));
     const canvas = screen.getByTestId('topo-map');
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
@@ -126,6 +128,7 @@ describe('topo touch toolbar', () => {
 
   it('arms the Move tool', () => {
     mount(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Map tools' }));
     fireEvent.click(screen.getByRole('button', { name: 'Move camera and target' }));
     expect(useUiStore.getState().placement).toBe('move');
   });

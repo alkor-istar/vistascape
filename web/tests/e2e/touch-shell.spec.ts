@@ -89,6 +89,7 @@ test('@touch the joystick appears under a finger on the view and flies in the Fl
 }) => {
   await openApp(page);
   const tools = page.getByTestId('viewport-tools');
+  await tools.getByRole('button', { name: 'Viewport tools' }).tap();
   await tools.getByRole('button', { name: 'Fly', exact: true }).tap();
   await expect(page.getByTestId('joystick')).toHaveCount(0);
   const camera = () =>

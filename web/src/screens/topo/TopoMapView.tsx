@@ -9,7 +9,16 @@
  * state as the scene.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeftRight, Crosshair, Focus, Move, SearchX, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  Crosshair,
+  Focus,
+  MoreHorizontal,
+  Move,
+  SearchX,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import styled from 'styled-components';
 
 import { createGestureRecognizer } from '@/app/gestures';
@@ -203,6 +212,8 @@ export interface TopoMapViewProps {
 export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewProps) {
   const session = useTerrainRuntime();
   const touchDensity = useDensity() === 'touch';
+  // Map tools: shown by default, collapsed by default on touch devices.
+  const [toolsOpen, setToolsOpen] = useState(!touchDensity);
   const grid = session.grid;
   const spacing = session.spacing;
 
@@ -1000,84 +1011,100 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
           type="button"
           size="sm"
           square
-          aria-label="Zoom in"
-          disabled={!rect}
-          onClick={() => zoomFromCentre(ZOOM_STEP)}
+          active={toolsOpen}
+          title="Map tools"
+          aria-label="Map tools"
+          aria-expanded={toolsOpen}
+          onClick={() => setToolsOpen((value) => !value)}
         >
-          <ZoomIn size={16} aria-hidden />
+          <MoreHorizontal size={16} aria-hidden />
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          square
-          aria-label="Zoom out"
-          disabled={!rect}
-          onClick={() => zoomFromCentre(1 / ZOOM_STEP)}
-        >
-          <ZoomOut size={16} aria-hidden />
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          square
-          aria-label="Reset zoom"
-          disabled={!rect}
-          onClick={() => setView(null)}
-        >
-          <SearchX size={16} aria-hidden />
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          square
-          aria-label="Centre on camera"
-          title="Centre on camera (C)"
-          disabled={!rect}
-          onClick={centreOnCamera}
-        >
-          <Focus size={16} aria-hidden />
-        </Button>
-        {touchDensity ? (
-          <Button
-            type="button"
-            size="sm"
-            square
-            aria-label="Centre on target"
-            disabled={!rect}
-            onClick={centreOnTarget}
-          >
-            <Crosshair size={16} aria-hidden />
-          </Button>
-        ) : null}
-        <Button
-          type="button"
-          size="sm"
-          square
-          aria-label="Move camera and target"
-          title="Move camera and target: click a marker to select it, then drag it"
-          active={placement === 'move'}
-          aria-pressed={placement === 'move'}
-          disabled={!rect}
-          onClick={() => togglePlacement('move')}
-        >
-          <Move size={16} aria-hidden />
-        </Button>
-        {onSwap ? (
-          <Button
-            type="button"
-            size="sm"
-            square
-            aria-label="Swap views"
-            aria-pressed={swapped}
-            title={
-              swapped
-                ? 'Put the topographic map back in the sidebar and the 3D viewport in the centre'
-                : 'Put the 3D viewport in the sidebar and the topographic map in the centre'
-            }
-            onClick={onSwap}
-          >
-            <ArrowLeftRight size={16} aria-hidden />
-          </Button>
+        {toolsOpen ? (
+          <>
+            <Button
+              type="button"
+              size="sm"
+              square
+              aria-label="Zoom in"
+              disabled={!rect}
+              onClick={() => zoomFromCentre(ZOOM_STEP)}
+            >
+              <ZoomIn size={16} aria-hidden />
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              square
+              aria-label="Zoom out"
+              disabled={!rect}
+              onClick={() => zoomFromCentre(1 / ZOOM_STEP)}
+            >
+              <ZoomOut size={16} aria-hidden />
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              square
+              aria-label="Reset zoom"
+              disabled={!rect}
+              onClick={() => setView(null)}
+            >
+              <SearchX size={16} aria-hidden />
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              square
+              aria-label="Centre on camera"
+              title="Centre on camera (C)"
+              disabled={!rect}
+              onClick={centreOnCamera}
+            >
+              <Focus size={16} aria-hidden />
+            </Button>
+            {touchDensity ? (
+              <Button
+                type="button"
+                size="sm"
+                square
+                aria-label="Centre on target"
+                disabled={!rect}
+                onClick={centreOnTarget}
+              >
+                <Crosshair size={16} aria-hidden />
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              size="sm"
+              square
+              aria-label="Move camera and target"
+              title="Move camera and target: click a marker to select it, then drag it"
+              active={placement === 'move'}
+              aria-pressed={placement === 'move'}
+              disabled={!rect}
+              onClick={() => togglePlacement('move')}
+            >
+              <Move size={16} aria-hidden />
+            </Button>
+            {onSwap ? (
+              <Button
+                type="button"
+                size="sm"
+                square
+                aria-label="Swap views"
+                aria-pressed={swapped}
+                title={
+                  swapped
+                    ? 'Put the topographic map back in the sidebar and the 3D viewport in the centre'
+                    : 'Put the 3D viewport in the sidebar and the topographic map in the centre'
+                }
+                onClick={onSwap}
+              >
+                <ArrowLeftRight size={16} aria-hidden />
+              </Button>
+            ) : null}
+          </>
         ) : null}
       </ZoomRow>
       {brush !== 'none' && brushPoint && brushRadius > 0 ? (
