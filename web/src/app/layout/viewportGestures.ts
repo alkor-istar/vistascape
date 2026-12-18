@@ -44,9 +44,7 @@ export function resolveGesture(input: GestureInput): ViewportGesture {
   return 'none';
 }
 
-/** The hint line under the viewport for the current tool and placement. */
-export function viewportHint(placement: PlacementMode, tool: ViewportTool): string {
-  if (placementArmed(placement)) return `click to place ${placement}`;
-  const left = tool === 'orbit' ? 'drag orbit' : tool === 'sun' ? 'drag sun' : 'WASD/QE fly';
-  return `${left} · shift-drag pan · right-drag look · wheel zoom · double-click focus · F frame`;
+/** The prompt at the bottom of the viewport while a placement is armed, else null. */
+export function placementHint(placement: PlacementMode): string | null {
+  return placementArmed(placement) ? `click to place ${placement}` : null;
 }

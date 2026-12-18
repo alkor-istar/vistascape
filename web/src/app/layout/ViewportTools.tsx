@@ -13,7 +13,7 @@ import { useSyncExternalStore } from 'react';
 import styled, { css } from 'styled-components';
 
 import { Button, isTouch, pushToast, TOUCH_TARGET_PX } from '@/app/ui';
-import { viewportHint } from '@/app/layout/viewportGestures';
+import { placementHint } from '@/app/layout/viewportGestures';
 import { currentRenderMode } from '@/render/features';
 import { sunMarker } from '@/render/navigation';
 import { getPreviewLightOverride, subscribePreviewLightOverride } from '@/render/previewLight';
@@ -125,7 +125,7 @@ const TOOLS: readonly { id: ViewportTool; label: string; title: string; icon: Lu
 
 /**
  * The viewport's overlay (usability plan U4): the tool strip, the saved-views
- * controls, the sun gizmo and the hint line.
+ * controls, the sun gizmo and the armed-placement prompt.
  */
 export function ViewportTools({
   frame,
@@ -141,6 +141,7 @@ export function ViewportTools({
   const views = useSceneStore((state) => state.document.views);
   const light = useSyncExternalStore(subscribePreviewLightOverride, getPreviewLightOverride);
 
+  const hint = placementHint(placement);
   const azimuth = light?.azimuth ?? settings.sun_azimuth;
   const declination = light?.declination ?? settings.sun_declination;
   const marker =
@@ -262,7 +263,7 @@ export function ViewportTools({
           </Button>
         ) : null}
       </Strip>
-      <Hint aria-hidden>{viewportHint(placement, tool)}</Hint>
+      {hint ? <Hint aria-hidden>{hint}</Hint> : null}
       {light && currentRenderMode() === 'classic' ? (
         <Note aria-live="polite">shading updates on release</Note>
       ) : null}

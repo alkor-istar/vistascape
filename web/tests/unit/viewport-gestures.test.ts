@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   placementArmed,
+  placementHint,
   resolveGesture,
-  viewportHint,
   type GestureInput,
 } from '@/app/layout/viewportGestures';
 
@@ -46,9 +46,9 @@ describe('resolveGesture precedence', () => {
     expect(placementArmed('camera')).toBe(true);
   });
 
-  it('the hint follows the tool and the armed placement', () => {
-    expect(viewportHint('target', 'orbit')).toBe('click to place target');
-    expect(viewportHint('none', 'sun')).toContain('drag sun');
-    expect(viewportHint('none', 'fly')).toContain('WASD');
+  it('the prompt shows only while a placement is armed', () => {
+    expect(placementHint('target')).toBe('click to place target');
+    expect(placementHint('none')).toBeNull();
+    expect(placementHint('move')).toBeNull();
   });
 });

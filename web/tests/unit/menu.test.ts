@@ -178,8 +178,8 @@ describe('Help menu (S1)', () => {
     }
   });
 
-  it('has eight real port hints, not numbered placeholders', () => {
-    expect(PORT_HINTS).toHaveLength(8);
+  it('has ten real port hints, not numbered placeholders', () => {
+    expect(PORT_HINTS).toHaveLength(10);
     for (const hint of PORT_HINTS) {
       expect(hint).not.toMatch(/^Hint \d/);
       expect(hint.length).toBeGreaterThan(40);

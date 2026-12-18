@@ -4,6 +4,8 @@
  * matching menu items.
  */
 export const PORT_HINTS: readonly string[] = [
+  'In the 3D view, left-drag orbits (or moves the sun with the Sun tool), Shift-drag or middle-drag pans, right-drag looks around and the wheel zooms.',
+  'Double-click the 3D view to focus on that point, press F to frame the whole terrain, or pick the Fly tool and move with WASD / QE.',
   'Drag the topographic map to pan; the mouse wheel zooms, and the + / − / ⟲ buttons zoom from the centre.',
   'The swap button in the topographic map toolbar moves the 3D preview into the sidebar and the topographic map into the centre workspace.',
   'Press Esc to stop a running landscape generation or final render; the Render dialog’s close button is Cancel.',
