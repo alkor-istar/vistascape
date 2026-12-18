@@ -27,8 +27,25 @@ export const GlobalStyle = createGlobalStyle`
 
   ${styleReset}
 
+  /* Safe-area insets, used through these variables only. In a browser tab the
+     browser already keeps the page clear of the system bars, yet Firefox for
+     Android still reports the navigation bar as an inset, which would leave an
+     empty strip; so they count only when the app is installed or fullscreen. */
   :root {
     color-scheme: light dark;
+    --safe-top: 0px;
+    --safe-right: 0px;
+    --safe-bottom: 0px;
+    --safe-left: 0px;
+  }
+
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    :root {
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-right: env(safe-area-inset-right, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --safe-left: env(safe-area-inset-left, 0px);
+    }
   }
 
   html,
@@ -43,13 +60,13 @@ export const GlobalStyle = createGlobalStyle`
   }
 
   /* App shell: dynamic viewport height (100% above is the fallback) and
-     safe-area insets, which are 0 on desktop. */
+     safe-area insets, which are 0 in a browser tab. */
   #root {
     height: 100vh;
     height: 100dvh;
     box-sizing: border-box;
-    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
-      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    padding: var(--safe-top) var(--safe-right)
+      var(--safe-bottom) var(--safe-left);
   }
 
   body {

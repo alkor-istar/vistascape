@@ -109,8 +109,7 @@ const PhoneWrap = styled.section`
   flex-direction: column;
   background: ${({ theme }) => theme.material};
   color: ${({ theme }) => theme.materialText};
-  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
-    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
 `;
 
 const PhoneBar = styled.div`

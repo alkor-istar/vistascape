@@ -118,6 +118,28 @@ test('@touch portrait puts the view above the panels at about 2:3', async ({ pag
   await expect(page.getByTestId('right-column')).toBeVisible();
 });
 
+test('@touch a reported bottom inset leaves no empty strip in a browser tab', async ({ page }) => {
+  await openApp(page);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 56 } });
+  // The override is live, so the assertion below is not vacuous.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const probe = document.createElement('div');
+        probe.style.paddingBottom = 'env(safe-area-inset-bottom, 0px)';
+        document.body.append(probe);
+        const value = getComputedStyle(probe).paddingBottom;
+        probe.remove();
+        return value;
+      }),
+    )
+    .toBe('56px');
+  const pane = (await page.getByTestId('screens-pane').boundingBox())!;
+  const height = await page.evaluate(() => window.innerHeight);
+  expect(pane.y + pane.height).toBeGreaterThanOrEqual(height - 1);
+});
+
 test('@touch landscape puts the view beside the panels', async ({ page }) => {
   await page.setViewportSize({ width: 839, height: 412 });
   await openApp(page);

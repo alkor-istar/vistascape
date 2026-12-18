@@ -25,7 +25,7 @@ const Root = styled.aside`
   background: ${({ theme }) => theme.material};
   color: ${({ theme }) => theme.materialText};
   border-left: 2px solid ${({ theme }) => theme.borderLightest};
-  padding-right: env(safe-area-inset-right, 0px);
+  padding-right: var(--safe-right);
 `;
 
 /** The resize edge: a 48 px wide hit area straddling the left border. */

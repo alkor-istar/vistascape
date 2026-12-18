@@ -103,8 +103,8 @@ const Shell = styled(Window)<{
           position: fixed;
           inset: 0;
           width: auto;
-          padding-top: env(safe-area-inset-top);
-          padding-bottom: env(safe-area-inset-bottom);
+          padding-top: var(--safe-top);
+          padding-bottom: var(--safe-bottom);
         `
       : placement($dock, $x, $y, $width)}
 `;

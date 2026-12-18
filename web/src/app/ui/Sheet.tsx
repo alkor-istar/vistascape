@@ -39,7 +39,7 @@ const Root = styled.section`
   border-color: ${({ theme }) =>
     `${theme.borderLightest} ${theme.borderDarkest} ${theme.borderDarkest} ${theme.borderLightest}`};
   box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.3);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--safe-bottom);
   transition: height 160ms ease-out;
 
   &[data-dragging='true'] {

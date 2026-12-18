@@ -42,8 +42,8 @@ const Shell = styled(Window)<{ $sheet: boolean }>`
       max-width: none;
       height: 100%;
       min-width: 0;
-      padding-top: env(safe-area-inset-top, 0px);
-      padding-bottom: env(safe-area-inset-bottom, 0px);
+      padding-top: var(--safe-top);
+      padding-bottom: var(--safe-bottom);
     `}
 `;
 
