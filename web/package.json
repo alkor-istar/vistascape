@@ -6,8 +6,9 @@
   "description": "VistaScape — browser-based 3D landscape renderer with a React/WebGL2 frontend and a Rust/WASM kernel",
   "scripts": {
     "dev": "npm run build:kernel:dev && vite",
-    "build": "npm run build:kernel && npm run typecheck && vite build",
+    "build": "npm run build:kernel && npm run typecheck && vite build && node scripts/check-precache.ts",
     "preview": "vite preview",
+    "twa:config": "node scripts/twa-config.mjs",
     "build:kernel": "bash scripts/build-kernel.sh",
     "build:kernel:dev": "bash scripts/build-kernel.sh --dev",
     "test": "npm run build:kernel:dev && vitest run",
@@ -23,7 +24,9 @@
     "gen": "node scripts/gen-schema.ts && python3 scripts/gen-v4s-fields.py",
     "bench:generation": "node scripts/bench-generation.mjs",
     "gen:check": "node scripts/gen-schema.ts --check && python3 scripts/gen-v4s-fields.py --check && python3 scripts/optimize-textures.py --check",
-    "verify": "npm run gen:check && npm run lint && npm run typecheck && npm test && npm run test:kernel && npm run build"
+    "verify": "npm run gen:check && npm run lint && npm run typecheck && npm test && npm run test:kernel && npm run build",
+    "gen:icons": "node scripts/pwa-icons.mjs",
+    "gen:screenshots": "node scripts/pwa-screenshots.mjs"
   },
   "dependencies": {
     "@emotion/is-prop-valid": "1.4.0",
@@ -57,10 +60,18 @@
     "globals": "17.6.0",
     "jsdom": "31.0.0",
     "prettier": "3.10.1",
+    "sharp": "0.35.6",
     "typescript": "5.9.3",
     "typescript-eslint": "8.72.2",
     "vite": "8.3.8",
-    "vitest": "5.1.0"
+    "vite-plugin-pwa": "2.0.0",
+    "vitest": "5.1.0",
+    "workbox-build": "7.4.1",
+    "workbox-core": "7.4.1",
+    "workbox-precaching": "7.4.1",
+    "workbox-routing": "7.4.1",
+    "workbox-strategies": "7.4.1",
+    "workbox-window": "7.4.1"
   },
   "license": "GPL-3.0-only"
 }

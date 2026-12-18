@@ -10,9 +10,18 @@
  * at the chosen frame through the transient `render/trackOverride.ts`.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 
-import { Button, Field, NumberField, SelectField, Stack, Toggle } from '@/app/ui';
+import {
+  Button,
+  Field,
+  isTouch,
+  NumberField,
+  SelectField,
+  Stack,
+  TOUCH_TARGET_PX,
+  Toggle,
+} from '@/app/ui';
 import { clearTrackOverride, setTrackFrame } from '@/render/trackOverride';
 import type { AnimationTrack, TrackEase, TrackTarget } from '@/scene/document';
 import { ATTRIBUTE_KEYS, type AttributeKey } from '@/scene/schema.gen';
@@ -94,6 +103,20 @@ const Key = styled.button<{ $selected: boolean; $outside: boolean }>`
   background: ${({ theme, $selected }) => ($selected ? theme.app.accent : theme.material)};
   opacity: ${({ $outside }) => ($outside ? 0.35 : 1)};
   cursor: ew-resize;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      /* The diamond stays small; a 48 px hit area surrounds it. */
+      &::after {
+        content: '';
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: ${TOUCH_TARGET_PX / 0.8 / 1.4142}px;
+        height: ${TOUCH_TARGET_PX / 0.8 / 1.4142}px;
+        transform: translate(-50%, -50%);
+      }
+    `}
 `;
 
 const Ruler = styled.div`

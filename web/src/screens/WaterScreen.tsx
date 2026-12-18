@@ -26,7 +26,7 @@ import {
 import { useState } from 'react';
 import styled from 'styled-components';
 
-import { Button, Field, NumberField, Stack } from '@/app/ui';
+import { Button, Field, NumberField, Stack, useDensity } from '@/app/ui';
 import { selectSettings, useSceneStore } from '@/scene/store';
 import { setSeaLevel } from '@/scene/terrainRuntime';
 import { useUiStore } from '@/scene/uiState';
@@ -55,6 +55,12 @@ const Row = styled.div`
   min-width: 0;
 `;
 
+const Caption = styled.span`
+  font-size: 12px;
+  line-height: 1.3;
+  color: ${({ theme }) => theme.app.textMuted};
+`;
+
 const Column = styled.div`
   display: flex;
   flex-direction: column;
@@ -67,6 +73,13 @@ const Column = styled.div`
 const WAVE_SLIDER_MAX = { length: 500, amplitude: 300, speed: 100 } as const;
 
 /** The Texture screen's water group: the same definition, so the two screens cannot drift. */
+const WATER_TOOL_HINTS = {
+  river: 'Create a river by tapping the topo map: it runs downhill to the edge or to water.',
+  lake: 'Create a lake by tapping the topo map: asks for the lake level (default: the tapped height).',
+  seaLevel:
+    'Sink the landscape by tapping the topo map: the tapped height is added to the sea level.',
+} as const;
+
 const WATER_TEXTURE_GROUP = textureGroup('water');
 
 export function WaterScreen() {
@@ -76,6 +89,7 @@ export function WaterScreen() {
   const placement = useUiStore((state) => state.placement);
   const togglePlacement = useUiStore((state) => state.togglePlacement);
   const field = useWaveField();
+  const touch = useDensity() === 'touch';
   const [texturePickerOpen, setTexturePickerOpen] = useState(false);
 
   const phase = field.field ? (field.field.phi * 100) / (Math.PI * 2) : wavePhasePercent();
@@ -96,26 +110,47 @@ export function WaterScreen() {
               <Button
                 active={placement === 'river'}
                 onClick={() => togglePlacement('river')}
-                title="Create a river by clicking on the topo map: it runs downhill to the edge or to water."
+                title={
+                  touch
+                    ? undefined
+                    : 'Create a river by clicking on the topo map: it runs downhill to the edge or to water.'
+                }
               >
                 Create river
               </Button>
+              {touch ? (
+                <Caption data-testid="water-hint-river">{WATER_TOOL_HINTS.river}</Caption>
+              ) : null}
               <Button
                 active={placement === 'lake'}
                 onClick={() => togglePlacement('lake')}
-                title="Create a lake by clicking on the topo map: asks for the lake level (default: the clicked height)."
+                title={
+                  touch
+                    ? undefined
+                    : 'Create a lake by clicking on the topo map: asks for the lake level (default: the clicked height).'
+                }
               >
                 Create lake
               </Button>
+              {touch ? (
+                <Caption data-testid="water-hint-lake">{WATER_TOOL_HINTS.lake}</Caption>
+              ) : null}
             </Column>
             <Column>
               <Button
                 active={placement === 'sea-level'}
                 onClick={() => togglePlacement('sea-level')}
-                title="Sink the landscape by clicking on the topo map: the clicked height is added to the sea level."
+                title={
+                  touch
+                    ? undefined
+                    : 'Sink the landscape by clicking on the topo map: the clicked height is added to the sea level.'
+                }
               >
                 Set sea level
               </Button>
+              {touch ? (
+                <Caption data-testid="water-hint-seaLevel">{WATER_TOOL_HINTS.seaLevel}</Caption>
+              ) : null}
               <Field
                 label="Sea level"
                 help="Sink the landscape by this many metres (world metres; the raw grid takes round(sea / vertical scale)). Applied to the derived grid, so the raw elevations are never edited; like the renderer, a change asks to erase old rivers/lakes/seas (when there are any) and to accept the new sea, then lowers the camera and the target and recomputes the tree and snow lines."

@@ -118,6 +118,34 @@ describe('the registry', () => {
     ]);
     expect(groups.flatMap((group) => group.shortcuts)).toHaveLength(SHORTCUTS.length);
   });
+
+  it('records the touch replacement of the keys the plan lists (§4.5)', () => {
+    const touch = Object.fromEntries(
+      SHORTCUTS.flatMap((shortcut) => (shortcut.touch ? [[shortcut.id, shortcut.touch]] : [])),
+    );
+    expect(Object.keys(touch).sort()).toEqual(
+      [
+        'image-pan',
+        'image-scale',
+        'palette',
+        'path-profile-scrub',
+        'placement-delete',
+        'redo',
+        'stop',
+        'topo-centre-camera',
+        'topo-centre-target',
+        'undo',
+        'viewport-fly',
+      ].sort(),
+    );
+    expect(touch['undo']).toEqual({ icon: 'Undo2', surface: 'top' });
+    expect(touch['viewport-fly']?.surface).toBe('viewport');
+    expect(touch['topo-centre-camera']?.surface).toBe('topo');
+    expect(touch['image-scale']?.surface).toBe('image');
+    expect(touch['path-profile-scrub']?.surface).toBe('path');
+    // The metadata does not change what the desktop dialog and menus show.
+    expect(acceleratorFor('undo', false)).toBe('Ctrl+Z');
+  });
 });
 
 describe('matchesCombo', () => {

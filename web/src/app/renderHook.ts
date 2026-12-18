@@ -11,6 +11,10 @@
  */
 import { useSyncExternalStore } from 'react';
 
+import { announceLongJob } from '@/kernel/jobEvents';
+import { holdWakeLock } from '@/app/wakeLock';
+import { pushToast } from '@/app/ui/toasts';
+import { contextLossCount } from '@/render/gpu/tierRuntime';
 import { currentFeatures, currentRenderMode, type FeatureFlags } from '@/render/features';
 import type { RenderedFrame } from '@/render/final';
 import type { RenderMode } from '@/render/renderer';
@@ -127,22 +131,35 @@ function notifyBusy(): void {
   for (const listener of busyListeners) listener();
 }
 
+export interface AcquireSlotOptions {
+  /** Hold a Screen Wake Lock while the slot is held (still renders and exports). */
+  wakeLock?: boolean;
+}
+
 /**
  * Take the one final-render slot, waiting for the running render to finish.
  * Resolves to the release function; release exactly once (idempotent). The
  * lock is what keeps two renders off the shared `RenderTarget`, the shared
  * `cancelRequested` flag and the animation's camera override — see RV6.
  */
-export async function acquireFinalRenderSlot(): Promise<() => void> {
+export async function acquireFinalRenderSlot(
+  options: AcquireSlotOptions = {},
+): Promise<() => void> {
   while (slotHeld) {
     await new Promise<void>((resolve) => slotWaiters.push(resolve));
   }
   slotHeld = true;
   notifyBusy();
+  // Long renders keep the screen awake; released with the slot, in the same
+  // `finally` that ends the run (feature-detected, a no-op without the API).
+  const releaseWake = options.wakeLock ? holdWakeLock() : () => undefined;
+  // A final render is a long job: have the autosave flush before it starts.
+  if (options.wakeLock) announceLongJob();
   let released = false;
   return () => {
     if (released) return;
     released = true;
+    releaseWake();
     slotHeld = false;
     const waiters = slotWaiters;
     slotWaiters = [];
@@ -208,7 +225,9 @@ export async function renderFinal(options: RenderFinalOptions = {}): Promise<Ren
   // One final render at a time (RV6): a still/script render started while an
   // animation export or another script render runs waits for it, so the two
   // never share the render target, the camera override or the cancel flag.
-  const release = await acquireFinalRenderSlot();
+  const release = await acquireFinalRenderSlot({ wakeLock: true });
+  const lossesAtStart = contextLossCount();
+  let frame: RenderedFrame | null = null;
   try {
     // Clear after taking the slot: a cancel that arrived while this call waited
     // must not leak into the render it is about to start, and one that arrives
@@ -219,7 +238,7 @@ export async function renderFinal(options: RenderFinalOptions = {}): Promise<Ren
     const [width, height] = settings.image_size;
     const hook = renderHook;
     if (!hook) return null;
-    return await hook({
+    frame = await hook({
       width,
       height,
       final: true,
@@ -230,10 +249,20 @@ export async function renderFinal(options: RenderFinalOptions = {}): Promise<Ren
       isCancelled: () => cancelRequested,
       keepFloat: options.keepFloat,
     });
+    return frame;
   } finally {
     release();
+    // A render that returned nothing while the GPU context was lost did not
+    // fail for lack of a viewport: say so, so the user knows to run it again.
+    if (!frame && !cancelRequested && contextLossCount() > lossesAtStart) {
+      pushToast({ tone: 'error', message: CONTEXT_LOST_RENDER_MESSAGE });
+    }
   }
 }
+
+/** Why a final render came back empty after a context loss. */
+export const CONTEXT_LOST_RENDER_MESSAGE =
+  'The render was interrupted because the graphics context was lost. Run it again.';
 
 /** The registered hook (the parity bridge reports its own messages). */
 export function getRenderHook(): RenderHook | null {

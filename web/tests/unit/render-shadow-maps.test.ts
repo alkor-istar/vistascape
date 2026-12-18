@@ -600,9 +600,12 @@ describe('shadow pass gate', () => {
     });
     const allocations = depthAllocations(fake.gl, fake.calls.slice(start));
     expect(allocations).toHaveLength(1);
-    // The map is square at the final-render size.
-    expect(allocations[0]![1][3]).toBe(SHADOW_MAP_FINAL);
-    expect(allocations[0]![1][4]).toBe(SHADOW_MAP_FINAL);
+    // The map is square at the final-render size for the device's tier (the
+    // fake context has no float targets, so it is the low tier's smaller map).
+    const edge = shadowMapSize('final', renderer.device.qualityTier);
+    expect(edge).toBeLessThanOrEqual(SHADOW_MAP_FINAL);
+    expect(allocations[0]![1][3]).toBe(edge);
+    expect(allocations[0]![1][4]).toBe(edge);
     renderer.dispose();
   });
 

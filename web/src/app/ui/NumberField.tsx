@@ -179,9 +179,9 @@ export function NumberField({
   id,
   ariaLabel,
   width = 72,
-  height = DEFAULT_HEIGHT,
-  fontSize = DEFAULT_FONT_SIZE,
-  stepperWidth = DEFAULT_STEPPER_WIDTH,
+  height: heightProp = DEFAULT_HEIGHT,
+  fontSize: fontSizeProp = DEFAULT_FONT_SIZE,
+  stepperWidth: stepperWidthProp = DEFAULT_STEPPER_WIDTH,
   inputPadding = DEFAULT_INPUT_PADDING,
   unitWidth,
   dataParam,
@@ -190,6 +190,9 @@ export function NumberField({
   applyLabel = 'Apply',
   applyDisabled = false,
 }: NumberFieldProps) {
+  const height = heightProp;
+  const fontSize = fontSizeProp;
+  const stepperWidth = stepperWidthProp;
   const autoId = useId();
   const inputId = id ?? autoId;
   const digits = precision ?? precisionForStep(step);

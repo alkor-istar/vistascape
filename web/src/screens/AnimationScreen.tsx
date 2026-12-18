@@ -27,7 +27,7 @@
  * the viewport.
  */
 import { useEffect, useMemo, useState } from 'react';
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 
 import {
   cancelAnimationRun,
@@ -35,14 +35,26 @@ import {
   toggleAnimationPause,
   useAnimationRun,
 } from '@/app/animationRun';
+import { KeepOpenNote } from '@/app/KeepOpenNote';
 import { useFinalRenderBusy } from '@/app/renderHook';
-import { Button, Field, NumberField, SelectField, Stack, TextField } from '@/app/ui';
+import {
+  Button,
+  Field,
+  isTouch,
+  NumberField,
+  SelectField,
+  Stack,
+  TextField,
+  TOUCH_TARGET_PX,
+} from '@/app/ui';
 import {
   ANIMATION_EXTENSION,
   animationMp4SizeError,
   sanitiseAnimationBase,
 } from '@/io/animationWriters';
+import { defaultAnimationFormat } from '@/io/animationWriters';
 import type { AnimationFormat, AnimationFormatSupport } from '@/io/animationWriters';
+import { isCoarsePointer } from '@/render/gpu/tierRuntime';
 import { animationFormatSupport } from '@/render/animationExport';
 import { usePathExpansion } from '@/scene/pathRuntime';
 import { selectSettings, useSceneStore } from '@/scene/store';
@@ -78,6 +90,11 @@ const LinkButton = styled.button`
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      min-height: ${TOUCH_TARGET_PX}px;
+    `}
 
   &:hover {
     text-decoration: none;
@@ -130,7 +147,8 @@ export function AnimationScreen() {
   const lastFrame = Math.max(0, frameCount - 1);
 
   // Screen-only output settings: never part of the scene document.
-  const [format, setFormat] = useState<AnimationFormat>('png-zip');
+  // `null` until the user picks: a phone or tablet then starts on MP4.
+  const [pickedFormat, setFormat] = useState<AnimationFormat | null>(null);
   const [base, setBase] = useState('animation');
   const [startFrame, setStartFrame] = useState(0);
   /** `null` means "the last frame", so a path that grows keeps a full range. */
@@ -171,6 +189,8 @@ export function AnimationScreen() {
   // A format that stopped being supported (or was picked before the probe
   // answered) falls back to the always-available PNG sequence. Derived, not an
   // effect: the fallback must not cause a cascading render.
+  const format: AnimationFormat =
+    pickedFormat ?? defaultAnimationFormat(support, isCoarsePointer());
   const activeFormat: AnimationFormat =
     support && format !== 'png-zip' && !support[format] ? 'png-zip' : format;
 
@@ -494,6 +514,7 @@ export function AnimationScreen() {
                 <span>{progress.fps > 0 ? `${progress.fps.toFixed(2)} fps` : '— fps'}</span>
                 <span data-testid="animation-eta">{etaLabel}</span>
               </ProgressText>
+              {running ? <KeepOpenNote /> : null}
             </>
           ) : null}
 

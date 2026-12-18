@@ -29,19 +29,19 @@ truth for the UI, the renderer and every exporter.
 
 The document contains:
 
-| Part | Contents |
-| --- | --- |
-| `settings` | Every catalog row of kind *setting*: camera, light, sky, terrain, water, trees, texture, render and image options. Defaults come from `schema.gen.ts`. |
-| `colours` | 256 material slots, each RGB plus the five attribute bytes (Phong intensity/sharpness, flare intensity/radius, roughness). |
-| `terrain` | The grid source (`generated` with parameters, or `imported` with a blob id) and an ordered, undoable edit log; `origin` records where an imported landscape was placed in a larger grid. |
-| `objects` | Placed houses and trees (a cell and a rotation). |
-| `roads`, `paints` | Road, water, beach and cleared cells written into the colour map. |
-| `trees` | The four per-zone type lists. Zone masks and densities live in `settings`. |
-| `path` | Animation path nodes and the raw path-settings words. |
-| `textures` | The per-slot texture table: name, optional embedded blob, dimensions and Deformation. |
-| `images` | Background and foreground overlay image references. |
-| `cloudPatternBlobId` | The 256 × 256 cloud density bitmap. |
-| `importV4s` | Opaque data needed to round-trip a legacy `.V4S` exactly. |
+| Part                 | Contents                                                                                                                                                                                 |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `settings`           | Every catalog row of kind _setting_: camera, light, sky, terrain, water, trees, texture, render and image options. Defaults come from `schema.gen.ts`.                                   |
+| `colours`            | 256 material slots, each RGB plus the five attribute bytes (Phong intensity/sharpness, flare intensity/radius, roughness).                                                               |
+| `terrain`            | The grid source (`generated` with parameters, or `imported` with a blob id) and an ordered, undoable edit log; `origin` records where an imported landscape was placed in a larger grid. |
+| `objects`            | Placed houses and trees (a cell and a rotation).                                                                                                                                         |
+| `roads`, `paints`    | Road, water, beach and cleared cells written into the colour map.                                                                                                                        |
+| `trees`              | The four per-zone type lists. Zone masks and densities live in `settings`.                                                                                                               |
+| `path`               | Animation path nodes and the raw path-settings words.                                                                                                                                    |
+| `textures`           | The per-slot texture table: name, optional embedded blob, dimensions and Deformation.                                                                                                    |
+| `images`             | Background and foreground overlay image references.                                                                                                                                      |
+| `cloudPatternBlobId` | The 256 × 256 cloud density bitmap.                                                                                                                                                      |
+| `importV4s`          | Opaque data needed to round-trip a legacy `.V4S` exactly.                                                                                                                                |
 
 Derived values are never stored. `scene/derived.ts`, `scene/colorMaps.ts`,
 `scene/terrainRuntime.ts` and the kernel recompute everything that follows from
@@ -156,7 +156,7 @@ kernel a private copy whose buffer may be detached. Long calls accept a
 cancellation token and report progress. The worker never touches the DOM, and
 the kernel keeps no hidden module state.
 
-The client runs two workers. The *generation lane* carries the cancellable
+The client runs two workers. The _generation lane_ carries the cancellable
 jobs: fractal generation and the long-running terrain edit kinds listed in
 `src/kernel/editLanes.ts` (`applyEdit(grid, seed, edit, { token, onProgress })`).
 The kernel computes synchronously, so `cancelGeneration(token)` terminates the
@@ -299,24 +299,24 @@ after later brush strokes or carves.
 **Algorithms.** Elevations are `sample · vertical_scale` metres on the
 `0..=w × 0..=h` lattice at the effective spacing.
 
-- *Outlets* are the border ring plus every sea sample (the sea level's water
+- _Outlets_ are the border ring plus every sea sample (the sea level's water
   slots, `0x33..=0x37`); they receive flow and pass none on.
-- A *priority flood* (Barnes et al. 2014, with the FIFO queue for samples at
+- A _priority flood_ (Barnes et al. 2014, with the FIFO queue for samples at
   or below the current level) visits every sample from the outlets in
   non-decreasing filled elevation, filling depressions to their spill level.
   Each sample remembers the neighbour that reached it.
-- *MFD accumulation* (Freeman, exponent 1) runs in reverse visit order: each
+- _MFD accumulation_ (Freeman, exponent 1) runs in reverse visit order: each
   sample passes its count (itself plus everything received) to its strictly
   lower neighbours on the filled surface, in proportion to drop / distance; a
   flat or filled sample passes it to the neighbour that reached it. Every cell
   therefore ends in exactly one outlet, and the outlets' total equals the
   sample count (tested on a plane, a cone, a V-valley and a pit).
-- *Local terms* come from a 3×3 finite-difference fit on the unfilled
+- _Local terms_ come from a 3×3 finite-difference fit on the unfilled
   surface: slope `tan β`, and mean, profile and plan curvature in 1/m,
   positive on convex ground.
-- *Wetness* is `ln(a / max(tan β, 0.001))` with `a` the specific catchment
+- _Wetness_ is `ln(a / max(tan β, 0.001))` with `a` the specific catchment
   area (accumulation × √(dx·dy), metres).
-- *Deposition* is the hydraulic erosion's map when one describes the grid
+- _Deposition_ is the hydraulic erosion's map when one describes the grid
   (`TerrainRuntimeState.deposition`), otherwise the proxy
   `max(0, −κ_mean)/0.01 · log2(accumulation)/8` metres.
 
@@ -329,16 +329,16 @@ natively (release, one core): about 0.4 s at 1025², 1.9 s at 2049²; about
 **The layers.** The result is `AUX_LAYERS` (2) RGBA8 layers of
 `(h+2)·(w+2)` texels in the grid's buffer layout, layer-major:
 
-| layer.channel | content | decode (byte `b`) |
-| --- | --- | --- |
-| 0.R | flow: specific catchment area `a` (m) | `a = 2^(b/8)` |
-| 0.G | wetness index | `b/8 − 2` |
-| 0.B | mean curvature (1/m) | signed, see below |
-| 0.A | terrain AO (horizon bake) | `b/255`; 255 without the bake |
-| 1.R | deposition (m) | `b/32` (the erosion map's own units) |
-| 1.G | water depth | 0, reserved for the water work |
-| 1.B | slope `tan β` | `b / (255 − b)` |
-| 1.A | profile curvature (1/m) | signed |
+| layer.channel | content                               | decode (byte `b`)                    |
+| ------------- | ------------------------------------- | ------------------------------------ |
+| 0.R           | flow: specific catchment area `a` (m) | `a = 2^(b/8)`                        |
+| 0.G           | wetness index                         | `b/8 − 2`                            |
+| 0.B           | mean curvature (1/m)                  | signed, see below                    |
+| 0.A           | terrain AO (horizon bake)             | `b/255`; 255 without the bake        |
+| 1.R           | deposition (m)                        | `b/32` (the erosion map's own units) |
+| 1.G           | water depth                           | 0, reserved for the water work       |
+| 1.B           | slope `tan β`                         | `b / (255 − b)`                      |
+| 1.A           | profile curvature (1/m)               | signed                               |
 
 Signed curvature bytes are `128 + round(127·x/(1+|x|))` with `x = κ / 0.01`,
 so `κ = 0.01 · y/(1−|y|)` with `y = (b − 128)/127`. Plan curvature is computed
@@ -356,7 +356,7 @@ sun march of `shading.rs` (which Classic keeps):
 - From every sample the kernel marches the eight lattice directions at steps
   of 1–6 cells, then two per octave (8, 12, 16, 24, …) to the grid edge; a
   step `s ≥ 8` reads a **max-height pyramid** level with blocks of at most
-  `s/4` cells, which reports the block's highest sample *and its position*,
+  `s/4` cells, which reports the block's highest sample _and its position_,
   so the elevation is measured to a real point and thin peaks between steps
   are not missed. The horizon is the largest tangent `(z − z₀)/distance`.
 - AO: in each of the eight azimuth slices the cosine-weighted visibility above
@@ -444,12 +444,12 @@ blend of up to four layers. It only applies where Classic re-picks a land
 slot (the detail mesh's leaves, or a coarse cell whose colour-map slot is a
 zone or cliff band); roads, water and beach keep the Classic path.
 
-| layer | slot | coverage |
-| --- | --- | --- |
-| zone | the Classic non-snow band (coarse mesh: the cell's slot) | the rest |
-| cliff | the Classic cliff or strata slot | `c`: slope around `floor(cliff angle) + 1` |
-| snow | the Classic snow band | `s`: elevation − valley term around the snow line, faded above a slope |
-| sediment | `material_rules` sediment slot (Bare 1) | `d`: concavity, wetness and deposition from `uTerrainAux`, faded on slopes |
+| layer    | slot                                                     | coverage                                                                   |
+| -------- | -------------------------------------------------------- | -------------------------------------------------------------------------- |
+| zone     | the Classic non-snow band (coarse mesh: the cell's slot) | the rest                                                                   |
+| cliff    | the Classic cliff or strata slot                         | `c`: slope around `floor(cliff angle) + 1`                                 |
+| snow     | the Classic snow band                                    | `s`: elevation − valley term around the snow line, faded above a slope     |
+| sediment | `material_rules` sediment slot (Bare 1)                  | `d`: concavity, wetness and deposition from `uTerrainAux`, faded on slopes |
 
 Weights stack in Classic's precedence: `cliff = c`, `snow = (1−c)s`,
 `sediment = (1−c)(1−s)d`, `zone = (1−c)(1−s)(1−d)`. They sum to 1, and
@@ -619,6 +619,53 @@ compete for the context or advance the wave phase twice.
 
 The renderer and the kernel both work from the same derived state, so a pixel
 the preview shows and a pixel the final render writes come from the same input.
+
+### Device tier, idle loop and memory (mobile runtime)
+
+**Tier.** `qualityTierOf` derives the capability tier from the context. The
+pure `render/gpu/tier.ts` refines it with `deviceTier(capabilityTier, inputs)`:
+the unmasked renderer family (Adreno, Mali-G, Xclipse, PowerVR, Apple),
+`navigator.deviceMemory`, `hardwareConcurrency`, a coarse pointer, the preview's
+warm-up frame time (coarse pointers only), the session step-down after context
+losses and the Settings override (Auto, Low, Mid, High). It never exceeds the
+capability tier and equals it on any fine-pointer machine (the renderer,
+memory, core-count and warm-up rules apply to coarse pointers only; only the
+override and the context-loss step-down apply everywhere). `tierRuntime.ts` gathers the browser inputs;
+`GpuDevice.qualityTier` holds the result, so every existing `tierValue` user
+follows it, and `Renderer.syncTier()` applies the texture and detail-mesh knobs
+between draws. The knob table (DPR cap, dynamic-resolution ladder, single
+shadow map, preview detail triangles, tree cap, texture-array edge,
+anisotropy, final tile limit, maximum grid edge) lives in `tier.ts` as
+getters. Its `high` column is the pre-tier constant set, so a desktop is
+unchanged. `maxGridEdge(tier)` is exposed for the Creation screen.
+
+**Context loss.** Loss and restore toast; `LossTracker` counts them, and two
+within five minutes lower the tier once for the session (kept in
+`sessionStorage`). A final render or export that returns nothing after a loss
+says so (`renderFinal` toasts, the animation run reports "the graphics context
+was lost during the export"); the slot, wake lock and preview suspension are
+released in the same `finally` as before.
+
+**Idle loop.** The preview stops its `requestAnimationFrame` loop when the
+frame is clean and no detail build is pending, and the overlay shows `idle`.
+Every input the preview draws from (store, grid, maps, assets, overrides,
+feature settings, canvas resize, context restore, tier change) calls `wake`.
+An owner's `stop()` (suspension, dispose) is not undone by a wake. Page
+visibility is a suspension owner (`VISIBILITY_OWNER` in `previewSuspend.ts`):
+hidden pages draw nothing and build no detail mesh. Final renders and exports
+hold a Screen Wake Lock (`app/wakeLock.ts`) for as long as they hold the final
+render slot.
+
+**Memory.** A kernel lane is recycled (worker terminated, booted again on the
+next call) once it is idle after a job over 2048² samples, or after 30 s idle
+on the low tier (`kernel/client.ts`, `LaneRecyclePolicy`). Kernel results are
+transferred; only inputs the main thread still reads are cloned. Undo entries
+are Immer patches over the document, which holds blob ids, never grids. A long
+job (a generation-lane call or a final render) flushes the autosave first
+(`kernel/jobEvents.ts`). After a discard (`document.wasDiscarded`) or a page
+that never reached `pagehide` (`app/sessionExit.ts`), the autosave is restored
+silently with a toast instead of the prompt. Touch devices never show the
+`beforeunload` prompt.
 
 Enhanced features compile behind per-feature `#if` defines
 (`render/features.ts`); Classic output never depends on them. The GPU device
@@ -1049,6 +1096,19 @@ tests. The WebGPU path counts as an Enhanced feature flag, so Classic output
 never depends on it. Static hosting is unaffected: WebGPU needs neither
 `SharedArrayBuffer` nor COOP/COEP.
 
+### Touch gestures
+
+`app/gestures.ts` is a pure recogniser: components feed it `pointerdown/move/
+up/cancel` and it reports tap, double-tap, long-press, one-finger drag and
+two-finger pinch/pan (scale ratio, midpoint, midpoint movement). It tracks
+touch pointers by `pointerId`; mouse and pen return `false` so the component
+keeps its own path. Timers are injectable. The 3D viewport, the topo map and
+the image window each create one recogniser and install their handlers from an
+effect. A second finger ends the one-finger action (`onDragEnd` with reason
+`second-finger`) before the pinch starts. Pinch dolly is
+`pinchNotches(ratio) = log2(ratio) * 5`. The image window also zooms between
+fit and 1:1+ (up to 4x) and toggles fit/1:1 on a double-tap.
+
 ## Data flow
 
 ```
@@ -1073,6 +1133,169 @@ never depends on it. Static hosting is unaffected: WebGPU needs neither
 5. Exporters read the document (and the live phase where a render would have
    advanced it) and write the target format.
 
+## Layout mode, density and the touch kit
+
+`app/useLayoutMode.ts` picks one of `desktop`, `narrow`, `tablet` or `phone`
+from three media queries (`(pointer: coarse)`, width >= 900 px, shortest side
+
+> = 600 px) and a Settings override stored in localStorage
+> (`app/layoutOverride.ts`). `layoutModeFor(inputs, override)` is the pure rule.
+> `densityForMode` maps tablet and phone to `touch`, the others to `compact`.
+
+`theme.density` (`'compact' | 'touch'`) is part of `VistaTheme`; compact is the
+default and renders as before. `DensityProvider` / `withDensity` (`app/ui/density.tsx`)
+re-provide a theme with another density. Every `@/app/ui` wrapper reads it: at
+touch density inputs, selects and sliders are at least 48 px, push buttons at
+least 24 px (`TOUCH_BUTTON_PX`), labels are 14 px, inputs 16 px and
+rows are 8 px apart. `LayoutModeContext` (`app/ui/layoutModeContext.ts`) tells
+wrappers the mode; `Dialog` is a full-screen sheet when it is `phone`.
+
+New touch components in `app/ui`: `Sheet` (peek/half/full, drag handle, snap
+maths in `sheetSnap.ts`), `SideSheet` (320-420 px), `TouchToolbar`, `Joystick`
+(picture; axes maths in `joystickMath.ts`, same shape as `axesFromKeys`) and `MenuSheet`
+(a `MenuItem[]` tree with accordion submenus). `Tooltip` shows on a 500 ms long
+press for touch and pen pointers. The dev gallery (`/#/gallery`) shows both
+densities and every component.
+
+### The touch shell
+
+`App` wraps everything as `ThemeProvider` > `DensityProvider
+density={densityForMode(mode)}` > `LayoutModeContext.Provider value={mode}`
+with `mode = useLayoutMode()`. Desktop and narrow render the existing shell
+(the three-column grid, the narrow-layout drawers). For `tablet` and `phone`
+`App` renders `app/layout/TouchShell.tsx` instead:
+
+- `MenuBar` is a single 48 dp row (`touch` prop) holding `QuickToolbar`, which
+  reads the mode: a phone (and a tablet under 900 px) shows New, Open, Save, Undo, Redo, Render, Search and a `⋯` `ToolbarMenu`
+  whose items come from `overflowToolbarItems()` in `commands.ts`. Render is in the bar
+  in every mode (icon only, labelled on a wide tablet).
+- `ToolbarMenu` opens a `MenuSheet` in touch modes and the fixed dropdown
+  otherwise. Outside-close listens for `pointerdown`; submenu parents in
+  `MenuItems` open on click as well as on hover.
+- `VerticalShell` is the layout of `PhoneShell` and of a portrait `TabletShell`:
+  the menu bar, then a stage holding `CentreView` (flex 2), a `screens-pane`
+  (flex 3) with the same memoized `RightColumn` as the desktop, and the floating
+  panels. There is no curated phone copy, bottom sheet or bottom navigation.
+  The stage switches to a row (view left, screens right, about 360 px) with CSS
+  only, `@media (orientation: landscape) and (min-width: 600px)`, so the React
+  tree never changes and section state and focus survive a rotation; the
+  `min-width` keeps a portrait phone from flipping when the keyboard shrinks the
+  window. A landscape `TabletShell` uses the `TouchToolbar` rail and a resizable
+  `SideSheet` around the same `RightColumn`. The status bar is hidden on phones
+  and portrait tablets; messages appear as toasts.
+- `CentreView` shows either the 3D viewport or the topo map, never both (the
+  swap button). The 3D viewport is still mounted once by `ViewportHost`;
+  `ViewportSlot` re-parents it, so a swap or a layout change never remounts it.
+  `Sheet` and its snap points remain for `MenuSheet` and the gallery.
+- The `Joystick` is only a picture. `Viewport`'s touch gestures show it
+  (`TouchStick`, state in `layout/touchStick.ts`) under a single finger and hide
+  it on release or when a second finger lands (two fingers pan and dolly). In the
+  Fly tool the stick writes `layout/touchFlight.ts`; `Viewport`'s flight loop adds
+  those axes to `axesFromKeys(keys)` (`combineAxes`) and calls the same
+  `flyPatch` with the `viewport-fly` coalesce key. In the Orbit tool the stick's
+  deflection is an orbit rate (`viewport-orbit`).
+- `app/backStack.ts` keeps one `history.pushState` entry (same URL, so
+  `useHashRoute` sees nothing) per open overlay. `popstate` closes the
+  topmost one through the owner's own close handler, the one its Escape rule
+  runs. `Dialog`, `Sheet` (dismissible) and `FloatingPanel` register in touch
+  modes only; `App` registers an armed map tool and the Image window. An owner
+  that closes by itself releases its entry (`history.go(-1)`, whose `popstate`
+  is ignored).
+- `ShortcutDefinition.touch` (`{ icon, surface }`) records which touch control
+  replaces a key; Help > Keyboard Shortcuts ignores it.
+- Explicit variants of modifier gestures: the `image-save-targa-rle` action
+  (same path as Shift+Save Targa) and the Gaussian antialiasing switch. Panels
+  that lost their Window-menu entries are palette commands (`window-materials`,
+  `window-looks`, `window-render-queue`) and the `panelsToolbarItems` menu.
+
+## PWA packaging
+
+The static build is an installable PWA (`vite-plugin-pwa`, `injectManifest`,
+worker source `web/src/sw.ts`, app glue in `web/src/pwa/`). Every URL is
+relative so a sub-path deployment works; `registerPwa()` (called from
+`main.tsx`) does nothing in `npm run dev` and the unit tests.
+
+- **Manifest:** `src/pwa/manifest.ts` (standalone, `display_override`, no
+  `orientation`, icons from `scripts/pwa-icons.mjs`, screenshots from
+  `scripts/pwa-screenshots.mjs`, `share_target`, `file_handlers`). Chrome
+  colours match `app/theme.ts` and the `theme-color` meta tags; a unit test
+  keeps them in step.
+- **Precache (shell):** HTML, JS, worker, WASM, fonts, icons, guide, the
+  startup scene and the textures it names (`src/pwa/startupTextures.ts` reads
+  `public/scenes/startup.vscape` against `textureManifest.json` at build time).
+  `maximumFileSizeToCacheInBytes` is 4 MiB because the kernel exceeds
+  Workbox's 2 MiB default; `scripts/check-precache.ts` (run by `npm run build`)
+  fails the build if the WASM or the shell is missing from `sw.js`.
+- **Textures:** every other `textures/**` is CacheFirst in a cache named
+  `vistascape-textures-<hash of textureManifest.json>`; the worker's activate
+  step drops caches of older manifests. Settings can download the whole pack
+  (`pwa/offlinePack.ts`, `pwa/offlineJob.ts`).
+- **Updates:** `registerType: 'prompt'`. A waiting worker raises a sticky toast
+  with a Reload action; applying it flushes autosave (`flushAutosave()` in
+  `io/autosave.ts`), refuses while a final render or animation run is busy
+  (`pwa/updateFlow.ts`), then sends `SKIP_WAITING` and reloads on `controlling`.
+- **Storage:** `navigator.storage.persist()` on `appinstalled` and after the
+  first explicit save; Settings shows `storage.estimate()`.
+- **Share target:** `POST ./share-target` stores the first file in IndexedDB
+  database `vistascape-share`, object store `shared` (key `id`; fields `name`,
+  `type`, `size`, `createdAt`, `file`: Blob) and redirects to `./?shared=<id>`
+  (`?shared-error=empty|invalid|storage` on failure). Records older than 24 h
+  are pruned on the next share. `createIdbSharedFileStore()` reads/deletes them
+  page-side.
+- **Opening shared and launched files** (`app/sharedOpen.ts`, started from
+  `SceneSession`): on startup `?shared=<id>` is taken once (memoised, so a
+  double mount cannot lose it), the query is removed with `history.replaceState`,
+  the record is read and deleted, and the file goes to
+  `SceneFileApi.openSharedFile`, the same path as File ▸ Open. A restorable
+  autosave is restored first (silently, so the restore prompt never hides the
+  shared file), and the open then asks the usual unsaved-changes question if
+  that session is dirty. Scenes (`.v4s .scm .dem .vscape`) open as landscapes,
+  `.scr` runs, `.png`/`.tif(f)` go through the height import with its summary.
+  Other image types and `.cld` are refused with a toast. `?shared-error=` shows
+  a toast. `launchQueue` (feature-detected) feeds the same function once the
+  startup decision is made.
+- **Tests:** `tests/unit/android-files.test.ts`, `tests/e2e/shared-open.spec.ts`
+  (seeds the IndexedDB record, opens `./?shared=<id>`), and
+  `tests/e2e/offline.spec.ts`. The offline test
+  builds the app into a scratch directory, serves it with `vite preview` (e2e
+  port + 100), goes offline and reloads.
+- **Play Store wrapper:** a Trusted Web Activity configured from this manifest
+  (`web/scripts/twa-config.mjs`, templates in `android/`); see
+  `docs/android-release.md`. `/.well-known/` is excluded from the navigation
+  fallback and the precache so `assetlinks.json` always comes from the network.
+
+### File output without a save picker (OPFS)
+
+Android Chrome has no `showSaveFilePicker` or `showDirectoryPicker`. The
+streaming outputs therefore go to the Origin Private File System:
+
+- `io/opfsSink.ts` implements `AnimationSink` over an OPFS file
+  (`vistascape-exports/<epoch ms>-<name>`), writing positionally through
+  `createWritable` (the muxers seek back to patch headers). After the run,
+  `getFile()` returns a disk-backed `File`; nothing is read into memory.
+  A worker `createSyncAccessHandle` is not used: `createWritable` is enough on
+  Chromium. Without OPFS writing the old in-memory path remains.
+- `app/animationRun.ts` uses it when `showSaveFilePicker` is absent. The script
+  `-o` ZIP and the render queue ZIP use `app/frameOutput.ts`
+  (`createZipFrameOutput` with an OPFS sink) when there is no directory picker.
+- `app/exportHandoff.ts` hands the finished file over from a sticky toast whose
+  button is the user activation `navigator.share` needs: Share where
+  `navigator.canShare({ files })` allows it, otherwise (or after a dismissed
+  sheet or a failed share) Save, a blob-URL download of the disk-backed file.
+  The OPFS file is deleted after a successful share; after a download it is
+  deleted ten minutes later. `sweepStaleOpfsExports()` removes anything older
+  than six hours at startup.
+- `io/share.ts` holds `canShareFile`, `canShareImages` and `shareFile`. The
+  Image window shows a Share button (and the render-finished toast a Share
+  action) only when image files can be shared.
+- Open pickers (`io/fileAccess.ts`): with a coarse pointer the fallback
+  `<input type=file>` drops the extension-only `accept` (Android greys out
+  unknown extensions) and the picked name is validated afterwards with an error
+  toast. Desktop keeps the extension filter.
+- `animationFormatSupport(size?)` probes the real export size and frame rate
+  (the Animation screen's list still probes 1280x720@30); the H.264 config asks
+  for `hardwareAcceleration: 'prefer-hardware'`; touch devices default to MP4.
+
 ## Testing
 
 - `npm run typecheck`, ESLint and Prettier cover the TypeScript.
@@ -1082,6 +1305,36 @@ never depends on it. Static hosting is unaffected: WebGPU needs neither
 - The Playwright smoke suite drives the shell, the test bridge and a full
   render in headless Chromium with SwiftShader. It uses the app's default
   scene, so it needs no reference images or external data.
+
+### Testing on Android
+
+Playwright has three projects: `chromium` (desktop; skips `@touch` specs),
+`mobile-phone` (`devices['Pixel 7']`) and `mobile-tablet`
+(`devices['Galaxy Tab S4 landscape']`). The mobile projects run only specs whose
+title contains `@touch`. All use SwiftShader. Multi-touch (pinch, two-finger
+pan, tap, long press) comes from `web/tests/e2e/touch.ts`, which sends CDP
+`Input.dispatchTouchEvent`; `expectMinTargetSize(locator, 48)` asserts a touch
+target size.
+
+Real devices (not covered by CI):
+
+1. Enable USB debugging, then `adb reverse tcp:5173 tcp:5173` so `localhost`
+   is a secure context (service worker, OPFS) on the device. Run `npm run dev`
+   and open `http://localhost:5173/` in Chrome on the device.
+2. Debug from the desktop with `chrome://inspect` (DevTools, memory snapshots,
+   performance traces). Check the GPU on the device at `chrome://gpu`.
+
+Minimum device matrix:
+
+| Class      | GPU / RAM                          | Device |
+| ---------- | ---------------------------------- | ------ |
+| Low        | Adreno 6xx or Mali-G5x, 3-4 GB     | TODO   |
+| Mid        | Adreno 7xx or Mali-G7xx, 6-8 GB    | TODO   |
+| High phone | recent flagship                    | TODO   |
+| Tablet     | Galaxy Tab S-class or Pixel Tablet | TODO   |
+
+Measured numbers (TODO, per grid size and device): preview frame time,
+generation time, peak JS/GPU memory.
 
 ## Design constraints
 

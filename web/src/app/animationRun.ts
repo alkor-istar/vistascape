@@ -16,7 +16,9 @@ import {
   sanitiseAnimationBase,
   type AnimationFormat,
 } from '@/io/animationWriters';
+import { offerHandoff } from '@/app/exportHandoff';
 import { openFileSink, saveFile, supportsFileSink, type FileSaveSink } from '@/io/fileAccess';
+import { openOpfsSink, supportsOpfsSink, type OpfsSaveSink } from '@/io/opfsSink';
 import {
   createAnimationExport,
   isAnimationExportError,
@@ -158,15 +160,27 @@ export function startAnimationRun(options: AnimationRunOptions): void {
         return;
       }
     }
+    // No save picker (Android): stream into an OPFS file instead of holding
+    // the whole container in memory; it is shared or downloaded afterwards.
+    let disk: OpfsSaveSink | null = null;
+    if (!sink && supportsOpfsSink()) {
+      try {
+        disk = await openOpfsSink(suggested);
+      } catch {
+        // OPFS refused (private mode, quota): buffer in memory as before.
+        disk = null;
+      }
+    }
     if (token !== mine) {
       // A newer run (or Cancel) took over while the picker was open.
       await sink?.abort();
+      await disk?.abort();
       return;
     }
 
     const current = createAnimationExport({
       ...options,
-      sink: sink ?? undefined,
+      sink: sink ?? disk ?? undefined,
       onProgress: (next) => {
         if (token === mine) setState({ progress: next });
       },
@@ -198,6 +212,20 @@ export function startAnimationRun(options: AnimationRunOptions): void {
           outcome.size,
         )} · ${(outcome.elapsedMs / 1000).toFixed(1)}s`;
         try {
+          if (outcome.streamed && disk) {
+            const file = await disk.getFile();
+            if (token !== mine) return;
+            offerHandoff({
+              file,
+              remove: () => (disk as OpfsSaveSink).remove(),
+              message: `${outcome.fileName} is ready`,
+              detail: formatAnimationBytes(outcome.size),
+            });
+            setState({
+              result: `Rendered ${outcome.fileName} (${details}); use Share or Save in the notification.`,
+            });
+            return;
+          }
           if (outcome.streamed) {
             // The writer closed the file the picker created; nothing to save.
             setState({ result: `Saved ${sink?.name ?? outcome.fileName} (${details}).` });

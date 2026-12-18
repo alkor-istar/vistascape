@@ -64,19 +64,19 @@ later starts. A release build (`npm run build`) is roughly 8× faster at runtime
 
 Run these from `web/`.
 
-| Command | What it does |
-| --- | --- |
-| `npm run dev` | Build the debug kernel and start Vite on port 5173. |
-| `npm run build` | Build the release kernel, typecheck, then produce a static bundle in `dist/`. |
-| `npm run preview` | Serve the last production build on port 4173. |
-| `npm test` | Build the debug kernel and run the unit tests with Vitest. |
-| `npm run test:kernel` | Run the Rust kernel tests natively with Cargo. |
-| `npm run test:e2e` | Run the Playwright end-to-end suite. |
-| `npm run lint` | Run ESLint, Prettier and the Rust formatter/clippy checks. |
-| `npm run typecheck` | Typecheck the frontend with `tsc --noEmit`. |
-| `npm run format` | Apply Prettier and `cargo fmt`. |
-| `npm run gen:check` | Verify generated schema, header tables and texture manifest are current. |
-| `npm run verify` | Run generated-file checks, lint, typecheck, unit tests, kernel tests and the production build. |
+| Command               | What it does                                                                                   |
+| --------------------- | ---------------------------------------------------------------------------------------------- |
+| `npm run dev`         | Build the debug kernel and start Vite on port 5173.                                            |
+| `npm run build`       | Build the release kernel, typecheck, then produce a static bundle in `dist/`.                  |
+| `npm run preview`     | Serve the last production build on port 4173.                                                  |
+| `npm test`            | Build the debug kernel and run the unit tests with Vitest.                                     |
+| `npm run test:kernel` | Run the Rust kernel tests natively with Cargo.                                                 |
+| `npm run test:e2e`    | Run the Playwright end-to-end suite.                                                           |
+| `npm run lint`        | Run ESLint, Prettier and the Rust formatter/clippy checks.                                     |
+| `npm run typecheck`   | Typecheck the frontend with `tsc --noEmit`.                                                    |
+| `npm run format`      | Apply Prettier and `cargo fmt`.                                                                |
+| `npm run gen:check`   | Verify generated schema, header tables and texture manifest are current.                       |
+| `npm run verify`      | Run generated-file checks, lint, typecheck, unit tests, kernel tests and the production build. |
 
 CI runs `npm run gen:check`, `npm run verify`, the Playwright smoke suite and the publish gate.
 
@@ -93,8 +93,9 @@ web/
   kernel/         Rust crate: format codecs, terrain generation and tools,
                   colour/shade, atmosphere, water, trees, objects, path expansion
   public/textures bundled texture set
+android/          Bubblewrap (TWA) config templates for the Play Store build
 tools/formats/    Python reference codecs for the legacy formats
-docs/             user guide, architecture, compatibility, format specs, parameter catalogue
+docs/             user guide, architecture, Android release, compatibility, format specs, parameter catalogue
 ```
 
 The kernel is a set of pure functions over typed arrays. The worker owns the single WASM

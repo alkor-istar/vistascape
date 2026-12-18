@@ -1,4 +1,9 @@
-import { createKernelClient, type KernelClient } from './client';
+import { getActiveTier } from '@/render/gpu/tierRuntime';
+
+import { BIG_JOB_SAMPLES, createKernelClient, type KernelClient } from './client';
+
+/** On the low tier an idle lane gives its WebAssembly memory back after this long. */
+export const LOW_TIER_IDLE_RECYCLE_MS = 30_000;
 
 let client: KernelClient | null = null;
 
@@ -8,7 +13,12 @@ let client: KernelClient | null = null;
  * per-component worker would be killed mid-flight.
  */
 export function getKernelClient(): KernelClient {
-  client ??= createKernelClient();
+  client ??= createKernelClient({
+    recycle: {
+      bigJobSamples: BIG_JOB_SAMPLES,
+      idleMs: () => (getActiveTier() === 'low' ? LOW_TIER_IDLE_RECYCLE_MS : null),
+    },
+  });
   return client;
 }
 

@@ -66,7 +66,13 @@ export interface AppTokens {
   overlay: string;
 }
 
-export type VistaTheme = React95Theme & { app: AppTokens };
+/**
+ * Control density. `compact` is the desktop look; `touch` raises hit targets to
+ * 48 CSS px (see `app/ui/density.ts`). Every `@/app/ui` wrapper reads it.
+ */
+export type Density = 'compact' | 'touch';
+
+export type VistaTheme = React95Theme & { app: AppTokens; density: Density };
 
 /** Muted neutral palette, one accent colour, light variant. */
 export const lightTheme: VistaTheme = {
@@ -101,6 +107,7 @@ export const lightTheme: VistaTheme = {
   materialTextInvert: '#fbfcfb',
   progress: '#3d6b63',
   tooltip: '#fbf6d8',
+  density: 'compact',
   app: {
     viewportSurround: '#1b201e',
     viewportBorder: '#0b0e0c',
@@ -147,6 +154,7 @@ export const darkTheme: VistaTheme = {
   materialTextInvert: '#0b0e0c',
   progress: '#5f9e8f',
   tooltip: '#3a3a26',
+  density: 'compact',
   app: {
     viewportSurround: '#0f1311',
     viewportBorder: '#000000',
@@ -181,7 +189,10 @@ function appTokensFor(theme: React95Theme): AppTokens {
 
 /** Every react95 theme the package ships, lifted to a full `VistaTheme`. */
 export const bundledReact95Themes: Record<React95ThemeId, VistaTheme> = Object.fromEntries(
-  Object.entries(react95Themes).map(([id, theme]) => [id, { ...theme, app: appTokensFor(theme) }]),
+  Object.entries(react95Themes).map(([id, theme]) => [
+    id,
+    { ...theme, density: 'compact', app: appTokensFor(theme) },
+  ]),
 ) as Record<React95ThemeId, VistaTheme>;
 
 export type React95ThemeId = keyof typeof react95Themes;

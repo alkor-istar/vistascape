@@ -42,6 +42,42 @@ export interface SuspendedPreviewLoop {
   invalidate(): void;
 }
 
+/**
+ * The page-visibility owner. While the tab or app is hidden (Android freezes
+ * and kills background pages) the preview draws nothing and builds no detail
+ * mesh; it owns a token like an animation run does, so a run that is in
+ * progress when the page returns stays suspended until it finishes.
+ */
+export const VISIBILITY_OWNER: object = Object.freeze({ name: 'visibility' });
+
+/** True while the page is hidden (nothing animates or builds in the background). */
+export function isPageHidden(
+  doc: Pick<Document, 'visibilityState'> | undefined = globalThis.document,
+): boolean {
+  return doc?.visibilityState === 'hidden';
+}
+
+/**
+ * Follow the page's visibility: `suspendPreview(VISIBILITY_OWNER)` on hidden,
+ * `resumePreview` on visible (the next frame is the catch-up frame). Returns
+ * the unbind, which also releases the token.
+ */
+export function bindPageVisibility(
+  doc: (Pick<Document, 'visibilityState'> & EventTarget) | undefined = globalThis.document,
+): () => void {
+  if (!doc) return () => undefined;
+  const apply = (): void => {
+    if (isPageHidden(doc)) suspendPreview(VISIBILITY_OWNER);
+    else resumePreview(VISIBILITY_OWNER);
+  };
+  apply();
+  doc.addEventListener('visibilitychange', apply);
+  return () => {
+    doc.removeEventListener('visibilitychange', apply);
+    resumePreview(VISIBILITY_OWNER);
+  };
+}
+
 /** The runs currently suspending the preview (normally zero or one). */
 const owners = new Set<object>();
 const listeners = new Set<() => void>();
@@ -108,7 +144,13 @@ export function bindPreviewSuspension(loop: SuspendedPreviewLoop): () => void {
     loop.start();
   };
   apply();
-  return subscribePreviewSuspension(apply);
+  const unsubscribe = subscribePreviewSuspension(apply);
+  // The page-visibility token joins the owners; the loop stops while hidden.
+  const unbindVisibility = bindPageVisibility();
+  return () => {
+    unbindVisibility();
+    unsubscribe();
+  };
 }
 
 function emit(): void {

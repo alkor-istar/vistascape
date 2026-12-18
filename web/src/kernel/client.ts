@@ -25,7 +25,10 @@ import type {
   TerrainAnalysisParams,
 } from './worker';
 
+import { GRID_SIZES } from '@/scene/terrain';
+
 import { runsOnGenerationLane } from './editLanes';
+import { announceLongJob } from './jobEvents';
 
 export type {
   DecodedTextureImage,
@@ -298,6 +301,12 @@ function proxyCallback(
   return callback ? Comlink.proxy(callback) : undefined;
 }
 
+/** The grid samples a generated source produces (0 when the size is unknown). */
+function generatedSamples(source: GeneratedSource): number {
+  const edge = GRID_SIZES[source.size];
+  return typeof edge === 'number' ? (edge + 2) * (edge + 2) : 0;
+}
+
 /** The error a call rejects with when its generation was cancelled. */
 export const CANCELLED = 'cancelled';
 
@@ -306,19 +315,61 @@ export function isCancelledError(error: unknown): boolean {
   return error instanceof Error && error.message === CANCELLED;
 }
 
+/**
+ * When a lane's worker is replaced to hand its memory back. A WebAssembly
+ * memory only grows (its high-water mark is kept for the worker's life), so
+ * after one 4096² job a phone would keep hundreds of MB it no longer needs.
+ * The kernel is stateless per call, so replacing an *idle* worker loses
+ * nothing: the next call boots a fresh one.
+ */
+export interface LaneRecyclePolicy {
+  /** A job over this many grid samples recycles its lane as soon as it is idle. */
+  bigJobSamples: number;
+  /**
+   * Milliseconds of idleness after which an idle lane is recycled, or null
+   * for never. Read when the lane goes idle (so it may follow the quality
+   * tier): the low tier gives memory back sooner.
+   */
+  idleMs?: () => number | null;
+}
+
+/** A 2048² grid (and anything larger) recycles its lane once the job is done. */
+export const BIG_JOB_SAMPLES = 2048 * 2048;
+
+export const DEFAULT_RECYCLE_POLICY: LaneRecyclePolicy = { bigJobSamples: BIG_JOB_SAMPLES };
+
+export interface KernelClientOptions {
+  recycle?: LaneRecyclePolicy;
+}
+
+/** Why a recycled lane's worker was terminated (no call is in flight then). */
+const RECYCLED = 'kernel lane recycled';
+
 /** One kernel worker, booted lazily and rebooted after a teardown. */
 interface KernelLane {
   call<T>(run: (api: Comlink.Remote<KernelWorkerApi>) => Promise<T>): Promise<T>;
+  /** Record that a job of `samples` grid samples runs on this lane (the recycle trigger). */
+  note(samples: number): void;
   /** Terminate the worker: every call in flight on it rejects with `reason`. */
   teardown(reason: string): void;
 }
 
-function createLane(name: string): KernelLane {
+function createLane(name: string, policy: LaneRecyclePolicy = DEFAULT_RECYCLE_POLICY): KernelLane {
   let worker: Worker | null = null;
   let remote: Comlink.Remote<KernelWorkerApi> | null = null;
   let abort: { promise: Promise<never>; reject: (error: Error) => void } | null = null;
+  let inFlight = 0;
+  let heaviest = 0;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearIdle = () => {
+    if (idleTimer !== null) clearTimeout(idleTimer);
+    idleTimer = null;
+  };
 
   const teardown = (reason: string) => {
+    clearIdle();
+    heaviest = 0;
     worker?.terminate();
     abort?.reject(new Error(reason));
     worker = null;
@@ -352,10 +403,41 @@ function createLane(name: string): KernelLane {
     return { remote, abort: promise };
   };
 
+  /** The lane just went idle: recycle after a big job, or arm the idle timer. */
+  const settle = () => {
+    if (inFlight > 0 || !worker) return;
+    if (heaviest >= policy.bigJobSamples) {
+      teardown(RECYCLED);
+      return;
+    }
+    const idleMs = policy.idleMs?.() ?? null;
+    if (idleMs !== null && idleMs >= 0) {
+      clearIdle();
+      idleTimer = setTimeout(() => {
+        idleTimer = null;
+        if (inFlight === 0) teardown(RECYCLED);
+      }, idleMs);
+    }
+  };
+
   return {
     call: (run) => {
-      const current = boot();
-      return Promise.race([run(current.remote), current.abort]);
+      clearIdle();
+      inFlight += 1;
+      let current: ReturnType<typeof boot>;
+      try {
+        current = boot();
+      } catch (error) {
+        inFlight -= 1;
+        throw error;
+      }
+      return Promise.race([run(current.remote), current.abort]).finally(() => {
+        inFlight -= 1;
+        settle();
+      });
+    },
+    note: (samples) => {
+      if (Number.isFinite(samples)) heaviest = Math.max(heaviest, samples);
     },
     teardown,
   };
@@ -377,9 +459,10 @@ function createLane(name: string): KernelLane {
  * structured-cloned, not transferred, so they are intact.
  * The kernel is stateless per call, so nothing is lost by a reboot.
  */
-export function createKernelClient(): KernelClient {
-  const main = createLane('vistascape-kernel');
-  const generation = createLane('vistascape-kernel-generate');
+export function createKernelClient(options: KernelClientOptions = {}): KernelClient {
+  const policy = options.recycle ?? DEFAULT_RECYCLE_POLICY;
+  const main = createLane('vistascape-kernel', policy);
+  const generation = createLane('vistascape-kernel-generate', policy);
   const call = main.call;
   /** Tokens of the generations in flight, and those a cancel has hit. */
   const running = new Set<number>();
@@ -416,6 +499,7 @@ export function createKernelClient(): KernelClient {
     grid: TerrainGrid,
     invoke: (sent: TerrainGrid, transferInput: boolean) => Promise<GridReply<T>>,
   ): Promise<T> => {
+    main.note(grid.width * grid.height);
     if (!privateGrids.has(grid)) {
       const sent = everPrivate.has(grid)
         ? ({ width: grid.width, height: grid.height, data: grid.data } as TerrainGrid)
@@ -466,6 +550,8 @@ export function createKernelClient(): KernelClient {
     run: (api: Comlink.Remote<KernelWorkerApi>) => Promise<T>,
   ): Promise<T> => {
     if (token !== 0) running.add(token);
+    // The generation lane runs the long jobs: let the autosave flush first.
+    announceLongJob();
     try {
       for (;;) {
         try {
@@ -519,12 +605,14 @@ export function createKernelClient(): KernelClient {
     },
     generate: (source, options) => {
       const token = options?.token ?? 0;
+      generation.note(generatedSamples(source));
       return runJob(token, (api) =>
         api.generate(source, proxyCallback(options?.onProgress), token),
       );
     },
     terrainAnalysis: (grid, params, water, deposition, options) => {
       const token = options?.token ?? 0;
+      generation.note(grid.width * grid.height);
       // Cloned, never moved (`runJob` may re-issue the call); a fresh wrapper
       // keeps Comlink's transfer cache away from an ever-private grid.
       const sent: TerrainGrid = { width: grid.width, height: grid.height, data: grid.data };
@@ -550,6 +638,7 @@ export function createKernelClient(): KernelClient {
           );
         }
         const token = options?.token ?? 0;
+        generation.note(grid.width * grid.height);
         // Cloned, never moved (`runJob` may re-issue the call). A fresh wrapper
         // keeps Comlink's transfer cache from moving an ever-private grid.
         const sent: TerrainGrid = { width: grid.width, height: grid.height, data: grid.data };

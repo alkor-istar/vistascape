@@ -7,10 +7,14 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import { Button, Window, WindowContent, WindowHeader } from 'react95';
+import { Window, WindowContent, WindowHeader } from 'react95';
 import styled, { css } from 'styled-components';
 
+import { useBackEntry } from '@/app/backStack';
+
+import { Button } from './Button';
 import { isTopLayer, popLayer, pushLayer } from './layers';
+import { useLayoutModeContext } from './layoutModeContext';
 import {
   clampFloat,
   dockForDrop,
@@ -78,16 +82,35 @@ const placement = (dock: PanelDock, x: number, y: number, width: number) => {
   }
 };
 
-const Shell = styled(Window)<{ $dock: PanelDock; $x: number; $y: number; $width: number }>`
+const Shell = styled(Window)<{
+  $dock: PanelDock;
+  $x: number;
+  $y: number;
+  $width: number;
+  $full: boolean;
+}>`
   ${stackCss}
   position: absolute;
   max-width: 100%;
   max-height: 100%;
   box-sizing: border-box;
-  ${({ $dock, $x, $y, $width }) => placement($dock, $x, $y, $width)}
+  display: flex;
+  flex-direction: column;
+  ${({ $dock, $x, $y, $width, $full }) =>
+    $full
+      ? css`
+          /* Phone: a full-screen sheet over the stage. */
+          position: fixed;
+          inset: 0;
+          width: auto;
+          padding-top: env(safe-area-inset-top);
+          padding-bottom: env(safe-area-inset-bottom);
+        `
+      : placement($dock, $x, $y, $width)}
 `;
 
 const Header = styled(WindowHeader)`
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -110,6 +133,7 @@ const Controls = styled.div`
 `;
 
 const Body = styled(WindowContent)`
+  flex: 1 1 auto;
   overflow: auto;
   min-height: 0;
 `;
@@ -154,6 +178,10 @@ export function FloatingPanel({
 }: FloatingPanelProps) {
   const titleId = useId();
   const layerId = useId();
+  const mode = useLayoutModeContext();
+  const full = mode === 'phone';
+  // Touch layouts: the Android Back button closes the panel (plan §4.4).
+  useBackEntry(open && (mode === 'phone' || mode === 'tablet'), onClose);
   const shellRef = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<PanelLayout>(() =>
     readPanelLayout(id, { dock: defaultDock, ...defaultPosition }),
@@ -264,6 +292,7 @@ export function FloatingPanel({
       $x={layout.x}
       $y={layout.y}
       $width={width}
+      $full={full}
     >
       <Header
         active
@@ -275,7 +304,7 @@ export function FloatingPanel({
       >
         <Title id={titleId}>{title}</Title>
         <Controls>
-          {(['float', 'top', 'bottom', 'left', 'right'] as const).map((dock) => (
+          {(full ? [] : (['float', 'top', 'bottom', 'left', 'right'] as const)).map((dock) => (
             <Button
               key={dock}
               size="sm"

@@ -8,14 +8,17 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from 'react95';
 import styled from 'styled-components';
 
+import { recoveredFromAbnormalExit } from '@/app/sessionExit';
 import { isTestMode } from '@/app/testMode';
 import { Dialog } from '@/app/ui';
 import { pushToast } from '@/app/ui/toasts';
 import {
   clearAutosave,
   clearRestorePromptPreference,
+  flushAutosave,
   installAutosave,
   loadAutosave,
+  type AutosaveRecord,
   loadAutosaveRecordForSweep,
   loadUnreadableAutosaveForSweep,
   loadRestorePromptDisabled,
@@ -24,6 +27,8 @@ import {
   UNREADABLE_AUTOSAVE_KEY,
 } from '@/io/autosave';
 import { sceneBlobStore } from '@/io/blobStore';
+import { subscribeLongJobs } from '@/kernel/jobEvents';
+import { sweepStaleOpfsExports } from '@/io/opfsSink';
 import { createBlobSweeper, holdSessionLock, type BlobSweeper } from '@/io/blobSweep';
 import {
   cancelLandscapePlacement,
@@ -31,6 +36,13 @@ import {
 } from '@/screens/topo/manualPlacement';
 import { useSceneStore } from '@/scene/store';
 
+import {
+  installLaunchQueue,
+  readSharedFile,
+  sharedErrorText,
+  takeSharedRequest,
+  type SharedRequest,
+} from './sharedOpen';
 import type { SceneFileApi } from './useSceneFile';
 
 const Text = styled.p`
@@ -195,6 +207,13 @@ export function SceneSession({ file, onMessage, closed = false }: SceneSessionPr
     });
   }, [store, testMode, closed, autosaveHeld]);
 
+  // A long job (generation, erosion, a final render or an export) is where a
+  // phone is most likely to freeze or kill the page: write the document first.
+  useEffect(() => {
+    if (testMode || closed || autosaveHeld) return;
+    return subscribeLongJobs(flushAutosave);
+  }, [testMode, closed, autosaveHeld]);
+
   // File ▸ Exit clears the autosave, so a later visit does not reopen the
   // abandoned scene. This effect runs on the same commit as the autosave
   // teardown above; React runs effect cleanups before effect bodies, and the
@@ -225,7 +244,46 @@ export function SceneSession({ file, onMessage, closed = false }: SceneSessionPr
   // Offer the last session, or load the bundled startup scene. A stored
   // "Discard forever" flag skips the offer (the record is left alone) and goes
   // straight to the startup scene, so opting out behaves like a fresh install.
-  const { loadStartupScene } = file;
+  const { loadStartupScene, openSharedFile } = file;
+
+  /**
+   * A file shared into the app (`?shared=<id>`): open it once the startup
+   * decision is made. The restore prompt is skipped for it (a restorable
+   * session is restored first, silently), so the shared file is never hidden
+   * behind the prompt and the usual unsaved-changes question guards any
+   * unsaved edits the restored session carries.
+   */
+  async function openShared(request: SharedRequest, hasRecord: boolean) {
+    if (request.kind === 'error') {
+      pushToast({
+        tone: 'error',
+        message: 'Cannot open the shared file',
+        detail: sharedErrorText(request.reason),
+      });
+      return;
+    }
+    // No session to continue: begin from the startup scene, so a shared file
+    // that fails to open leaves a usable scene behind.
+    if (!hasRecord) await loadStartupScene();
+    try {
+      const opened = await readSharedFile(request.id);
+      if (!opened) {
+        pushToast({
+          tone: 'error',
+          message: 'Cannot open the shared file',
+          detail: 'It is no longer available. Share it again.',
+        });
+        return;
+      }
+      await openSharedFile(opened);
+    } catch (error) {
+      pushToast({
+        tone: 'error',
+        message: 'Cannot open the shared file',
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
   useEffect(() => {
     if (testMode) return;
     let cancelled = false;
@@ -234,7 +292,24 @@ export function SceneSession({ file, onMessage, closed = false }: SceneSessionPr
       const promptDisabled = await loadRestorePromptDisabled();
       if (cancelled) return;
       if (promptDisabled) setRestorePromptOff(true);
+      const shared = takeSharedRequest();
+      if (shared) {
+        if (record && shouldOfferRestore(record, promptDisabled)) {
+          restoreRecord(record, 'Restored your last session before opening the shared file.');
+        }
+        markSessionReady();
+        await openShared(shared, record !== null);
+        return;
+      }
       if (record && shouldOfferRestore(record, promptDisabled)) {
+        // The browser discarded or killed the previous page (Android under
+        // memory pressure): the user did not leave, so do not ask. Restore
+        // the autosave and say so.
+        if (recoveredFromAbnormalExit()) {
+          restoreRecord(record, 'Restored your session after the browser reclaimed this page.');
+          markSessionReady();
+          return;
+        }
         setRestorable({ savedAt: record.savedAt, fileName: record.fileName });
         return;
       }
@@ -248,8 +323,21 @@ export function SceneSession({ file, onMessage, closed = false }: SceneSessionPr
     return () => {
       cancelled = true;
     };
-    // The startup decision is made once per page.
+    // The startup decision is made once per page; `restoreRecord` only reads the store.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [testMode, loadStartupScene]);
+
+  // Installed file handlers (desktop Chrome): launched files open like shared
+  // ones, once the startup decision is made.
+  useEffect(() => {
+    if (testMode || closed || !sessionReady) return;
+    installLaunchQueue((opened) => void openSharedFile(opened));
+  }, [testMode, closed, sessionReady, openSharedFile]);
+
+  // Exports a killed page left in OPFS are removed.
+  useEffect(() => {
+    if (!testMode) void sweepStaleOpfsExports();
+  }, [testMode]);
 
   useEffect(() => {
     if (file.message) onMessage(file.message);
@@ -259,18 +347,27 @@ export function SceneSession({ file, onMessage, closed = false }: SceneSessionPr
     if (file.error) onMessage(file.error);
   }, [file.error, onMessage]);
 
-  const restore = async () => {
-    const record = await loadAutosave({ onUnreadable: reportUnreadable });
-    setRestorable(null);
-    markSessionReady();
-    if (!record) return;
+  /** Put an autosave record into the store; `toast` replaces the status line. */
+  function restoreRecord(record: AutosaveRecord, toast?: string) {
     store.getState().replaceDocument(record.document, record.fileName);
     // `replaceDocument` marks the restored revision saved. An autosave with
     // unsaved edits keeps its dirty flag; a clean one (an opened or saved file
     // that was never edited) restores clean, so Open/New/Exit do not ask about
     // changes that do not exist. Records from before the flag restore dirty.
     if (record.dirty !== false) store.setState({ savedRevision: -1 });
-    onMessage(`Restored the session autosaved at ${new Date(record.savedAt).toLocaleTimeString()}`);
+    const message = `Restored the session autosaved at ${new Date(record.savedAt).toLocaleTimeString()}`;
+    if (toast) {
+      pushToast({ tone: 'info', message: toast, detail: message });
+    }
+    onMessage(message);
+  }
+
+  const restore = async () => {
+    const record = await loadAutosave({ onUnreadable: reportUnreadable });
+    setRestorable(null);
+    markSessionReady();
+    if (!record) return;
+    restoreRecord(record);
   };
 
   /**

@@ -7,7 +7,8 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 
 import { describe, expect, it } from 'vitest';
 
-import { MemoryBlobStore, sha256Hex } from '@/io/blobStore';
+import { MemoryBlobStore } from '@/io/blobStore';
+import { sha256Hex } from '@/io/sha256';
 import {
   createDefaultDocument,
   EXTENSION_LIST_FIELDS,
@@ -202,7 +203,7 @@ describe('.vscape from an imported scene', () => {
     const source = restored.terrain.source;
     if (source.kind === 'imported') {
       const data = await restoredBlobs.get(source.blobId);
-      expect(await sha256Hex(data!)).toBe(source.blobId);
+      expect(sha256Hex(data!)).toBe(source.blobId);
     }
   });
 });

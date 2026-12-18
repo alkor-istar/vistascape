@@ -35,7 +35,14 @@ import {
   type Mat4,
   type Vec3,
 } from './camera';
-import { GpuDevice } from './gpu/device';
+import { GpuDevice, type ContextLossInfo, type QualityTier } from './gpu/device';
+import {
+  anisotropyLimit,
+  finalTileLimit,
+  previewDetailBudget,
+  textureArrayMaxEdge,
+  treeInstanceCap,
+} from './gpu/tier';
 import { ProgramCache, type Program } from './gpu/program';
 import { SlotFrame } from './slotFrame';
 import { createRenderTarget, Texture2D, type RenderTarget } from './gpu/resources';
@@ -204,7 +211,6 @@ import {
   type DetailMeshKeyInputs,
 } from './detailMesh';
 import {
-  DEFAULT_PREVIEW_DETAIL_TRIANGLE_BUDGET,
   PREVIEW_DETAIL_BATCH_CELLS,
   PREVIEW_DETAIL_BATCH_TRIANGLES,
   PreviewDetailBuilder,
@@ -287,6 +293,7 @@ import {
   isBetterWaterPlane,
   mirrorCamera,
   mirrorViewProjection,
+  reflectionScaleForTier,
   reflectionTargetSize,
   reflectionUvScale,
   reflectionUvTransform,
@@ -1062,6 +1069,16 @@ interface SavedGlState {
   clearColour: Float32Array | number[] | null;
 }
 
+/** Lifecycle notifications for the renderer's owner (toasts, redraw requests). */
+export interface RendererHooks {
+  /** The context was lost; `info` says how often and whether the tier stepped down. */
+  onLost?: (info: ContextLossInfo) => void;
+  /** The context was restored and the renderer rebuilt its resources. */
+  onRestored?: () => void;
+  /** The quality tier changed while the context lives. */
+  onTierChanged?: (tier: QualityTier, previous: QualityTier) => void;
+}
+
 export class Renderer {
   readonly device: GpuDevice;
   private readonly gl: WebGL2RenderingContext;
@@ -1238,6 +1255,9 @@ export class Renderer {
   /** A build the driver rejected; never retried for the same key. */
   private previewDetailFailedKey = '';
 
+  /** The tier whose knobs the GPU resources were last configured for. */
+  private appliedTier: QualityTier | null = null;
+
   private constructor(device: GpuDevice) {
     this.device = device;
     this.gl = device.gl;
@@ -1246,6 +1266,29 @@ export class Renderer {
     // the restore instead of throwing.
     if (this.gl.isContextLost()) this.suspended = true;
     else this.gpu = createResources(this.gl);
+    this.syncTier();
+  }
+
+  /**
+   * Configure the tier-dependent resources (texture array cap, anisotropy,
+   * the preview detail mesh) for the device's current tier. Cheap when the
+   * tier is unchanged; the preview calls it every frame, so a tier change
+   * (Settings override, warm-up, context-loss step-down) lands between draws,
+   * never in the middle of a tiled final render.
+   */
+  syncTier(): void {
+    const gpu = this.gpu;
+    const tier = this.device.qualityTier;
+    if (!gpu || tier === this.appliedTier || this.finalRenderDepth > 0) return;
+    this.appliedTier = tier;
+    gpu.textures.setLimits(textureArrayMaxEdge(tier), anisotropyLimit(tier));
+    // The preview's detail budget follows the tier: drop the mesh built for
+    // the old one so the next idle build uses the new budget.
+    this.cancelPreviewDetail();
+    this.previewDetailKey = '';
+    this.previewDetailInputs = null;
+    this.previewDetailReadyKey = '';
+    this.previewDetailFailedKey = '';
   }
 
   /** Context lost: every GL object is dead, drop them and stop drawing. */
@@ -1259,9 +1302,11 @@ export class Renderer {
   private handleRestored(): void {
     if (this.disposed) return;
     this.resetSceneState();
+    this.appliedTier = null;
     try {
       this.gpu = createResources(this.gl);
       this.suspended = false;
+      this.syncTier();
     } catch {
       // Lost again mid-rebuild: stay suspended until the next restore.
       this.gpu = null;
@@ -1308,11 +1353,18 @@ export class Renderer {
   }
 
   /** Create the renderer on a canvas, or null when WebGL2 is unavailable. */
-  static create(canvas: HTMLCanvasElement): Renderer | null {
+  static create(canvas: HTMLCanvasElement, hooks: RendererHooks = {}): Renderer | null {
     let renderer: Renderer | null = null;
     const device = GpuDevice.create(canvas, {
-      onLost: () => renderer?.handleLost(),
-      onRestored: () => renderer?.handleRestored(),
+      onLost: (info) => {
+        renderer?.handleLost();
+        hooks.onLost?.(info);
+      },
+      onRestored: () => {
+        renderer?.handleRestored();
+        hooks.onRestored?.();
+      },
+      onTierChanged: (tier, previous) => hooks.onTierChanged?.(tier, previous),
     });
     if (!device) return null;
     renderer = new Renderer(device);
@@ -2348,7 +2400,9 @@ export class Renderer {
     // short enough to poll for cancel between them. `options.tileSize` and
     // `this.tileLimit` still override the default exactly.
     const requestedLimit =
-      options.tileSize ?? this.tileLimit ?? Math.min(deviceLimit, DEFAULT_FINAL_TILE_LIMIT);
+      options.tileSize ??
+      this.tileLimit ??
+      Math.min(deviceLimit, finalTileLimit(this.device.qualityTier));
     const limit = Math.max(1, Math.min(deviceLimit, requestedLimit));
     return {
       width: outWidth,
@@ -4196,7 +4250,7 @@ export class Renderer {
       if (plan) return plan;
       // A refused array or a failed fit falls back to the single map.
     }
-    const size = shadowMapSize(request.target);
+    const size = shadowMapSize(request.target, this.device.qualityTier);
     const shadow = request.target === 'final' ? gpu.shadowFinal : gpu.shadow;
     if (!shadow.ensure(size)) return null;
     const camera = scene.document.settings.camera_position as Vec3;
@@ -4626,7 +4680,9 @@ export class Renderer {
       oceanBandSlack(oceanTile?.maxHeight ?? 0);
     const drawWidth = tile ? tile.width : width;
     const drawHeight = tile ? tile.height : height;
-    const size = reflectionTargetSize(drawWidth, drawHeight);
+    // Half of the frame on mid/high (unchanged); the low tier halves it again.
+    const scale = reflectionScaleForTier(this.appliedTier ?? this.device.qualityTier);
+    const size = reflectionTargetSize(drawWidth, drawHeight, scale);
     const target = gpu.waterReflection;
     if (!target.ensure(size.width, size.height, this.frameHdr)) return null;
     const mirroredProj = mirrorViewProjection(scene.viewProj, planeZ);
@@ -4636,7 +4692,7 @@ export class Renderer {
     const frameViewport: ViewportRect = tile
       ? { x: 0, y: 0, width: tile.width, height: tile.height }
       : integerFrame(width, height).viewport;
-    const viewport = reflectionViewport(frameViewport);
+    const viewport = reflectionViewport(frameViewport, scale);
     return {
       target,
       viewProj,
@@ -4645,7 +4701,7 @@ export class Renderer {
       realCamera: camera,
       planeZ,
       band,
-      uvScale: reflectionUvScale(target.width, target.height),
+      uvScale: reflectionUvScale(target.width, target.height, scale),
       uvTransform: reflectionUvTransform(frameViewport, viewport, target.width, target.height),
       viewport,
     };
@@ -4874,7 +4930,7 @@ export class Renderer {
         const inputs = this.detailInputs(this.grid, scene, maxdim, planes, {
           size: knobs.size,
           depthCap: knobs.depthCap,
-          maxTriangles: DEFAULT_PREVIEW_DETAIL_TRIANGLE_BUDGET,
+          maxTriangles: previewDetailBudget(this.device.qualityTier),
           smoothNoise,
           smoothShading,
           surface,
@@ -5434,6 +5490,7 @@ export class Renderer {
       sizes: draw.sizes,
       billboards: draw.billboards,
       preview: request.target === 'preview',
+      cap: treeInstanceCap(this.device.qualityTier),
       cellVisible: cells?.visible ?? null,
       cellCols: cells?.cols ?? 0,
       cellRows: cells?.rows ?? 0,

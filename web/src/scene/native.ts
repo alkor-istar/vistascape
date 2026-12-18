@@ -12,7 +12,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { z } from 'zod';
 
 import type { BlobStore } from '@/io/blobStore';
-import { sha256Hex } from '@/io/blobStore';
+import { sha256Hex } from '@/io/sha256';
 
 import {
   READABLE_SCENE_FORMATS,
@@ -301,7 +301,7 @@ export async function documentFromNative(
   for (const [name, data] of Object.entries(entries)) {
     if (!name.startsWith(NATIVE_BLOB_PREFIX)) continue;
     const id = name.slice(NATIVE_BLOB_PREFIX.length).replace(/\.bin$/, '');
-    const actual = await sha256Hex(data);
+    const actual = sha256Hex(data);
     if (actual !== id) {
       throw new Error(`blob ${name} does not match its SHA-256 (${actual})`);
     }

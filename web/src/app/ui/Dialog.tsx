@@ -1,11 +1,15 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { Button, Window, WindowContent, WindowHeader } from 'react95';
-import styled from 'styled-components';
+import { Window, WindowContent, WindowHeader } from 'react95';
+import styled, { css } from 'styled-components';
 
+import { useBackEntry } from '@/app/backStack';
+
+import { Button } from './Button';
+import { useLayoutModeContext } from './layoutModeContext';
 import { BASE_LAYER_Z, isTopLayer, popLayer, pushLayer } from './layers';
 import { stackCss } from './Stack';
 
-const Overlay = styled.div<{ $top: boolean }>`
+const Overlay = styled.div<{ $top: boolean; $sheet: boolean }>`
   position: fixed;
   inset: 0;
   z-index: ${BASE_LAYER_Z};
@@ -17,13 +21,30 @@ const Overlay = styled.div<{ $top: boolean }>`
   padding-bottom: 16px;
   padding-left: 16px;
   background: ${({ theme }) => theme.app.overlay};
+  ${({ $sheet }) =>
+    $sheet &&
+    css`
+      align-items: stretch;
+      padding: 0;
+    `}
 `;
 
-const Shell = styled(Window)`
+const Shell = styled(Window)<{ $sheet: boolean }>`
   ${stackCss}
   max-width: min(560px, 100%);
   max-height: 100%;
   min-width: 280px;
+  ${({ $sheet }) =>
+    $sheet &&
+    css`
+      /* Phone: a full-screen sheet, clear of the system bars. */
+      width: 100%;
+      max-width: none;
+      height: 100%;
+      min-width: 0;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    `}
 `;
 
 const Header = styled(WindowHeader)`
@@ -80,6 +101,10 @@ export function Dialog({
   className,
 }: DialogProps) {
   const titleId = useId();
+  const mode = useLayoutModeContext();
+  const sheet = mode === 'phone';
+  // Touch layouts: the Android Back button closes the dialog (plan §4.4).
+  useBackEntry(open && (mode === 'phone' || mode === 'tablet'), onClose);
   const shellRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
 
@@ -118,18 +143,20 @@ export function Dialog({
     <Overlay
       ref={overlayRef}
       data-testid="dialog-overlay"
-      $top={placement === 'top'}
+      $top={placement === 'top' && !sheet}
+      $sheet={sheet}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <Shell
         ref={shellRef}
+        $sheet={sheet}
         className={className}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        style={width === undefined ? undefined : { width }}
+        style={width === undefined || sheet ? undefined : { width }}
       >
         <Header active>
           <Title id={titleId}>{title}</Title>

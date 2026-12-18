@@ -114,3 +114,7 @@ AGENTS.md
 
 # Draft
 draft/
+# TWA digital asset links: generated per deployment (npm run twa:config), never committed
+web/public/.well-known/assetlinks.json
+
+.claude

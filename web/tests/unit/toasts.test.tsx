@@ -104,3 +104,27 @@ describe('Toaster', () => {
     expect(TOAST_DURATION_MS.error).toBeNull();
   });
 });
+
+describe('a toast with an action', () => {
+  it('runs the action, dismisses the toast and does not fade while sticky', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const onClick = vi.fn();
+    renderWithTheme(<Toaster />);
+    act(() => {
+      pushToast({
+        tone: 'info',
+        sticky: true,
+        message: 'New version',
+        action: { label: 'Reload', onClick },
+      });
+    });
+    act(() => {
+      vi.advanceTimersByTime(TOAST_DURATION_MS.info! * 2);
+    });
+    const button = screen.getByTestId('toast-action');
+    expect(button).toHaveTextContent('Reload');
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(button);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(useToastStore.getState().toasts).toHaveLength(0);
+  });
+});

@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 const PORT = Number(process.env.VISTASCAPE_TEST_PORT ?? 5173);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
+const LAUNCH_ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 
 /**
  * Browser smoke suite. It uses the app's own default scene and test bridge, so
@@ -28,10 +29,20 @@ export default defineConfig({
       use: {
         ...devices['Desktop Chrome'],
         viewport: { width: 1280, height: 900 },
-        launchOptions: {
-          args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-        },
+        launchOptions: { args: LAUNCH_ARGS },
       },
+      grepInvert: /@touch/,
+    },
+    // Touch projects only run specs tagged `@touch` (CDP multi-touch, layout).
+    {
+      name: 'mobile-phone',
+      use: { ...devices['Pixel 7'], launchOptions: { args: LAUNCH_ARGS } },
+      grep: /@touch/,
+    },
+    {
+      name: 'mobile-tablet',
+      use: { ...devices['Galaxy Tab S4 landscape'], launchOptions: { args: LAUNCH_ARGS } },
+      grep: /@touch/,
     },
   ],
   webServer: {

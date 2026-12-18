@@ -250,9 +250,9 @@ describe('NumberField', () => {
     const unit = screen.getByText('mm');
     expect(unit).toHaveAttribute('aria-hidden', 'true');
     const wrap = unit.parentElement?.parentElement as HTMLElement;
-    expect(wrap.style.getPropertyValue('--nf-unit-width')).toBe('22px'); // 2 × 8 + 6
+    expect(wrap.style.getPropertyValue('--nf-unit-width')).toBe('30px'); // 2 × 12 + 6
     const numberInput = screen.getByRole('spinbutton').parentElement?.parentElement as HTMLElement;
-    expect(numberInput.style.width).toBe('98px'); // 50 + 22 unit + 24 steppers + 2 gutter
+    expect(numberInput.style.width).toBe('106px'); // 50 + 30 unit + 24 steppers + 2 gutter
   });
 
   it('lets a field override the reserved unit width', () => {

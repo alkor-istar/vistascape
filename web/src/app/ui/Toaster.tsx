@@ -68,7 +68,7 @@ const Detail = styled.p`
 `;
 
 function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number) => void }) {
-  const duration = TOAST_DURATION_MS[toast.tone];
+  const duration = toast.sticky ? null : TOAST_DURATION_MS[toast.tone];
   useEffect(() => {
     if (duration === null) return;
     const timer = globalThis.setTimeout(() => onDismiss(toast.id), duration);
@@ -86,6 +86,19 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number)
       <Body>
         <Message>{toast.message}</Message>
         {toast.detail ? <Detail>{toast.detail}</Detail> : null}
+        {toast.action ? (
+          <Button
+            size="sm"
+            style={{ marginTop: 4 }}
+            data-testid="toast-action"
+            onClick={() => {
+              toast.action?.onClick();
+              onDismiss(toast.id);
+            }}
+          >
+            {toast.action.label}
+          </Button>
+        ) : null}
       </Body>
       <Button
         size="sm"

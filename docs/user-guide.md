@@ -54,9 +54,25 @@ not saved in a scene file or recorded in undo history.
   Tiles source; see [Imports](#imports). Switch it off to block all
   downloads, or type another Terrarium tile URL template (**Use AWS Terrain
   Tiles** restores the default).
+- **Layout** chooses the interface shape: **Auto** (detected from the pointer
+  and the window size), **Desktop**, **Tablet** or **Phone**. Tablet and phone
+  use larger touch controls. Pick one to try the touch layout with a mouse or
+  to force the desktop layout on a tablet.
+- **Graphics quality** (Auto, Low, Mid, High) sets how much the preview and
+  shadows spend. Auto picks from your device; Low saves memory and battery on
+  phones and tablets. The tier is shown next to the frame rate in the preview
+  overlay, which reads `idle` when nothing is being redrawn. A choice above
+  what the graphics context supports is lowered to it. The tier never changes
+  a saved scene. If the graphics context is lost twice within five minutes the
+  tier is lowered for the rest of the session.
 - **Enhanced** unlocks the Enhanced feature set (tone mapping, continuous LOD,
   shadows and more). The **Smooth shading** toggle at the top of the Shading
   screen's 3D surface detail group appears only while this is on.
+- **Offline and storage** has **Download all textures for offline** (about
+  12 MB; on by default in an installed app unless the browser asks to save
+  data) and shows how much browser storage is used. **Keep my data on this
+  device** asks the browser not to clear the autosave and textures when space
+  runs low.
 
 The legacy formats are read and written for interoperability. See
 [compatibility.md](compatibility.md) and the format specifications under
@@ -177,6 +193,11 @@ painting colour or water, planting trees and houses, and editing path nodes.
 The map's **M** button arms the Move tool: click a marker to select it, then
 drag it to a new spot.
 
+On touch screens one finger pans the map, or runs the armed tool (brush, path,
+placement, water) when one is armed. Two fingers always pinch to zoom about the
+point between them and drag to pan, even with a tool armed; a stroke that was
+in progress ends cleanly. A double-tap zooms in. A pen uses the tool directly.
+
 ## The 3D view
 
 The preview responds to the pointer directly. The tool strip in its corner
@@ -198,9 +219,12 @@ takes the click first):
 Each drag is one undo step. While the sun is dragged the preview light moves
 at once; in Classic mode the terrain shading is rebuilt on release (the view
 says "shading updates on release"). A sun marker shows where the sun is, with
-an arrow at the edge when it is off-screen or behind the camera. On touch
-screens one finger orbits, two fingers pinch to zoom and pan, and a long press
-focuses.
+an arrow at the edge when it is off-screen or behind the camera.
+
+On touch screens one finger runs the active tool's drag (orbit, sun, or look
+with the Fly tool), two fingers pinch to dolly and drag to pan, and a long
+press or a double-tap focuses the terrain under the finger. With a placement
+armed, a tap places.
 
 ### Saved views
 
@@ -764,30 +788,30 @@ formats.
   other screens (haze, brightness, contrast, sun direction, tree line, snow
   line) show a small ◆ button. It adds a key with the field's current value at
   the preview frame. The command palette has "Add key for ..." for every
-  animatable setting, and the timeline's *Add a track* menu lists them all. A
+  animatable setting, and the timeline's _Add a track_ menu lists them all. A
   colour track keys one slot's RGB colour or one of its attribute bytes.
 - **Edit keys.** Each track is a row with a diamond per key on a frame ruler.
   Drag a diamond to move it (one undo step per drag), click it to edit its
-  frame, value and ease (*Linear*, *Smooth*, or *Step* which holds the value
+  frame, value and ease (_Linear_, _Smooth_, or _Step_ which holds the value
   until the next key). RGB keys blend in OKLab/OKLCH, so a red-to-blue fade
   keeps its brightness. Values are clamped to the setting's range.
-- **Preview.** *Preview frame* (shared with the Path screen's frame cursor)
+- **Preview.** _Preview frame_ (shared with the Path screen's frame cursor)
   shows the animated look at that frame. The preview never edits the scene, so
   it does not touch the undo history.
 - **Cost.** Every track shows what it costs per frame. Colour slots and most
   settings (haze, exposure, sun size, waves, water clarity, bloom...) are
-  free. Sun direction and contrast (*shade map*), tree and snow lines (*colour
-  map*) and tree density and size (*tree map*) rebuild a kernel map for each
+  free. Sun direction and contrast (_shade map_), tree and snow lines (_colour
+  map_) and tree density and size (_tree map_) rebuild a kernel map for each
   frame. The Animation screen warns before an export that uses them and
   estimates the extra time (a planning figure from the grid size, not a
   measurement). Cloud coverage and the physical sky model are not animatable:
   their textures follow the committed scene.
 - **Frames.** Keys are stored as frame numbers. If the path gets shorter, keys
   past its end are greyed out and kept.
-- **Presets.** *Time-lapse* keys the sun azimuth and declination over one day
+- **Presets.** _Time-lapse_ keys the sun azimuth and declination over one day
   from the scene's date, UTC offset and location (the imported real-world
-  location when there is one); *Weather* ramps haze and brightness up and back;
-  *Seasons* moves the snow line and the foliage and under-tree colours through
+  location when there is one); _Weather_ ramps haze and brightness up and back;
+  _Seasons_ moves the snow line and the foliage and under-tree colours through
   a year. A preset is one undo step and replaces the keys of any track it
   touches.
 
@@ -806,6 +830,93 @@ later line is either a command or a frame line of six comma-separated numbers
 whitespace-separated arguments; paths cannot contain spaces. `Rem` and lines
 starting with `;` are comments. See [formats/scr.md](formats/scr.md) for the
 syntax and the command groups.
+
+## Touch layouts (tablet and phone)
+
+On a touch screen the app switches to a touch layout (see **Layout** in
+[Settings](#settings) to force one). Inputs and sliders are at least 48 px, buttons at least 24 px, and text is
+larger. The desktop layout is unchanged.
+
+**Top bar.** One full-width row: New, **Open ▾**, **Save ▾**, Undo, Redo,
+**Render** and Search. **Open ▾**, **Save ▾** and **Help ▾** open a bottom sheet
+with large rows instead of a drop-down; a row with a ▸ (Import, Export, Load
+Image, Save Image) expands when tapped. The **Render** button is in the bar in
+every touch layout (icon only, with its label on a tablet at least 900 px wide).
+A tablet at least 900 px wide also shows Panels ▾, swap, Settings, Help ▾ and
+fullscreen. A phone, and a narrower tablet, put Settings, Help, the panels,
+swap and fullscreen in the **⋯** sheet.
+Tap outside a sheet, swipe it down, or press Back to close it.
+
+**Screens.** The screens are the same as on a desktop: three tabs (**Terrain**,
+**Landscape**, **Render**), each a list of sections. Tap a section header to open
+or close it; only the first section of a tab starts open.
+
+**Phone.** See [Using VistaScape on a phone](#using-vistascape-on-a-phone).
+
+**Tablet.** In landscape the screens are in a panel on the right (drag its edge
+to resize it) and a tool rail on the left selects the Orbit, Fly and Sun
+tools, and releases an armed map tool. In portrait a tablet is laid out like a
+phone: the view above and the screens below.
+
+**Flying.** With the **Fly** tool a stick appears over the 3D view. Push it to
+move forward, back and sideways, hold ▲ or ▼ to rise or sink, and switch **»**
+on to go faster. A whole flight is one undo step.
+
+**Back button.** On Android, Back closes the topmost sheet, dialog, panel,
+Image window or armed map tool before it leaves the app.
+
+**Touch screens.** Every screen is usable with a finger or a pen:
+
+- **Topo map.** One finger pans, or runs the armed tool; two fingers always
+  zoom and pan. The map has a button bar with zoom, **Centre on camera** and
+  **Centre on target** (the C and T keys), **Move** and swap. With the Move
+  tool, drag a marker to move it, or hold a finger on it to select it and see
+  its position. Markers and path nodes have larger touch targets.
+- **Water.** The river, lake and sea-level tools show their instructions under
+  the buttons instead of in a hover tip.
+- **Placement.** The **Delete** button (with a bin icon) removes the selected
+  object or road cell; tap a tool again to disarm it (instead of Esc).
+- **Path.** Under the altitude display, the buttons ⏮ ◀◀ ◀ ▶ ▶▶ ⏭ step the
+  frame by one or ten, or jump to the ends. Dragging the display still
+  scrubs, and path nodes on the display and the map are easy to grab.
+- **Image window.** At 1:1 the five pan targets form a corner pad (the
+  Insert, Delete, Home, End and `/` keys). Pinch zooms; double-tap toggles
+  Fit and 1:1.
+- **Texture.** The bundled-image gallery has tiles of at least 48 px.
+- **Help.** The **?** next to a field has a 48 px touch target; a long press on
+  any control with a tip shows it.
+
+**No Shift key.** Items that need Shift on a desktop have their own entry:
+**Save Image ▸ Save Targa (RLE)…** and the **Gaussian antialiasing** switch on
+the Image screen. The **Panels ▾** menu (desktop toolbar and the ⋯ sheet) and
+the command palette open the Materials panel, the Looks panel and the Render
+queue.
+
+### Using VistaScape on a phone
+
+A phone shows the same screens as a desktop, stacked under the view so every
+panel, including the map brushes, Path, Objects and Texture, is available.
+
+- **Layout.** In portrait the view is in the top two fifths of the screen and
+  the screens are below it, split 2:3. Turn the phone sideways (landscape) and
+  the screens move to a panel beside the view. The split is fixed.
+- **View.** One finger looks around, two fingers pinch to move and pan, and the
+  stick flies (▲ and ▼ rise and sink, **»** goes faster). The view and the topo
+  map share one area: the swap button (⇄, in the corner of either one, and in
+  the **⋯** sheet) switches between them. Swap to the map to use a map tool.
+- **Screens.** Pick **Terrain**, **Landscape** or **Render**, then open a
+  section. **Creation**, **Water**, **Light**, **Sky**,
+  **Camera**, **Image** and **Animation** are all there in full.
+- **Render.** The **Render** button in the top bar starts a final render (it is
+  greyed while one runs). The result opens full screen with the title
+  "Render 1280×720". Pinch to zoom and drag to pan. **Share** sends the picture
+  to another app, **Save** saves a PNG, and **Fit ⇄ 1:1** toggles the scale.
+  Back (the arrow, or the system Back button) returns to the view.
+- **Grid size.** A phone offers only the landscape sizes it can handle (Huge
+  1026² on a low-end device, Mega 2050² on a mid-range one). Opening a larger
+  scene shows a message with **Downsample**, which halves the grid until it
+  fits (one undo step per halving). Dismiss the message to keep the full-size
+  landscape.
 
 ## Command palette
 
@@ -874,6 +985,44 @@ the next visit. The restore prompt can be turned off and re-enabled. Unsaved
 changes are also guarded when closing or navigating away. Autosave is a
 convenience, not a substitute for **Save Landscape…**: only the `.vscape`
 archive is a durable, portable copy of the scene.
+
+## Installing and working offline
+
+The built app is a progressive web app. Use the browser's **Install** or **Add
+to Home screen** command to run it like a native app. After the first online
+visit the app starts without a network: the program, the kernel and the
+startup scene are stored on the device, and other bundled textures are kept
+once used (or all at once with the offline setting in
+[Settings](#settings)). When a new version is available a notice with a
+**Reload** button appears; the current session is saved first, and the update
+waits while a render or animation export is running.
+
+### Sharing and saving on Android
+
+- **Open from another app.** With the app installed, choose VistaScape in the
+  share sheet of a file manager or mail app. Scenes (`.vscape`, `.V4S`, `.SCM`,
+  `.DEM`) open as landscapes, `.SCR` runs as a script, and PNG or GeoTIFF files
+  are imported as heightmaps (you see the import summary first). If the open
+  scene has unsaved changes you are asked first, and the restore-last-session
+  prompt never covers the shared file. Photos and other image types are not
+  opened.
+- **Open Landscape picker.** On a phone or tablet the file picker does not
+  filter by extension (Android greys out unknown ones); a file of the wrong
+  type is refused with a message after you pick it.
+- **Saving** downloads the file to the Downloads folder, as in a desktop
+  browser.
+- **Share.** Where Android allows sharing files, the Image window has a
+  **Share** button and the "Rendered…" notification has a **Share** action. Both
+  need a tap, because the share sheet only opens from one.
+- **Animation exports and script frame output** (`-o`) are written to the
+  browser's private storage on disk while they run, so long videos do not fill
+  memory. When the run ends a notification offers **Share** (or **Save** where
+  sharing is unavailable). The file is deleted from private storage after you
+  share it. Keep the screen on and the app in the foreground during an export.
+- **Video formats.** MP4 (H.264) is the default on phones and tablets: it is
+  encoded in hardware. WebM (VP9) is often slow there. The app checks that the
+  device can encode the chosen size and frame rate before it starts; large sizes
+  (4K) may be refused, in which case lower the image size.
 
 ## Troubleshooting
 

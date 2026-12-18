@@ -10,6 +10,14 @@
  * at once.
  */
 
+import { deviceTier } from './tier';
+import {
+  readDeviceTierInputs,
+  recordContextLoss,
+  setActiveTier,
+  subscribeTierInputs,
+} from './tierRuntime';
+
 /** What the renderer needs from the context, checked once at creation. */
 export interface GpuCapabilities {
   /** `MAX_TEXTURE_SIZE` — the height-texture tile limit. */
@@ -97,11 +105,24 @@ export function tierValue<T>(tier: QualityTier, values: PerTier<T>): T {
   return values[tier];
 }
 
+/** What a context loss tells its owner (session bookkeeping, see `lossTracker.ts`). */
+export interface ContextLossInfo {
+  /** Losses this session, this one included. */
+  count: number;
+  /** True when this loss stepped the quality tier down. */
+  steppedDown: boolean;
+}
+
 export interface GpuDeviceOptions {
   /** Called when the context is lost (the owner should stop drawing). */
-  onLost?: () => void;
+  onLost?: (info: ContextLossInfo) => void;
   /** Called after the context is restored (the owner must re-upload). */
   onRestored?: () => void;
+  /**
+   * Called when the quality tier changed while the context lives (the Settings
+   * override, the warm-up measurement). A restore re-reads the tier itself.
+   */
+  onTierChanged?: (tier: QualityTier, previous: QualityTier) => void;
 }
 
 /**
@@ -113,13 +134,18 @@ export class GpuDevice {
   readonly canvas: HTMLCanvasElement;
   /** Re-read after a restore (a lost context reports nulls for every limit). */
   capabilities: GpuCapabilities;
-  /** The quality tier the capabilities allow ({@link qualityTierOf}); re-derived on restore. */
+  /**
+   * The quality tier in force: the capability tier ({@link qualityTierOf})
+   * refined by the device ({@link deviceTier}). Re-derived on restore and when
+   * the Settings override, the warm-up or the session step-down change.
+   */
   qualityTier: QualityTier;
   lost = false;
 
   private readonly options: GpuDeviceOptions;
   private readonly handleLost: (event: Event) => void;
   private readonly handleRestored: () => void;
+  private readonly unsubscribeTier: () => void;
 
   private constructor(
     canvas: HTMLCanvasElement,
@@ -130,19 +156,21 @@ export class GpuDevice {
     this.gl = gl;
     this.options = options;
     this.capabilities = readCapabilities(gl);
-    this.qualityTier = qualityTierOf(this.capabilities);
+    this.qualityTier = this.deriveTier();
+    this.unsubscribeTier = subscribeTierInputs(() => this.refreshTier());
 
     // `preventDefault` is what makes the browser fire `webglcontextrestored`.
     this.handleLost = (event) => {
       event.preventDefault();
       this.lost = true;
-      this.options.onLost?.();
+      const { count, steppedDown } = recordContextLoss(Date.now());
+      this.options.onLost?.({ count, steppedDown });
     };
     this.lost = gl.isContextLost();
     this.handleRestored = () => {
       this.lost = false;
       this.capabilities = readCapabilities(gl);
-      this.qualityTier = qualityTierOf(this.capabilities);
+      this.qualityTier = this.deriveTier();
       this.options.onRestored?.();
     };
     canvas.addEventListener('webglcontextlost', this.handleLost);
@@ -165,6 +193,28 @@ export class GpuDevice {
     return new GpuDevice(canvas, gl, options);
   }
 
+  private deriveTier(): QualityTier {
+    const tier = deviceTier(
+      qualityTierOf(this.capabilities),
+      readDeviceTierInputs(this.capabilities.renderer),
+    );
+    setActiveTier(tier);
+    return tier;
+  }
+
+  /**
+   * Re-derive the tier from the current inputs; tells the owner when it
+   * changed. A lost context has no capabilities to read, so the restore does it.
+   */
+  refreshTier(): void {
+    if (this.lost) return;
+    const previous = this.qualityTier;
+    const next = this.deriveTier();
+    if (next === previous) return;
+    this.qualityTier = next;
+    this.options.onTierChanged?.(next, previous);
+  }
+
   /** Resize the drawing buffer (no-op when unchanged). */
   resize(width: number, height: number): boolean {
     const w = Math.max(1, Math.round(width));
@@ -176,6 +226,7 @@ export class GpuDevice {
   }
 
   dispose(): void {
+    this.unsubscribeTier();
     this.canvas.removeEventListener('webglcontextlost', this.handleLost);
     this.canvas.removeEventListener('webglcontextrestored', this.handleRestored);
     // Deliberately *not* calling `WEBGL_lose_context.loseContext()`: React's

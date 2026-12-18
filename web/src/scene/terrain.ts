@@ -10,6 +10,8 @@
  * map and the tools all read the same landscape.
  */
 
+import { sha256Hex } from '@/io/sha256';
+
 import { DepositionCache, depositionSourceIndex, type DepositionMap } from './deposition';
 
 /** Grid tiers: working samples per side (docs/architecture.md rule 1). */
@@ -667,24 +669,14 @@ export function terrainStateKey(
   return edits.some(editUsesSeed) ? `${base}#seed:${seed}` : base;
 }
 
-function hex(buffer: ArrayBuffer): string {
-  return Array.from(new Uint8Array(buffer))
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-async function sha256(text: string): Promise<string> {
-  const bytes = new TextEncoder().encode(text);
-  return hex(await crypto.subtle.digest('SHA-256', bytes));
-}
-
 /** Cache key for a state: sha256 of its canonical text. */
 export function terrainStateHash(
   source: TerrainSource,
   edits: readonly TerrainEntry[],
   seed = 0,
 ): Promise<string> {
-  return sha256(terrainStateKey(source, edits, seed));
+  const key = new TextEncoder().encode(terrainStateKey(source, edits, seed));
+  return Promise.resolve(sha256Hex(key));
 }
 
 /**
@@ -711,9 +703,9 @@ export function exportCells(grid: TerrainGrid): Int16Array {
  * the render fixtures (`sha256`). Every target browser is
  * little-endian, so the raw `Int16Array` bytes are the file's bytes.
  */
-export async function hashGrid(grid: TerrainGrid): Promise<string> {
+export function hashGrid(grid: TerrainGrid): Promise<string> {
   const cells = exportCells(grid);
-  return hex(await crypto.subtle.digest('SHA-256', cells.buffer as ArrayBuffer));
+  return Promise.resolve(sha256Hex(new Uint8Array(cells.buffer)));
 }
 
 /** The grid's elevation range over the exported cells. */

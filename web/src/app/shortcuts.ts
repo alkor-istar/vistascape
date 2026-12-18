@@ -59,6 +59,18 @@ export interface ShortcutContext {
   sessionClosed?: boolean;
 }
 
+/** Where a shortcut's touch replacement lives (plan §4.5). */
+export type TouchSurface = 'top' | 'viewport' | 'topo' | 'image' | 'path';
+
+/**
+ * The touch replacement of a keyboard shortcut: a `lucide-react` icon name and
+ * the surface that hosts the control. Help ▸ Keyboard Shortcuts ignores it.
+ */
+export interface TouchShortcut {
+  icon: string;
+  surface: TouchSurface;
+}
+
 export interface ShortcutDefinition {
   /** Stable id: the shortcuts dialog's row key and the test handle. */
   id: string;
@@ -83,6 +95,8 @@ export interface ShortcutDefinition {
   local?: boolean;
   /** Fire while the key repeats (default: first press only). */
   repeat?: boolean;
+  /** The touch control that stands in for this shortcut, if there is one. */
+  touch?: TouchShortcut;
   /** Extra condition; a returning false leaves the key to the browser. */
   enabled?: (context: ShortcutContext) => boolean;
 }
@@ -91,6 +105,7 @@ export interface ShortcutDefinition {
 export const GLOBAL_SHORTCUTS: readonly ShortcutDefinition[] = [
   {
     id: 'stop',
+    touch: { icon: 'Square', surface: 'top' },
     combos: ['Escape'],
     label: 'Stop the running landscape generation or final render',
     scope: 'global',
@@ -99,6 +114,7 @@ export const GLOBAL_SHORTCUTS: readonly ShortcutDefinition[] = [
   },
   {
     id: 'undo',
+    touch: { icon: 'Undo2', surface: 'top' },
     combos: ['Ctrl+Z'],
     macCombos: ['Cmd+Z'],
     label: 'Undo the last scene edit',
@@ -111,6 +127,7 @@ export const GLOBAL_SHORTCUTS: readonly ShortcutDefinition[] = [
   },
   {
     id: 'redo',
+    touch: { icon: 'Redo2', surface: 'top' },
     combos: ['Ctrl+Shift+Z', 'Ctrl+Y'],
     macCombos: ['Cmd+Shift+Z', 'Cmd+Y'],
     label: 'Redo the last undone edit',
@@ -123,6 +140,7 @@ export const GLOBAL_SHORTCUTS: readonly ShortcutDefinition[] = [
   },
   {
     id: 'palette',
+    touch: { icon: 'Search', surface: 'top' },
     combos: ['Ctrl+K', 'Ctrl+Shift+P'],
     macCombos: ['Cmd+K', 'Cmd+Shift+P'],
     label: 'Open the command palette (search settings, commands and screens)',
@@ -162,6 +180,7 @@ export const GLOBAL_SHORTCUTS: readonly ShortcutDefinition[] = [
 export const LOCAL_SHORTCUTS: readonly ShortcutDefinition[] = [
   {
     id: 'viewport-fly',
+    touch: { icon: 'Gamepad2', surface: 'viewport' },
     combos: ['W', 'A', 'S', 'D', 'Q', 'E'],
     label: 'Fly the camera (hold Shift to go faster)',
     scope: 'viewport',
@@ -272,6 +291,7 @@ export const LOCAL_SHORTCUTS: readonly ShortcutDefinition[] = [
   },
   {
     id: 'topo-centre-camera',
+    touch: { icon: 'Locate', surface: 'topo' },
     combos: ['C'],
     label: 'Centre the topographic map on the camera (C)',
     scope: 'topo',
@@ -279,6 +299,7 @@ export const LOCAL_SHORTCUTS: readonly ShortcutDefinition[] = [
   },
   {
     id: 'topo-centre-target',
+    touch: { icon: 'Crosshair', surface: 'topo' },
     combos: ['T'],
     label: 'Centre the topographic map on the target (T)',
     scope: 'topo',
@@ -286,6 +307,7 @@ export const LOCAL_SHORTCUTS: readonly ShortcutDefinition[] = [
   },
   {
     id: 'path-profile-scrub',
+    touch: { icon: 'ChevronsLeftRight', surface: 'path' },
     combos: ['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'],
     label:
       'Scrub the path altitude strip: arrows step one frame, PageUp/PageDown ten, Home/End the ends',
@@ -302,6 +324,7 @@ export const LOCAL_SHORTCUTS: readonly ShortcutDefinition[] = [
   },
   {
     id: 'placement-delete',
+    touch: { icon: 'Trash2', surface: 'topo' },
     combos: ['Delete', 'Backspace'],
     label: 'Delete the selected object or road cell',
     scope: 'placement',
@@ -316,6 +339,7 @@ export const LOCAL_SHORTCUTS: readonly ShortcutDefinition[] = [
   },
   {
     id: 'image-scale',
+    touch: { icon: 'Maximize', surface: 'image' },
     combos: ['*'],
     label: 'Toggle the Image window between fit and 1:1 (Keypad *)',
     scope: 'image',
@@ -323,6 +347,7 @@ export const LOCAL_SHORTCUTS: readonly ShortcutDefinition[] = [
   },
   {
     id: 'image-pan',
+    touch: { icon: 'Move', surface: 'image' },
     combos: ['Insert', 'Delete', 'Home', 'End', '/'],
     label: 'Pan the 1:1 image to a corner or the centre — Insert, Delete, Home, End, Keypad /',
     scope: 'image',

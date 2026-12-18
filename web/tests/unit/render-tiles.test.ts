@@ -868,12 +868,16 @@ describe('antialiasing and pixel dither (decision 9)', () => {
 
   it('renders the final image at 2× when antialiasing is on and 1× when it is off', () => {
     const antialiased = rendererFor({ antialiasing: 1 });
+    // The fake context is the low tier, whose default tile limit is 512; this
+    // test is about the 2× frame, so pin the classic 800 px limit.
+    antialiased.renderer.tileLimit = 800;
     const image = antialiased.renderer.renderImage(300, 200);
     expect([image!.width, image!.height]).toEqual([300, 200]);
     expect(lastViewport(antialiased.fake)).toEqual([0, -100, 600, 600]);
 
     // wet-aa-off: antialiasing 0 keeps the old 1× frame (and its sharp look).
     const sharp = rendererFor({ antialiasing: 0 });
+    sharp.renderer.tileLimit = 800;
     sharp.renderer.renderImage(300, 200);
     expect(lastViewport(sharp.fake)).toEqual([0, -50, 300, 300]);
 

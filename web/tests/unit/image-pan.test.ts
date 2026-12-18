@@ -47,3 +47,23 @@ describe('image pan maths', () => {
     ).toEqual(BOX);
   });
 });
+
+describe('pinch zoom', () => {
+  it('clamps between fit and the maximum and snaps back to fit', async () => {
+    const { MAX_IMAGE_ZOOM, pinchImageZoom, toggleImageZoom, scrollForZoom } =
+      await import('@/app/imagePan');
+    expect(pinchImageZoom(0.5, 2, 0.5)).toBe(1);
+    expect(pinchImageZoom(1, 100, 0.5)).toBe(MAX_IMAGE_ZOOM);
+    expect(pinchImageZoom(1, 0.1, 0.5)).toBeNull();
+    expect(pinchImageZoom(0.5, 0.9, 0.5)).toBeNull();
+    expect(pinchImageZoom(1, 1, 0.5)).toBe(1);
+    expect(toggleImageZoom(null)).toBe(1);
+    expect(toggleImageZoom(1)).toBeNull();
+    expect(toggleImageZoom(2.5)).toBeNull();
+    // The image point under the anchor stays under it.
+    const left = scrollForZoom(100, 50, 0, 1, 2);
+    expect((left + 50) / 2).toBeCloseTo((100 + 50) / 1);
+    // A centred fit image is offset inside the frame.
+    expect((scrollForZoom(0, 80, 30, 0.5, 1) + 80) / 1).toBeCloseTo((80 - 30) / 0.5);
+  });
+});

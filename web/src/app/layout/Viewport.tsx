@@ -31,6 +31,29 @@ import {
   type PreviewStats,
 } from '@/render';
 import { ViewportTools } from '@/app/layout/ViewportTools';
+import { createGestureRecognizer, pinchNotches } from '@/app/gestures';
+import { TouchStick } from '@/app/layout/TouchStick';
+import {
+  beginLookStick,
+  beginStick,
+  endLookStick,
+  endStick,
+  getLookStick,
+  getStick,
+  subscribeLookStick,
+  subscribeStick,
+  updateLookStick,
+  updateStick,
+} from '@/app/layout/touchStick';
+import { clampToRadius, JOYSTICK_BASE_PX, stickAxes } from '@/app/ui';
+import {
+  combineAxes,
+  getTouchFlight,
+  resetTouchFlight,
+  setTouchAxes,
+  subscribeTouchFlight,
+  touchFlightActive,
+} from '@/app/layout/touchFlight';
 import { placementArmed, resolveGesture } from '@/app/layout/viewportGestures';
 import { applyTargetPosition, headingPitchFrom, sunFromRay, viewDistance } from '@/scene/derived';
 import { recallView, VIEW_RECALL_SLOTS } from '@/scene/views';
@@ -482,15 +505,10 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
     light?: { azimuth: number; declination: number };
   } | null>(null);
   const sunKeyRef = useRef(false);
-  /** Active touch pointers, for the two-finger pinch/pan. */
-  const touchesRef = useRef(new Map<number, { x: number; y: number }>());
-  const pinchRef = useRef<{ distance: number; x: number; y: number } | null>(null);
-  const longPressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
-
-  const clearLongPress = useCallback(() => {
-    if (longPressRef.current) globalThis.clearTimeout(longPressRef.current.timer);
-    longPressRef.current = null;
-  }, []);
+  /** The pointer driving the second (look) stick in the Fly tool, if any. */
+  const lookPointerRef = useRef<number | null>(null);
+  /** Time of the last touch double-tap: the browser's synthetic dblclick is ignored after it. */
+  const touchDoubleTapAtRef = useRef(0);
 
   const focusAt = useCallback((canvas: HTMLCanvasElement, x: number, y: number, close: boolean) => {
     const point = pickAtClient(canvas, x, y);
@@ -498,6 +516,171 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
     const settings = useSceneStore.getState().document.settings;
     animateFocus(focusPatch(settings, point, close));
   }, []);
+
+  /** Armed placement: move the target along the ray at the stored distance. */
+  const placeAt = useCallback((canvas: HTMLCanvasElement, x: number, y: number) => {
+    // camera.md "Place camera / Place target".
+    const settings = useSceneStore.getState().document.settings;
+    const ray = rayAtClient(canvas, x, y);
+    const distance = viewDistance(settings.camera_position, settings.target_position);
+    const target: [number, number, number] = [
+      Math.round((settings.camera_position[0] + ray.direction[0] * distance) * 100) / 100,
+      Math.round((settings.camera_position[1] + ray.direction[1] * distance) * 100) / 100,
+      Math.round((settings.camera_position[2] + ray.direction[2] * distance) * 100) / 100,
+    ];
+    useSceneStore.getState().update((draft) => {
+      Object.assign(draft.settings, applyTargetPosition(draft.settings, target));
+    });
+  }, []);
+
+  /** Move the open drag to a client position (mouse, pen and one-finger touch). */
+  const moveDrag = useCallback((canvas: HTMLCanvasElement, clientX: number, clientY: number) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const dx = clientX - drag.x;
+    const dy = clientY - drag.y;
+    if (drag.mode !== 'sun' && dx === 0 && dy === 0) return;
+    drag.x = clientX;
+    drag.y = clientY;
+    drag.moved = true;
+    if (drag.mode === 'look') {
+      commitNavigation((settings) => lookPatch(settings, dx, dy), 'viewport-look');
+    } else if (drag.mode === 'orbit') {
+      commitNavigation((settings) => orbitPatch(settings, dx, dy), 'viewport-orbit');
+    } else if (drag.mode === 'pan') {
+      const size = canvasPoint(canvas, clientX, clientY);
+      commitNavigation(
+        (settings) => panPatch(settings, dx, dy, size.cssWidth, size.cssHeight),
+        'viewport-pan',
+      );
+    } else {
+      const ray = rayAtClient(canvas, clientX, clientY);
+      const current = useSceneStore.getState().document.settings;
+      const sun = sunFromRay(ray.direction, current.sun_azimuth);
+      const light = {
+        azimuth: Math.round(sun.azimuth * 10) / 10,
+        declination: Math.round(sun.declination * 10) / 10,
+      };
+      drag.light = light;
+      setPreviewLightOverride({ ...light });
+    }
+  }, []);
+
+  /** Close the open drag; a sun drag commits once. */
+  const finishDrag = useCallback(() => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    dragRef.current = null;
+    if (drag.mode === 'sun') {
+      const light = drag.light;
+      if (light) {
+        // One commit (and one Classic shade-map rebuild) per sun drag.
+        useSceneStore.getState().update(
+          (draft) => {
+            draft.settings.sun_azimuth = light.azimuth;
+            draft.settings.sun_declination = light.declination;
+          },
+          { coalesce: 'sun-drag' },
+        );
+      }
+      setPreviewLightOverride(null);
+    }
+  }, []);
+
+  /**
+   * Touch gestures (app/gestures.ts): one finger runs the active tool's
+   * left-drag (orbit / sun; look in the Fly tool), two fingers pinch-dolly and
+   * pan, a long press or double-tap focuses and a tap places when armed.
+   */
+  const [recognizer] = useState(() => createGestureRecognizer());
+  useEffect(() => {
+    const canvasOf = () => canvasRef.current;
+    recognizer.setHandlers({
+      onDragStart: (origin) => {
+        const ui = useUiStore.getState();
+        const gesture = resolveGesture({
+          button: 0,
+          shiftKey: false,
+          placement: ui.placement,
+          tool: ui.viewportTool,
+          sunKeyHeld: sunKeyRef.current,
+        });
+        // One finger on the Orbit or Fly tool is a floating stick: it orbits
+        // or flies by how far it is pushed from where the finger landed.
+        if (gesture === 'orbit' || (gesture === 'none' && ui.viewportTool === 'fly')) {
+          beginStick(gesture === 'orbit' ? 'orbit' : 'fly', origin.x, origin.y);
+          return;
+        }
+        if (gesture === 'none' || gesture === 'place' || gesture === 'look') return;
+        dragRef.current = { mode: gesture, x: origin.x, y: origin.y, moved: false };
+      },
+      onDrag: (point) => {
+        const stick = getStick();
+        if (stick.active) {
+          const radius = JOYSTICK_BASE_PX / 2;
+          const dx = point.x - stick.originX;
+          const dy = point.y - stick.originY;
+          const knob = clampToRadius(dx, dy, radius);
+          const { right, forward } = stickAxes(dx, dy, radius);
+          updateStick({ knobX: knob.x, knobY: knob.y, right, forward });
+          if (stick.mode === 'fly') setTouchAxes({ right, forward, up: 0 });
+          return;
+        }
+        const canvas = canvasOf();
+        if (canvas) moveDrag(canvas, point.x, point.y);
+      },
+      onDragEnd: () => {
+        if (getStick().active) {
+          endStick();
+          endLookStick();
+          lookPointerRef.current = null;
+          resetTouchFlight();
+          return;
+        }
+        finishDrag();
+      },
+      onTap: (point) => {
+        const canvas = canvasOf();
+        if (canvas && placementArmed(useUiStore.getState().placement)) {
+          placeAt(canvas, point.x, point.y);
+        }
+      },
+      onDoubleTap: (point) => {
+        const canvas = canvasOf();
+        if (!canvas || placementArmed(useUiStore.getState().placement)) return;
+        touchDoubleTapAtRef.current = performance.now();
+        focusAt(canvas, point.x, point.y, false);
+      },
+      onLongPress: (point) => {
+        const canvas = canvasOf();
+        if (!canvas || !getStick().active) return;
+        // Long-press focuses the terrain under the finger.
+        endStick();
+        endLookStick();
+        lookPointerRef.current = null;
+        resetTouchFlight();
+        focusAt(canvas, point.x, point.y, false);
+      },
+      onPinch: ({ ratio, midpoint, dx, dy }) => {
+        const canvas = canvasOf();
+        if (!canvas) return;
+        const point = canvasPoint(canvas, midpoint.x, midpoint.y);
+        const notches = pinchNotches(ratio);
+        commitNavigation((settings) => {
+          let patch = Object.assign(
+            {},
+            panPatch(settings, dx, dy, point.cssWidth, point.cssHeight),
+          ) as Partial<SceneSettings>;
+          if (notches !== 0) {
+            const next = { ...settings, ...patch } as SceneSettings;
+            const dolly = dollyPatch(next, notches);
+            if (dolly) patch = { ...patch, ...dolly };
+          }
+          return patch;
+        }, 'viewport-pinch');
+      },
+    });
+  }, [recognizer, finishDrag, focusAt, moveDrag, placeAt]);
 
   const onPointerDown = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
@@ -511,24 +694,26 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
         event.preventDefault();
         return;
       }
-      if (event.pointerType === 'touch') {
-        touchesRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      // Fly tool, two fingers: the first finger flies (move stick); a second
+      // one is a look stick that tilts and turns the target. It bypasses the
+      // recogniser so the first finger's flight carries on undisturbed.
+      if (
+        event.pointerType === 'touch' &&
+        lookPointerRef.current === null &&
+        getStick().active &&
+        getStick().mode === 'fly' &&
+        !placementArmed(ui.placement)
+      ) {
+        lookPointerRef.current = event.pointerId;
+        beginLookStick(event.clientX, event.clientY);
         canvas.setPointerCapture(event.pointerId);
-        if (touchesRef.current.size === 2) {
-          // A second finger turns the orbit into a pinch/pan.
-          clearLongPress();
-          dragRef.current = null;
-          const [a, b] = [...touchesRef.current.values()] as [
-            { x: number; y: number },
-            { x: number; y: number },
-          ];
-          pinchRef.current = {
-            distance: Math.hypot(a.x - b.x, a.y - b.y),
-            x: (a.x + b.x) / 2,
-            y: (a.y + b.y) / 2,
-          };
-          return;
-        }
+        event.preventDefault();
+        return;
+      }
+      if (recognizer.pointerDown(event)) {
+        canvas.setPointerCapture(event.pointerId);
+        event.preventDefault();
+        return;
       }
       const gesture = resolveGesture({
         button: event.button,
@@ -539,151 +724,64 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
       });
       if (gesture === 'none') return;
       if (gesture === 'place') {
-        // Left click with a placement mode armed: move the target along the ray
-        // at the stored distance (camera.md "Place camera / Place target").
-        const settings = useSceneStore.getState().document.settings;
-        const ray = rayAtClient(canvas, event.clientX, event.clientY);
-        const distance = viewDistance(settings.camera_position, settings.target_position);
-        const target: [number, number, number] = [
-          Math.round((settings.camera_position[0] + ray.direction[0] * distance) * 100) / 100,
-          Math.round((settings.camera_position[1] + ray.direction[1] * distance) * 100) / 100,
-          Math.round((settings.camera_position[2] + ray.direction[2] * distance) * 100) / 100,
-        ];
-        useSceneStore.getState().update((draft) => {
-          Object.assign(draft.settings, applyTargetPosition(draft.settings, target));
-        });
+        placeAt(canvas, event.clientX, event.clientY);
         return;
       }
       dragRef.current = { mode: gesture, x: event.clientX, y: event.clientY, moved: false };
       canvas.setPointerCapture(event.pointerId);
       event.preventDefault();
-      if (event.pointerType === 'touch' && gesture === 'orbit') {
-        // Long-press focuses the terrain under the finger.
-        const { clientX, clientY } = event;
-        longPressRef.current = {
-          x: clientX,
-          y: clientY,
-          timer: window.setTimeout(() => {
-            longPressRef.current = null;
-            dragRef.current = null;
-            focusAt(canvas, clientX, clientY, false);
-          }, 600),
-        };
-      }
     },
-    [clearLongPress, focusAt],
+    [placeAt, recognizer],
   );
 
   const onPointerMove = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
-      const canvas = event.currentTarget;
-      if (touchesRef.current.has(event.pointerId)) {
-        touchesRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-        const pinch = pinchRef.current;
-        if (pinch && touchesRef.current.size >= 2) {
-          const [a, b] = [...touchesRef.current.values()] as [
-            { x: number; y: number },
-            { x: number; y: number },
-          ];
-          const distance = Math.hypot(a.x - b.x, a.y - b.y);
-          const mx = (a.x + b.x) / 2;
-          const my = (a.y + b.y) / 2;
-          const point = canvasPoint(canvas, mx, my);
-          const notches = (distance - pinch.distance) / 40;
-          const dx = mx - pinch.x;
-          const dy = my - pinch.y;
-          pinchRef.current = { distance, x: mx, y: my };
-          commitNavigation((settings) => {
-            let patch = Object.assign(
-              {},
-              panPatch(settings, dx, dy, point.cssWidth, point.cssHeight),
-            ) as Partial<SceneSettings>;
-            if (notches !== 0) {
-              const next = { ...settings, ...patch } as SceneSettings;
-              const dolly = dollyPatch(next, notches);
-              if (dolly) patch = { ...patch, ...dolly };
-            }
-            return patch;
-          }, 'viewport-pinch');
-          return;
-        }
+      if (event.pointerId === lookPointerRef.current) {
+        const look = getLookStick();
+        const radius = JOYSTICK_BASE_PX / 2;
+        const dx = event.clientX - look.originX;
+        const dy = event.clientY - look.originY;
+        const knob = clampToRadius(dx, dy, radius);
+        const { right, forward } = stickAxes(dx, dy, radius);
+        updateLookStick({ knobX: knob.x, knobY: knob.y, right, forward });
+        return;
       }
-      const drag = dragRef.current;
-      if (!drag) return;
-      const dx = event.clientX - drag.x;
-      const dy = event.clientY - drag.y;
-      if (drag.mode !== 'sun' && dx === 0 && dy === 0) return;
-      if (longPressRef.current) {
-        // A real drag cancels the long-press.
-        if (
-          Math.hypot(
-            event.clientX - longPressRef.current.x,
-            event.clientY - longPressRef.current.y,
-          ) > 6
-        ) {
-          clearLongPress();
-        }
-      }
-      drag.x = event.clientX;
-      drag.y = event.clientY;
-      drag.moved = true;
-      if (drag.mode === 'look') {
-        commitNavigation((settings) => lookPatch(settings, dx, dy), 'viewport-look');
-      } else if (drag.mode === 'orbit') {
-        commitNavigation((settings) => orbitPatch(settings, dx, dy), 'viewport-orbit');
-      } else if (drag.mode === 'pan') {
-        const size = canvasPoint(canvas, event.clientX, event.clientY);
-        commitNavigation(
-          (settings) => panPatch(settings, dx, dy, size.cssWidth, size.cssHeight),
-          'viewport-pan',
-        );
-      } else {
-        const ray = rayAtClient(canvas, event.clientX, event.clientY);
-        const current = useSceneStore.getState().document.settings;
-        const sun = sunFromRay(ray.direction, current.sun_azimuth);
-        const light = {
-          azimuth: Math.round(sun.azimuth * 10) / 10,
-          declination: Math.round(sun.declination * 10) / 10,
-        };
-        drag.light = light;
-        setPreviewLightOverride({ ...light });
-      }
+      if (recognizer.pointerMove(event)) return;
+      moveDrag(event.currentTarget, event.clientX, event.clientY);
     },
-    [clearLongPress],
+    [moveDrag, recognizer],
   );
 
-  const endDrag = useCallback(
-    (event: React.PointerEvent<HTMLCanvasElement>) => {
+  const endPointer = useCallback(
+    (event: React.PointerEvent<HTMLCanvasElement>, cancelled: boolean) => {
       const canvas = event.currentTarget;
-      clearLongPress();
-      if (touchesRef.current.delete(event.pointerId) && touchesRef.current.size < 2) {
-        pinchRef.current = null;
+      if (event.pointerId === lookPointerRef.current) {
+        lookPointerRef.current = null;
+        endLookStick();
+        if (canvas.hasPointerCapture(event.pointerId))
+          canvas.releasePointerCapture(event.pointerId);
+        return;
       }
+      const handled = cancelled ? recognizer.pointerCancel(event) : recognizer.pointerUp(event);
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
-      const drag = dragRef.current;
-      if (!drag) return;
-      dragRef.current = null;
-      if (drag.mode === 'sun') {
-        const light = drag.light;
-        if (light) {
-          // One commit (and one Classic shade-map rebuild) per sun drag.
-          useSceneStore.getState().update(
-            (draft) => {
-              draft.settings.sun_azimuth = light.azimuth;
-              draft.settings.sun_declination = light.declination;
-            },
-            { coalesce: 'sun-drag' },
-          );
-        }
-        setPreviewLightOverride(null);
-      }
+      if (!handled) finishDrag();
     },
-    [clearLongPress],
+    [finishDrag, recognizer],
+  );
+  const endDrag = useCallback(
+    (event: React.PointerEvent<HTMLCanvasElement>) => endPointer(event, false),
+    [endPointer],
+  );
+  const cancelDrag = useCallback(
+    (event: React.PointerEvent<HTMLCanvasElement>) => endPointer(event, true),
+    [endPointer],
   );
 
   const onDoubleClick = useCallback(
     (event: React.MouseEvent<HTMLCanvasElement>) => {
       if (placementArmed(useUiStore.getState().placement)) return;
+      // A touch double-tap was already handled by the recogniser.
+      if (event.timeStamp - touchDoubleTapAtRef.current < 600) return;
       focusAt(event.currentTarget, event.clientX, event.clientY, event.altKey);
     },
     [focusAt],
@@ -748,6 +846,68 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
     };
   }, []);
 
+  // --- navigation: the touch stick orbits while held (Orbit tool) -----------
+  useEffect(() => {
+    const ORBIT_PX_PER_SECOND = 360;
+    let frame = 0;
+    let last = 0;
+    const step = (now: number) => {
+      const seconds = last ? Math.min((now - last) / 1000, 0.1) : 0;
+      last = now;
+      const stick = getStick();
+      if (!stick.active || stick.mode !== 'orbit') {
+        frame = 0;
+        return;
+      }
+      const dx = stick.right * ORBIT_PX_PER_SECOND * seconds;
+      const dy = -stick.forward * ORBIT_PX_PER_SECOND * seconds;
+      if (dx || dy) commitNavigation((settings) => orbitPatch(settings, dx, dy), 'viewport-orbit');
+      frame = requestAnimationFrame(step);
+    };
+    const unsubscribe = subscribeStick(() => {
+      const stick = getStick();
+      if (!frame && stick.active && stick.mode === 'orbit') {
+        last = 0;
+        frame = requestAnimationFrame(step);
+      }
+    });
+    return () => {
+      unsubscribe();
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  // --- navigation: the second touch stick aims the view (Fly tool) ----------
+  useEffect(() => {
+    const LOOK_PX_PER_SECOND = 240;
+    let frame = 0;
+    let last = 0;
+    const step = (now: number) => {
+      const seconds = last ? Math.min((now - last) / 1000, 0.1) : 0;
+      last = now;
+      const look = getLookStick();
+      if (!look.active) {
+        frame = 0;
+        return;
+      }
+      // Up tilts the target up, right turns it right (a drag-look in reverse).
+      const dx = look.right * LOOK_PX_PER_SECOND * seconds;
+      const dy = -look.forward * LOOK_PX_PER_SECOND * seconds;
+      if (dx || dy) commitNavigation((settings) => lookPatch(settings, dx, dy), 'viewport-look');
+      frame = requestAnimationFrame(step);
+    };
+    const unsubscribe = subscribeLookStick(() => {
+      if (!frame && getLookStick().active) {
+        last = 0;
+        frame = requestAnimationFrame(step);
+      }
+    });
+    return () => {
+      unsubscribe();
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, []);
+
   // --- navigation: WASD/QE flight ------------------------------------------
   useEffect(() => {
     const keys = new Set<string>();
@@ -763,21 +923,40 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
         frame = 0;
         return;
       }
-      const axes = axesFromKeys(keys);
+      // The touch joystick feeds the same axes (app/layout/touchFlight.ts).
+      const touch = getTouchFlight();
+      const axes = combineAxes(axesFromKeys(keys), touch.axes);
       if (axes.right || axes.forward || axes.up) {
-        const fast = keys.has('shift');
+        const fast = keys.has('shift') || touch.fast;
         useSceneStore.getState().update(
           (draft) => {
             const patch = flyPatch(draft.settings, axes, seconds, fast);
             if (!patch) return;
             Object.assign(draft.settings, patch);
+            // The ground clamp lifts the camera; lift the target with it so
+            // the aim and the distance stay what the flight made them.
+            const z = draft.settings.camera_position[2];
             keepAboveGround(draft.settings);
+            draft.settings.target_position[2] += draft.settings.camera_position[2] - z;
           },
           { coalesce: 'viewport-fly' },
         );
       }
+      if (keys.size === 0 && !touchFlightActive(touch)) {
+        frame = 0;
+        return;
+      }
       frame = requestAnimationFrame(step);
     };
+
+    // The joystick starts the loop when it leaves the centre; the loop stops
+    // itself once neither keys nor stick ask for movement.
+    const unsubscribeTouch = subscribeTouchFlight(() => {
+      if (!frame && touchFlightActive() && viewportShown(canvasRef.current)) {
+        last = 0;
+        frame = requestAnimationFrame(step);
+      }
+    });
 
     const onKeyDown = (event: KeyboardEvent) => {
       // The viewport stays mounted (in `ViewportHost`'s portal) when no slot
@@ -804,7 +983,7 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
       const key = event.key.toLowerCase();
       keys.delete(key);
       if (key === 'shift') keys.delete('shift');
-      if (keys.size === 0 && frame) {
+      if (keys.size === 0 && frame && !touchFlightActive()) {
         cancelAnimationFrame(frame);
         frame = 0;
       }
@@ -824,6 +1003,7 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
       globalThis.removeEventListener('keydown', onKeyDown);
       globalThis.removeEventListener('keyup', onKeyUp);
       globalThis.removeEventListener('blur', onBlur);
+      unsubscribeTouch();
       if (frame) cancelAnimationFrame(frame);
     };
   }, []);
@@ -848,7 +1028,7 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
-        onPointerCancel={endDrag}
+        onPointerCancel={cancelDrag}
         onDoubleClick={onDoubleClick}
         onContextMenu={(event) => {
           // The renderer aborts a running render with the right mouse button
@@ -858,7 +1038,7 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
         }}
       />
       <Overlay aria-hidden>
-        <span>{stats ? `${stats.fps.toFixed(0)} fps` : 'preview'}</span>
+        <span>{stats ? (stats.idle ? 'idle' : `${stats.fps.toFixed(0)} fps`) : 'preview'}</span>
         <span>
           {size.width}×{size.height}
           {stats && stats.scale < 1 ? ` @ ${Math.round(stats.scale * 100)}%` : ''}
@@ -867,6 +1047,7 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
           render {imageWidth}×{imageHeight}
         </span>
         {stats ? <span>{Math.round(stats.triangles / 1000)}k tris</span> : null}
+        {stats ? <span data-testid="quality-tier">{stats.tier}</span> : null}
       </Overlay>
       {pickMode ? (
         <PickHint aria-hidden>
@@ -882,6 +1063,7 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
         onSwap={onSwap}
         swapped={swapped}
       />
+      <TouchStick />
       {error ? <ErrorNote>{error}</ErrorNote> : null}
     </Wrap>
   );

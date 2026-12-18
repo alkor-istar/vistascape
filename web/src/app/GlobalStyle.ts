@@ -32,9 +32,24 @@ export const GlobalStyle = createGlobalStyle`
   }
 
   html,
+  body {
+    overscroll-behavior: none;
+  }
+
+  html,
   body,
   #root {
     height: 100%;
+  }
+
+  /* App shell: dynamic viewport height (100% above is the fallback) and
+     safe-area insets, which are 0 on desktop. */
+  #root {
+    height: 100vh;
+    height: 100dvh;
+    box-sizing: border-box;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   }
 
   body {

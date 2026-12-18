@@ -13,9 +13,9 @@
  * business.
  */
 import { useState } from 'react';
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 
-import { Button, Dialog } from '@/app/ui';
+import { Button, Dialog, isTouch, TOUCH_TARGET_PX } from '@/app/ui';
 import {
   bundledGroupListings,
   bundledTexture,
@@ -57,6 +57,11 @@ const Tile = styled.button<{ $current: boolean }>`
   font: inherit;
   text-align: center;
   cursor: pointer;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      min-height: ${TOUCH_TARGET_PX}px;
+    `}
 
   &:hover,
   &:focus-visible {
@@ -72,7 +77,7 @@ const Thumb = styled.img`
 `;
 
 const TileName = styled.span`
-  font-size: 10px;
+  font-size: ${(props) => (isTouch(props) ? 12 : 10)}px;
   line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;

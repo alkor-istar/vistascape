@@ -74,3 +74,42 @@ export function panBoxOf(element: ScrollMetrics): PanBox {
     viewHeight: element.clientHeight,
   };
 }
+
+/** The largest pinch zoom (several times natural size). */
+export const MAX_IMAGE_ZOOM = 4;
+
+/**
+ * The scale a pinch lands on: `current * ratio` kept between the fit scale and
+ * `MAX_IMAGE_ZOOM`. Landing on the fit scale (within 1%) returns `null`, the
+ * window's "fit" state, so a pinch-out never leaves a near-fit sliver.
+ * `fitScale` is the displayed size over the natural size at fit.
+ */
+export function pinchImageZoom(current: number, ratio: number, fitScale: number): number | null {
+  const floor = Math.min(Math.max(fitScale, 0.01), 1);
+  if (!(ratio > 0) || !Number.isFinite(ratio)) return current <= floor * 1.01 ? null : current;
+  const next = Math.min(MAX_IMAGE_ZOOM, current * ratio);
+  return next <= floor * 1.01 ? null : next;
+}
+
+/** Double-tap: fit goes to 1:1, anything else goes back to fit. */
+export function toggleImageZoom(zoom: number | null): number | null {
+  return zoom === null ? 1 : null;
+}
+
+/**
+ * The scroll offset that keeps the image point under `anchor` (a position in
+ * the frame, CSS px) fixed when the scale changes from `from` to `to`.
+ * `offset` is where the image's top-left sits inside the frame's scroll
+ * content before the change (non-zero only while centred at fit).
+ */
+export function scrollForZoom(
+  scroll: number,
+  anchor: number,
+  offset: number,
+  from: number,
+  to: number,
+): number {
+  if (!(from > 0) || !(to > 0)) return scroll;
+  const imagePoint = (scroll + anchor - offset) / from;
+  return imagePoint * to - anchor;
+}

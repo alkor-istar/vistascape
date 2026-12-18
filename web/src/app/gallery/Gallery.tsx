@@ -4,17 +4,27 @@ import styled from 'styled-components';
 
 import {
   ColorSlot,
+  DensityProvider,
   Dialog,
   Field,
+  Joystick,
+  LayoutModeContext,
+  MenuSheet,
   NumberField,
   Panel,
   SelectField,
+  Sheet,
+  SideSheet,
   SliderField,
   Stack,
   Toggle,
+  TouchToolbar,
   Vec3Field,
+  type SheetSnap,
   type Vec3,
 } from '@/app/ui';
+import { menuDefinitions } from '@/app/commands';
+import type { Density } from '@/app/theme';
 
 const Scroll = styled.div`
   flex: 1 1 auto;
@@ -231,6 +241,137 @@ export function Gallery() {
           <Toggle checked label="Tile the texture" onChange={() => undefined} />
         </Stack>
       </Dialog>
+
+      <DensitySample density="compact" />
+      <DensitySample density="touch" />
+      <TouchKit />
     </Scroll>
+  );
+}
+
+/** The same controls at one density, so compact and touch sit side by side. */
+function DensitySample({ density }: { density: Density }) {
+  const [value, setValue] = useState(42);
+  const [slider, setSlider] = useState(30);
+  const [on, setOn] = useState(true);
+  return (
+    <DensityProvider density={density}>
+      <Panel title={`Density: ${density}`}>
+        <Stack gap={density === 'touch' ? 8 : 6} data-testid={`density-${density}`}>
+          <Field label="Amount" help="Long-press (touch) or hover shows this help.">
+            <NumberField
+              value={value}
+              onChange={setValue}
+              min={0}
+              max={100}
+              onApply={() => undefined}
+              ariaLabel={`Amount (${density})`}
+            />
+          </Field>
+          <Field label="Strength">
+            <SliderField
+              value={slider}
+              min={0}
+              max={100}
+              onChange={setSlider}
+              ariaLabel={`Strength (${density})`}
+            />
+          </Field>
+          <Toggle checked={on} onChange={setOn} label="Enabled" />
+          <div>
+            <Button>Apply</Button>{' '}
+            <Button square aria-label="Add">
+              +
+            </Button>
+          </div>
+        </Stack>
+      </Panel>
+    </DensityProvider>
+  );
+}
+
+const Stage = styled.div`
+  position: relative;
+  min-height: 240px;
+  border: 1px solid ${({ theme }) => theme.borderDark};
+  background: ${({ theme }) => theme.app.viewportSurround};
+`;
+
+/** Sheet, SideSheet, TouchToolbar, Joystick, MenuSheet and the phone Dialog. */
+function TouchKit() {
+  const [snap, setSnap] = useState<SheetSnap>('peek');
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [phoneDialog, setPhoneDialog] = useState(false);
+  const [tool, setTool] = useState('pan');
+  const [last, setLast] = useState('');
+  const openItems = menuDefinitions.find((menu) => menu.id === 'file')?.items ?? [];
+
+  return (
+    <DensityProvider density="touch">
+      <Panel title="TouchToolbar + Joystick">
+        <Stack gap={8}>
+          <Stage>
+            <TouchToolbar
+              ariaLabel="Map tools"
+              style={{ top: 8, left: 8 }}
+              items={[
+                { id: 'pan', label: 'Pan', icon: '✋', active: tool === 'pan' },
+                { id: 'brush', label: 'Brush', icon: '🖌', active: tool === 'brush' },
+                { id: 'delete', label: 'Delete', icon: '🗑', disabled: true },
+              ]}
+              onSelect={setTool}
+            />
+            <div style={{ position: 'absolute', bottom: 8, right: 8 }}>
+              <Joystick knob={{ x: 24, y: -16 }} />
+            </div>
+          </Stage>
+          <Caption>tool {tool}</Caption>
+        </Stack>
+      </Panel>
+
+      <Panel title="Sheet + MenuSheet + SideSheet">
+        <Stack gap={8}>
+          <Button onClick={() => setSheetOpen((open) => !open)}>Toggle bottom sheet</Button>
+          <Button onClick={() => setMenuOpen(true)}>Open menu sheet</Button>
+          <Button onClick={() => setPhoneDialog(true)}>Open phone dialog</Button>
+          <Caption>Menu action: {last || 'none'}</Caption>
+          <Stage style={{ display: 'flex', justifyContent: 'flex-end', height: 240 }}>
+            <SideSheet title="Creation">
+              <Caption>Resize from the left edge (320-420 px).</Caption>
+            </SideSheet>
+          </Stage>
+        </Stack>
+      </Panel>
+
+      <Sheet
+        open={sheetOpen}
+        snap={snap}
+        onSnapChange={setSnap}
+        onClose={() => setSheetOpen(false)}
+        title="Camera"
+      >
+        <Stack gap={8}>
+          <Caption>Drag the handle to peek, half or full height.</Caption>
+          <Field label="Focal length">
+            <NumberField value={35} onChange={() => undefined} min={10} max={200} />
+          </Field>
+        </Stack>
+      </Sheet>
+
+      <MenuSheet
+        open={menuOpen}
+        title="File"
+        items={openItems}
+        onAction={setLast}
+        onClose={() => setMenuOpen(false)}
+      />
+
+      <LayoutModeContext.Provider value="phone">
+        <Dialog open={phoneDialog} title="Phone dialog" onClose={() => setPhoneDialog(false)}>
+          <Caption>A full-screen sheet in phone mode.</Caption>
+        </Dialog>
+      </LayoutModeContext.Provider>
+    </DensityProvider>
   );
 }

@@ -26,12 +26,9 @@ import {
 } from '@/app/renderHook';
 import { pushToast } from '@/app/ui';
 import { frameThumbnail, frameToBytes } from '@/io/frameBytes';
+import { createFallbackZipOutput } from '@/app/frameOutput';
 import { openDirectorySink, supportsDirectoryPicker } from '@/io/fileAccess';
-import {
-  createDirectoryFrameOutput,
-  createZipFrameOutput,
-  type ScriptFrameOutput,
-} from '@/io/scriptOutput';
+import { createDirectoryFrameOutput, type ScriptFrameOutput } from '@/io/scriptOutput';
 import { currentFeatures, resolveFeatures, type FeatureFlags } from '@/render/features';
 import { withLookInstalled } from '@/render/lookOverride';
 import { setPreviewCameraOverride, type PreviewCameraOverride } from '@/render/previewCamera';
@@ -106,7 +103,7 @@ function featuresFor(mode: RenderQueueItem['mode']): FeatureFlags {
 }
 
 export const defaultQueueDeps: QueueDeps = {
-  acquireSlot: acquireFinalRenderSlot,
+  acquireSlot: () => acquireFinalRenderSlot({ wakeLock: true }),
   resetCancel: resetFinalRenderCancel,
   globalCancelled: finalRenderCancelled,
   settle: whenRenderInputsSettled,
@@ -307,7 +304,7 @@ export async function openQueueOutput(
     const sink = await openDirectorySink();
     return sink ? createDirectoryFrameOutput(sink) : null;
   }
-  return createZipFrameOutput(zipName);
+  return createFallbackZipOutput(zipName);
 }
 
 /** Start the document's queue from a click: pick the destination, run, report. */

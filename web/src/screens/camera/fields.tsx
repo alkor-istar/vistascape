@@ -1,6 +1,6 @@
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 
-import { Button, NumberField } from '@/app/ui';
+import { Button, isTouch, NumberField } from '@/app/ui';
 import type { Vec3 } from '@/scene/derived';
 import type { SceneSettings } from '@/scene/schema.gen';
 import type { PlacementMode } from '@/scene/uiState';
@@ -29,6 +29,13 @@ const AxisRow = styled.div`
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   min-width: 0;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      /* Three pairs of 48 px steppers do not fit a row: one axis per row. */
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    `}
 `;
 
 /**
@@ -48,6 +55,13 @@ const AxisCell = styled.div`
   display: flex;
   align-items: center;
   min-width: 0;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      & > div {
+        flex: 1 1 auto;
+      }
+    `}
 `;
 
 const AxisLabel = styled.span`

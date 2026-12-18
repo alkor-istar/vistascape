@@ -6,6 +6,7 @@
  * bytes. Two implementations: in-memory (tests, and the `.vscape` reader) and
  * IndexedDB (the app).
  */
+import { sha256Hex } from './sha256';
 
 /** A content-addressed store of binary blobs. */
 export interface BlobStore {
@@ -72,20 +73,12 @@ export function resetBlobPins(): void {
   explicitPins.clear();
 }
 
-/** Lower-case hex SHA-256 of `data` (Web Crypto; available in browsers and Node). */
-export async function sha256Hex(data: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', data as unknown as ArrayBuffer);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
 /** A blob store in a `Map`; the `.vscape` reader and the tests use it. */
 export class MemoryBlobStore implements BlobStore {
   private readonly blobs = new Map<string, Uint8Array>();
 
   async put(data: Uint8Array): Promise<string> {
-    const id = await sha256Hex(data);
+    const id = sha256Hex(data);
     notePut(id);
     if (!this.blobs.has(id)) this.blobs.set(id, data.slice());
     return id;
@@ -151,7 +144,7 @@ export class IndexedDbBlobStore implements BlobStore {
   }
 
   async put(data: Uint8Array): Promise<string> {
-    const id = await sha256Hex(data);
+    const id = sha256Hex(data);
     notePut(id);
     const db = await this.db();
     const store = db.transaction(BLOB_STORE, 'readwrite').objectStore(BLOB_STORE);

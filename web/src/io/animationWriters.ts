@@ -141,6 +141,19 @@ export interface AnimationWriterConfig {
   sink?: AnimationSink;
 }
 
+/** The export size a probe asks about. */
+export interface AnimationProbeSize {
+  width: number;
+  height: number;
+  frameRate: number;
+}
+
+/**
+ * The probe the UI lists formats with before a size is chosen: 1280x720@30 is
+ * the level-3.1 boundary. A run probes its actual size instead.
+ */
+export const DEFAULT_PROBE_SIZE: AnimationProbeSize = { width: 1280, height: 720, frameRate: 30 };
+
 /** What the browser can encode, probed once by the screen/export. */
 export interface AnimationFormatSupport {
   webm: boolean;
@@ -334,6 +347,9 @@ export function animationCodecConfig(
     height,
     bitrate,
     framerate: frameRate,
+    // Phones encode H.264 in hardware; VP9 is often software-only and slow.
+    // A preference, not a requirement: the encoder still falls back.
+    hardwareAcceleration: 'prefer-hardware',
     // mp4-muxer wants length-prefixed AVC samples (avcC), not Annex B.
     avc: { format: 'avc' },
   };
@@ -705,15 +721,18 @@ export function createAnimationWriter(config: AnimationWriterConfig): AnimationF
  * What this browser can encode, via `VideoEncoder.isConfigSupported`. Missing
  * WebCodecs (jsdom, older Safari) answers `false` for both instead of throwing.
  */
-export async function animationFormatSupport(): Promise<AnimationFormatSupport> {
+export async function animationFormatSupport(
+  size?: AnimationProbeSize,
+): Promise<AnimationFormatSupport> {
   const Encoder = videoEncoderClass();
   if (!Encoder) return { webm: false, mp4: false };
+  const { width, height, frameRate } = size ?? DEFAULT_PROBE_SIZE;
 
   const probe = async (format: 'webm' | 'mp4'): Promise<boolean> => {
     try {
-      // 1280×720@30 is the level-3.1 boundary: the sizes the plan targets are
-      // covered by the probe without asking for a huge configuration.
-      const support = await Encoder.isConfigSupported(animationCodecConfig(format, 1280, 720, 30));
+      const support = await Encoder.isConfigSupported(
+        animationCodecConfig(format, width, height, frameRate),
+      );
       return support.supported === true;
     } catch {
       return false;
@@ -721,4 +740,15 @@ export async function animationFormatSupport(): Promise<AnimationFormatSupport> 
   };
   const [webm, mp4] = await Promise.all([probe('webm'), probe('mp4')]);
   return { webm, mp4 };
+}
+
+/**
+ * The format a fresh Animation screen starts on: MP4 on a phone or tablet
+ * (hardware H.264) when it is supported, otherwise the PNG sequence.
+ */
+export function defaultAnimationFormat(
+  support: AnimationFormatSupport | null,
+  coarsePointer: boolean,
+): AnimationFormat {
+  return coarsePointer && support?.mp4 ? 'mp4' : 'png-zip';
 }

@@ -113,6 +113,17 @@ describe('Image screen quality toggles (features/image.md)', () => {
       expect(settings()[id]).toBe(before === 1 ? 0 : 1);
     }
   });
+
+  it('has an explicit Gaussian antialiasing switch for touch (no Shift needed)', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<ImageScreen />);
+    const gaussian = within(fieldOf('Gaussian antialiasing')).getByRole('checkbox');
+    expect(gaussian).not.toBeChecked();
+    await user.click(gaussian);
+    expect(settings()['antialiasing']).toBe(2);
+    await user.click(gaussian);
+    expect(settings()['antialiasing']).toBe(1);
+  });
 });
 
 describe('Image screen overlays (features/image.md)', () => {

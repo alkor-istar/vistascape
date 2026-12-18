@@ -90,14 +90,17 @@ for (const { width, height } of [
     // Every toolbar button stays reachable, even with the drawer buttons and
     // the theme switch in the header (they wrap below the menus at 400px).
     const menus = page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button');
-    await expect(menus).toHaveCount(8);
-    expect(layout.menuButtons).toHaveLength(8);
+    await expect(menus).toHaveCount(10);
+    expect(layout.menuButtons).toHaveLength(10);
     for (const button of layout.menuButtons) {
       expect(button.width).toBeGreaterThan(0);
       expect(button.left).toBeGreaterThanOrEqual(0);
       expect(button.right).toBeLessThanOrEqual(width + 1);
     }
-    for (const label of ['Open', 'Save and export', 'Settings', 'Help']) {
+    // The sidebar clips nothing: the toolbar stays inside its header.
+    const right = Math.max(...layout.menuButtons.map((button) => button.right));
+    expect(right).toBeLessThanOrEqual(layout.header.right);
+    for (const label of ['Open', 'Save and export', 'Panels', 'Settings', 'Help']) {
       await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
     }
 

@@ -19,6 +19,10 @@ export interface Toast {
   message: string;
   /** The exception text or the reason, shown under the message. */
   detail?: string;
+  /** A button on the toast (for example "Reload"); it dismisses the toast. */
+  action?: { label: string; onClick: () => void };
+  /** Stay until dismissed or acted on, whatever the tone. */
+  sticky?: boolean;
 }
 
 /** How many notifications stay stacked; older ones drop off the top. */

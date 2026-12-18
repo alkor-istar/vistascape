@@ -85,14 +85,28 @@ function area(width: number, height: number): number {
  * than four sizes exist the rest join the class whose area is closest in
  * log-ratio, and their pixels are resampled to the class size on upload.
  */
-export function groupTextures(textures: Iterable<TextureAsset>): TextureGrouping {
+export function groupTextures(
+  textures: Iterable<TextureAsset>,
+  /**
+   * Longest edge a class may have (the tier's texture cap, `Infinity` for the
+   * source size). A larger texture joins a class at its capped size and is
+   * resampled on upload, with the same nearest path the size-class merge uses.
+   */
+  maxEdge = Number.POSITIVE_INFINITY,
+): TextureGrouping {
   const bySize = new Map<string, { width: number; height: number; slots: number[] }>();
+  const own = new Map<number, { width: number; height: number }>();
   for (const texture of textures) {
     if (texture.width <= 0 || texture.height <= 0) continue;
-    const key = `${texture.width}x${texture.height}`;
+    const longest = Math.max(texture.width, texture.height);
+    const factor = longest > maxEdge ? maxEdge / longest : 1;
+    const width = Math.max(1, Math.round(texture.width * factor));
+    const height = Math.max(1, Math.round(texture.height * factor));
+    own.set(texture.slot, { width: texture.width, height: texture.height });
+    const key = `${width}x${height}`;
     const group = bySize.get(key);
     if (group) group.slots.push(texture.slot);
-    else bySize.set(key, { width: texture.width, height: texture.height, slots: [texture.slot] });
+    else bySize.set(key, { width, height, slots: [texture.slot] });
   }
   const groups = [...bySize.values()].sort(
     (a, b) =>
@@ -121,11 +135,12 @@ export function groupTextures(textures: Iterable<TextureAsset>): TextureGrouping
     }
     const sizeClass = classes[classIndex]!;
     for (const slot of group.slots) {
+      const size = own.get(slot) ?? group;
       placement.set(slot, {
         classIndex,
         layer: sizeClass.slots.length,
-        width: group.width,
-        height: group.height,
+        width: size.width,
+        height: size.height,
       });
       sizeClass.slots.push(slot);
     }
@@ -280,7 +295,11 @@ export class TextureArraySet {
   /** The filter mode the class arrays carry (Enhanced triplanar = trilinear). */
   private filtering: TextureFilterMode = 'nearest';
   /** The driver's anisotropy limit, 0 when the extension is unavailable. */
-  private readonly anisotropy: number;
+  private readonly driverAnisotropy: number;
+  /** The anisotropy in use: the driver limit capped by the tier (≤ 1 means off). */
+  private anisotropy: number;
+  /** The tier's longest texture edge (`Infinity`: the source size). */
+  private maxEdge = Number.POSITIVE_INFINITY;
   /** The last upload's inputs, kept so a relief change can re-upload. */
   private assets: TextureAssets | null = null;
   private refs: readonly TextureRef[] = [];
@@ -289,7 +308,8 @@ export class TextureArraySet {
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
-    this.anisotropy = maxSupportedAnisotropy(gl);
+    this.driverAnisotropy = maxSupportedAnisotropy(gl);
+    this.anisotropy = this.driverAnisotropy;
     this.emptyArray = createEmptyArray(gl);
     this.emptyIndex = createEmptyIndex(gl);
   }
@@ -312,6 +332,28 @@ export class TextureArraySet {
     for (const texture of this.classes) {
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
       applyArrayFilter(gl, mode, this.anisotropy, true);
+    }
+  }
+
+  /**
+   * Apply the quality tier's texture knobs: the longest array edge and the
+   * anisotropy ceiling. A change re-uploads the arrays (edge) or re-applies
+   * the filter (anisotropy); an unchanged call is free.
+   */
+  setLimits(maxEdge: number, anisotropyLimit: number): void {
+    const anisotropy =
+      this.driverAnisotropy >= 2 ? Math.min(this.driverAnisotropy, anisotropyLimit) : 0;
+    if (anisotropy !== this.anisotropy) {
+      this.anisotropy = anisotropy;
+      const gl = this.gl;
+      for (const texture of this.classes) {
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
+        applyArrayFilter(gl, this.filtering, anisotropy >= 2 ? anisotropy : 1, true);
+      }
+    }
+    if (maxEdge !== this.maxEdge) {
+      this.maxEdge = maxEdge;
+      if (this.assets) this.rebuild();
     }
   }
 
@@ -344,7 +386,7 @@ export class TextureArraySet {
     const relief = this.relief;
     this.release();
     if (!assets || assets.textures.size === 0) return;
-    const grouping = groupTextures(assets.textures.values());
+    const grouping = groupTextures(assets.textures.values(), this.maxEdge);
     const classSizes: TextureClassSize[] = [];
     const reliefLayers = relief ? new Map<number, number>() : null;
     for (const sizeClass of grouping.classes) {

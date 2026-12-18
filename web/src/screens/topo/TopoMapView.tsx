@@ -9,10 +9,11 @@
  * state as the scene.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeftRight, Focus, Move, SearchX, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeftRight, Crosshair, Focus, Move, SearchX, ZoomIn, ZoomOut } from 'lucide-react';
 import styled from 'styled-components';
 
-import { Button } from '@/app/ui';
+import { createGestureRecognizer } from '@/app/gestures';
+import { Button, pushToast, useDensity } from '@/app/ui';
 import { fovDegreesFromFactor } from '@/render/camera';
 import {
   getPreviewCameraOverride,
@@ -38,6 +39,7 @@ import {
   imageRectFor,
   nearestMapMarker,
   panBy,
+  pinchView,
   pixelsPerMetre,
   worldAtPixel,
   worldRectFor,
@@ -72,6 +74,7 @@ const Canvas = styled.canvas<{ $pixelated: boolean }>`
   display: block;
   width: 100%;
   height: 100%;
+  touch-action: none;
   image-rendering: ${({ $pixelated }) => ($pixelated ? 'pixelated' : 'auto')};
 `;
 
@@ -99,6 +102,8 @@ const ZoomRow = styled.div`
   top: 6px;
   left: 6px;
   display: flex;
+  flex-wrap: wrap;
+  max-width: calc(100% - 12px);
   gap: 3px;
 `;
 
@@ -147,6 +152,8 @@ const PlacementNote = styled.div`
 
 /** The world radius an ~8 px click maps to at the current zoom. */
 const PATH_HIT_RADIUS_PX = 8;
+/** A fingertip is bigger than a mouse pointer: the hit radius at touch density. */
+const TOUCH_HIT_RADIUS_PX = 24;
 
 /** The armed brush's footprint, drawn at the cursor (the renderer's diamond). */
 const BrushRing = styled.div`
@@ -176,6 +183,15 @@ function releasePointer(event: React.PointerEvent<HTMLCanvasElement>): void {
   }
 }
 
+/** What the pointer tools need from an event (a real one or a recogniser's). */
+interface ToolPointer {
+  pointerId: number;
+  currentTarget: HTMLCanvasElement;
+}
+
+/** The zoom step of a double-tap. */
+const DOUBLE_TAP_ZOOM = 2;
+
 export interface TopoMapViewProps {
   className?: string;
   /** When given, the toolbar shows a button that swaps the map with the 3D viewport. */
@@ -186,6 +202,7 @@ export interface TopoMapViewProps {
 
 export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewProps) {
   const session = useTerrainRuntime();
+  const touchDensity = useDensity() === 'touch';
   const grid = session.grid;
   const spacing = session.spacing;
 
@@ -582,10 +599,10 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
         { x: target[0], y: target[1] },
         point.x,
         point.y,
-        PATH_HIT_RADIUS_PX,
+        touchDensity ? TOUCH_HIT_RADIUS_PX : PATH_HIT_RADIUS_PX,
       );
     },
-    [rect, activeView, size, camera, target],
+    [rect, activeView, size, camera, target, touchDensity],
   );
 
   /** The grid cell a pointer is over: the brush's contact point (T10). */
@@ -634,198 +651,323 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
   useEffect(() => () => endBrushStroke(), []);
 
   /** Start a map pan (the pointer-down tail shared by the pan and path-miss cases). */
-  const startPan = (
-    event: React.PointerEvent<HTMLCanvasElement>,
-    point: { x: number; y: number },
-  ) => {
+  const startPan = (event: ToolPointer, point: { x: number; y: number }) => {
     dragRef.current = { pointerId: event.pointerId, x: point.x, y: point.y };
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragging(true);
   };
+
+  // --- pointer tools ---------------------------------------------------------
+  // Mouse and pen call these directly from the pointer events; touch calls them
+  // through the gesture recogniser below (one finger = the tool, two = view).
+  const toolDown = (event: ToolPointer, point: { x: number; y: number }) => {
+    if (!rect || !grid) return;
+    if (landscapePlacement) {
+      // The picker owns the click while a smaller landscape waits for a
+      // corner: one click places it (and never pans), Escape cancels.
+      const origin = landscapeOriginAt(point);
+      if (origin) resolveLandscapePlacement(origin);
+      return;
+    }
+    if (brush !== 'none') {
+      // A sculpting brush is a map mode (T10): it takes the click and the
+      // drag, never pans, and stays armed until disarmed.
+      const cell = brushCellAt(point);
+      if (!cell) return;
+      beginBrushStroke(brush);
+      addBrushCell(brush, cell);
+      brushDragRef.current = event.pointerId;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (pathTool !== 'none') {
+      // A path tool takes the click before any placement or pan. The map
+      // still pans when no path tool is armed (and when a path tool misses
+      // a node), so the map never becomes a dead surface.
+      const world = worldAtPixel(activeView, size, rect, point.x, point.y);
+      if (world) {
+        if (pathTool === 'add') {
+          addPathNodeAt(world);
+          return;
+        }
+        const scale = pixelsPerMetre(activeView, size, rect);
+        const hit = nearestPathNodeIndex(
+          world,
+          (touchDensity ? TOUCH_HIT_RADIUS_PX : PATH_HIT_RADIUS_PX) / scale,
+        );
+        if (hit !== null) {
+          setSelectedPathNode(hit);
+          if (pathTool === 'remove') {
+            removePathNodeAt(hit);
+            return;
+          }
+          pathDragRef.current = { pointerId: event.pointerId, index: hit };
+          event.currentTarget.setPointerCapture(event.pointerId);
+          return;
+        }
+      }
+      startPan(event, point);
+      return;
+    }
+    if (placement === 'move') {
+      // The Move tool: a click on a marker selects it (and a drag moves
+      // it); a click elsewhere drops the selection and pans. The drag
+      // goes through `applyPlacement`, so the lock semantics and the
+      // re-derived heading/pitch are the placement's, and the coalesce
+      // key keeps the whole drag one undo step.
+      const hit = markerAt(point);
+      if (hit) {
+        setMarkerSelection(hit);
+        markerDragRef.current = { pointerId: event.pointerId, marker: hit };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } else {
+        setMarkerSelection(null);
+        startPan(event, point);
+      }
+      return;
+    }
+    if (placement !== 'none') {
+      // A placement click never disarms the mode (camera.md); the water
+      // tools disarm themselves (applyWaterClick).
+      const world = worldAtPixel(activeView, size, rect, point.x, point.y);
+      if (!world) return;
+      const cell = cellUnder(world);
+      applyPlacement(placement, world, elevationUnder(world));
+      // The Road tool also paints while the pointer is held down; every
+      // other tool is one cell per click, and an armed map never pans.
+      if (placement === 'road' && cell) {
+        paintRef.current = { pointerId: event.pointerId, cell };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }
+      return;
+    }
+    startPan(event, point);
+  };
+
+  const toolMove = (event: ToolPointer, point: { x: number; y: number }) => {
+    if (!rect || !grid) return;
+    const world = worldAtPixel(activeView, size, rect, point.x, point.y);
+    setTopoCursor(world ? { x: world.x, y: world.y, elevation: elevationUnder(world) } : null);
+    if (landscapePlacement) {
+      const origin = landscapeOriginAt(point);
+      // Same tile → same state, so the map is not redrawn per pointer move.
+      setHovered((current) =>
+        !origin
+          ? null
+          : current?.request === landscapePlacement &&
+              current.origin[0] === origin[0] &&
+              current.origin[1] === origin[1]
+            ? current
+            : { request: landscapePlacement, origin },
+      );
+      return;
+    }
+    if (brush !== 'none') {
+      setBrushPoint(point);
+      if (brushDragRef.current === event.pointerId) {
+        const cell = brushCellAt(point);
+        if (cell) addBrushCell(brush, cell);
+      }
+      return;
+    }
+    const markerDrag = markerDragRef.current;
+    if (markerDrag && markerDrag.pointerId === event.pointerId) {
+      // The Move tool's drag: re-place the marker exactly as a placement
+      // click would (the elevation samplers and the axis locks apply),
+      // coalesced so the whole drag is one undo step.
+      if (world) {
+        applyPlacement(markerDrag.marker, world, elevationUnder(world), {
+          coalesce: `map-marker:${markerDrag.marker}`,
+        });
+      }
+      return;
+    }
+    const pathDrag = pathDragRef.current;
+    if (pathDrag && pathDrag.pointerId === event.pointerId) {
+      // The move re-places z from the terrain; a hand-set
+      // altitude is the Path screen's Node Z field, not this drag.
+      if (world) movePathNode(pathDrag.index, world.x, world.y);
+      return;
+    }
+    const paint = paintRef.current;
+    if (paint && paint.pointerId === event.pointerId) {
+      if (!world) return;
+      const cell = cellUnder(world);
+      if (!cell || (cell[0] === paint.cell[0] && cell[1] === paint.cell[1])) return;
+      paint.cell = cell;
+      applyPlacement('road', world, elevationUnder(world));
+      return;
+    }
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const deltaX = point.x - drag.x;
+    const deltaY = point.y - drag.y;
+    drag.x = point.x;
+    drag.y = point.y;
+    if (deltaX !== 0 || deltaY !== 0) {
+      applyView((current) => panBy(current, size, rect, deltaX, deltaY));
+    }
+  };
+
+  /** Finish the tool drag of this pointer; false when it had none. */
+  const toolUp = (event: ToolPointer): boolean => {
+    if (brushDragRef.current === event.pointerId) {
+      brushDragRef.current = null;
+      endBrushStroke();
+    } else if (markerDragRef.current?.pointerId === event.pointerId) {
+      markerDragRef.current = null;
+    } else if (pathDragRef.current?.pointerId === event.pointerId) {
+      pathDragRef.current = null;
+    } else if (paintRef.current?.pointerId === event.pointerId) {
+      paintRef.current = null;
+    } else if (dragRef.current?.pointerId === event.pointerId) {
+      dragRef.current = null;
+      setDragging(false);
+    } else {
+      return false;
+    }
+    return true;
+  };
+
+  const toolCancel = () => {
+    dragRef.current = null;
+    paintRef.current = null;
+    pathDragRef.current = null;
+    markerDragRef.current = null;
+    brushDragRef.current = null;
+    endBrushStroke();
+    setBrushPoint(null);
+    setDragging(false);
+  };
+
+  // --- touch (Android plan §4.6) ----------------------------------------------
+  // One finger: pan when no tool is armed, else the armed tool (it starts once
+  // the finger moves past the slop, or on release as a click, so a pinch never
+  // leaves a stray dab). Two fingers always pinch-zoom and pan; a double-tap
+  // zooms in. Pen is not touch: it takes the tool path directly.
+  const touchPrimary = useRef(-1);
+  // A held finger is still a tool press: no long-press, a generous tap. Only
+  // the Move tool (the select tool) with nothing else armed turns a held
+  // finger into "select / show info" (§4.6), so every armed tool keeps its
+  // click on release.
+  const longPressSelect =
+    placement === 'move' && brush === 'none' && pathTool === 'none' && !landscapePlacement;
+  const touch = useMemo(
+    () =>
+      createGestureRecognizer(
+        {},
+        { dragSlop: 6, longPressMs: longPressSelect ? 500 : 60_000, tapMs: 60_000 },
+      ),
+    [longPressSelect],
+  );
+  useEffect(() => {
+    const toolPointer = (): ToolPointer | null => {
+      const canvas = canvasRef.current;
+      return canvas ? { pointerId: touchPrimary.current, currentTarget: canvas } : null;
+    };
+    const local = (client: { x: number; y: number }) => {
+      const bounds = canvasRef.current?.getBoundingClientRect();
+      return bounds
+        ? { x: client.x - bounds.left, y: client.y - bounds.top }
+        : { x: client.x, y: client.y };
+    };
+    /** A tap is a click: press and release at one point. */
+    const click = (client: { x: number; y: number }) => {
+      const pointer = toolPointer();
+      if (!pointer) return;
+      toolDown(pointer, local(client));
+      toolUp(pointer);
+    };
+    const toolArmed =
+      brush !== 'none' ||
+      pathTool !== 'none' ||
+      placement !== 'none' ||
+      landscapePlacement !== null;
+    touch.setHandlers({
+      onDragStart: (origin) => {
+        const pointer = toolPointer();
+        if (pointer) toolDown(pointer, local(origin));
+      },
+      onDrag: (point) => {
+        const pointer = toolPointer();
+        if (pointer) toolMove(pointer, local(point));
+      },
+      onDragEnd: (_point, reason) => {
+        const pointer = toolPointer();
+        if (!pointer) return;
+        if (reason === 'up') toolUp(pointer);
+        else toolCancel();
+      },
+      onTap: click,
+      onLongPress: (point) => {
+        if (!longPressSelect) return;
+        const hit = markerAt(local(point));
+        if (!hit) return;
+        toolCancel();
+        setMarkerSelection(hit);
+        const position = hit === 'camera' ? camera : target;
+        pushToast({
+          tone: 'info',
+          message: `${hit === 'camera' ? 'Camera' : 'Target'} selected: x ${position[0].toFixed(
+            0,
+          )} m, y ${position[1].toFixed(0)} m, height ${position[2].toFixed(0)} m. Drag to move it.`,
+        });
+      },
+      onDoubleTap: (point) => {
+        if (toolArmed) {
+          click(point);
+          return;
+        }
+        if (!rect) return;
+        applyView((current) => zoomAt(current, size, rect, DOUBLE_TAP_ZOOM, local(point)));
+      },
+      onPinchStart: () => toolCancel(),
+      onPinch: ({ ratio, midpoint, dx, dy }) => {
+        if (!rect) return;
+        applyView((current) => pinchView(current, size, rect, ratio, local(midpoint), dx, dy));
+      },
+    });
+  });
 
   return (
     <Wrap className={className} data-testid="topo" $armed={armed} $dragging={dragging}>
       <Canvas
         ref={canvasRef}
         data-testid="topo-map"
+        data-zoom={activeView.zoom.toFixed(3)}
         role="img"
         aria-label="Topographic map of the landscape with the camera and target markers"
         $pixelated={magnified}
         onPointerDown={(event) => {
           if (!rect || !grid) return;
-          const point = pointerPosition(event);
-          if (landscapePlacement) {
-            // The picker owns the click while a smaller landscape waits for a
-            // corner: one click places it (and never pans), Escape cancels.
-            const origin = landscapeOriginAt(point);
-            if (origin) resolveLandscapePlacement(origin);
-            return;
-          }
-          if (brush !== 'none') {
-            // A sculpting brush is a map mode (T10): it takes the click and the
-            // drag, never pans, and stays armed until disarmed.
-            const cell = brushCellAt(point);
-            if (!cell) return;
-            beginBrushStroke(brush);
-            addBrushCell(brush, cell);
-            brushDragRef.current = event.pointerId;
+          const firstFinger = touch.activeCount === 0;
+          if (touch.pointerDown(event)) {
+            // Touch goes through the gesture recogniser (§4.6): the tool starts
+            // on the first drag or tap, two fingers always navigate.
             event.currentTarget.setPointerCapture(event.pointerId);
+            if (firstFinger) touchPrimary.current = event.pointerId;
             return;
           }
-          if (pathTool !== 'none') {
-            // A path tool takes the click before any placement or pan. The map
-            // still pans when no path tool is armed (and when a path tool misses
-            // a node), so the map never becomes a dead surface.
-            const world = worldAtPixel(activeView, size, rect, point.x, point.y);
-            if (world) {
-              if (pathTool === 'add') {
-                addPathNodeAt(world);
-                return;
-              }
-              const scale = pixelsPerMetre(activeView, size, rect);
-              const hit = nearestPathNodeIndex(world, PATH_HIT_RADIUS_PX / scale);
-              if (hit !== null) {
-                setSelectedPathNode(hit);
-                if (pathTool === 'remove') {
-                  removePathNodeAt(hit);
-                  return;
-                }
-                pathDragRef.current = { pointerId: event.pointerId, index: hit };
-                event.currentTarget.setPointerCapture(event.pointerId);
-                return;
-              }
-            }
-            startPan(event, point);
-            return;
-          }
-          if (placement === 'move') {
-            // The Move tool: a click on a marker selects it (and a drag moves
-            // it); a click elsewhere drops the selection and pans. The drag
-            // goes through `applyPlacement`, so the lock semantics and the
-            // re-derived heading/pitch are the placement's, and the coalesce
-            // key keeps the whole drag one undo step.
-            const hit = markerAt(point);
-            if (hit) {
-              setMarkerSelection(hit);
-              markerDragRef.current = { pointerId: event.pointerId, marker: hit };
-              event.currentTarget.setPointerCapture(event.pointerId);
-            } else {
-              setMarkerSelection(null);
-              startPan(event, point);
-            }
-            return;
-          }
-          if (placement !== 'none') {
-            // A placement click never disarms the mode (camera.md); the water
-            // tools disarm themselves (applyWaterClick).
-            const world = worldAtPixel(activeView, size, rect, point.x, point.y);
-            if (!world) return;
-            const cell = cellUnder(world);
-            applyPlacement(placement, world, elevationUnder(world));
-            // The Road tool also paints while the pointer is held down; every
-            // other tool is one cell per click, and an armed map never pans.
-            if (placement === 'road' && cell) {
-              paintRef.current = { pointerId: event.pointerId, cell };
-              event.currentTarget.setPointerCapture(event.pointerId);
-            }
-            return;
-          }
-          startPan(event, point);
+          toolDown(event, pointerPosition(event));
         }}
         onPointerMove={(event) => {
           if (!rect || !grid) return;
-          const point = pointerPosition(event);
-          const world = worldAtPixel(activeView, size, rect, point.x, point.y);
-          setTopoCursor(
-            world ? { x: world.x, y: world.y, elevation: elevationUnder(world) } : null,
-          );
-          if (landscapePlacement) {
-            const origin = landscapeOriginAt(point);
-            // Same tile → same state, so the map is not redrawn per pointer move.
-            setHovered((current) =>
-              !origin
-                ? null
-                : current?.request === landscapePlacement &&
-                    current.origin[0] === origin[0] &&
-                    current.origin[1] === origin[1]
-                  ? current
-                  : { request: landscapePlacement, origin },
-            );
-            return;
-          }
-          if (brush !== 'none') {
-            setBrushPoint(point);
-            if (brushDragRef.current === event.pointerId) {
-              const cell = brushCellAt(point);
-              if (cell) addBrushCell(brush, cell);
-            }
-            return;
-          }
-          const markerDrag = markerDragRef.current;
-          if (markerDrag && markerDrag.pointerId === event.pointerId) {
-            // The Move tool's drag: re-place the marker exactly as a placement
-            // click would (the elevation samplers and the axis locks apply),
-            // coalesced so the whole drag is one undo step.
-            if (world) {
-              applyPlacement(markerDrag.marker, world, elevationUnder(world), {
-                coalesce: `map-marker:${markerDrag.marker}`,
-              });
-            }
-            return;
-          }
-          const pathDrag = pathDragRef.current;
-          if (pathDrag && pathDrag.pointerId === event.pointerId) {
-            // The move re-places z from the terrain; a hand-set
-            // altitude is the Path screen's Node Z field, not this drag.
-            if (world) movePathNode(pathDrag.index, world.x, world.y);
-            return;
-          }
-          const paint = paintRef.current;
-          if (paint && paint.pointerId === event.pointerId) {
-            if (!world) return;
-            const cell = cellUnder(world);
-            if (!cell || (cell[0] === paint.cell[0] && cell[1] === paint.cell[1])) return;
-            paint.cell = cell;
-            applyPlacement('road', world, elevationUnder(world));
-            return;
-          }
-          const drag = dragRef.current;
-          if (!drag || drag.pointerId !== event.pointerId) return;
-          const deltaX = point.x - drag.x;
-          const deltaY = point.y - drag.y;
-          drag.x = point.x;
-          drag.y = point.y;
-          if (deltaX !== 0 || deltaY !== 0) {
-            applyView((current) => panBy(current, size, rect, deltaX, deltaY));
-          }
+          if (touch.pointerMove(event)) return;
+          toolMove(event, pointerPosition(event));
         }}
         onPointerUp={(event) => {
-          if (brushDragRef.current === event.pointerId) {
-            brushDragRef.current = null;
-            endBrushStroke();
-          } else if (markerDragRef.current?.pointerId === event.pointerId) {
-            markerDragRef.current = null;
-          } else if (pathDragRef.current?.pointerId === event.pointerId) {
-            pathDragRef.current = null;
-          } else if (paintRef.current?.pointerId === event.pointerId) {
-            paintRef.current = null;
-          } else if (dragRef.current?.pointerId === event.pointerId) {
-            dragRef.current = null;
-            setDragging(false);
-          } else {
+          if (touch.pointerUp(event)) {
+            releasePointer(event);
             return;
           }
-          releasePointer(event);
+          if (toolUp(event)) releasePointer(event);
         }}
-        onPointerCancel={() => {
-          dragRef.current = null;
-          paintRef.current = null;
-          pathDragRef.current = null;
-          markerDragRef.current = null;
-          brushDragRef.current = null;
-          endBrushStroke();
-          setBrushPoint(null);
-          setDragging(false);
+        onPointerCancel={(event) => {
+          if (touch.pointerCancel(event)) {
+            releasePointer(event);
+            return;
+          }
+          toolCancel();
         }}
         onPointerLeave={() => {
           // A captured drag keeps reporting outside the canvas; only a plain
@@ -895,6 +1037,18 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
         >
           <Focus size={16} aria-hidden />
         </Button>
+        {touchDensity ? (
+          <Button
+            type="button"
+            size="sm"
+            square
+            aria-label="Centre on target"
+            disabled={!rect}
+            onClick={centreOnTarget}
+          >
+            <Crosshair size={16} aria-hidden />
+          </Button>
+        ) : null}
         <Button
           type="button"
           size="sm"
@@ -939,12 +1093,18 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
       ) : null}
       {brush !== 'none' ? (
         <PathNote data-testid="topo-brush-note">
-          {`${brush[0]?.toUpperCase()}${brush.slice(1)} brush: click or drag the map. Esc disarms.`}
+          {`${brush[0]?.toUpperCase()}${brush.slice(1)} brush: ${
+            touchDensity
+              ? 'touch or drag the map. Pick the brush again to disarm.'
+              : 'click or drag the map. Esc disarms.'
+          }`}
         </PathNote>
       ) : null}
       {placement === 'move' ? (
         <PathNote data-testid="topo-move-note">
-          Move tool: click a marker to select it, drag to move it. M disarms.
+          {touchDensity
+            ? 'Move tool: touch and drag a marker to move it; hold it to select. Tap the Move button to disarm.'
+            : 'Move tool: click a marker to select it, drag to move it. M disarms.'}
         </PathNote>
       ) : null}
       {pathTool !== 'none' && pathNodes.length < 4 ? (

@@ -1,5 +1,6 @@
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 
+import { isTouch } from './density';
 import { NumberField } from './NumberField';
 
 const Row = styled.div`
@@ -7,6 +8,13 @@ const Row = styled.div`
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   min-width: 0;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      /* Three 48 px steppers pairs do not fit a row: one component per row. */
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    `}
 `;
 
 const Axis = styled.span`
@@ -14,12 +22,25 @@ const Axis = styled.span`
   font-size: 11px;
   text-transform: uppercase;
   margin-right: 2px;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      font-size: 14px;
+      min-width: 14px;
+    `}
 `;
 
 const Cell = styled.div`
   display: flex;
   align-items: center;
   min-width: 0;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      & > div {
+        flex: 1 1 auto;
+      }
+    `}
 `;
 
 export type Vec3 = readonly [number, number, number];

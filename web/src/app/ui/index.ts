@@ -38,3 +38,43 @@ export {
   type PanelDock,
   type PanelLayout,
 } from './panelLayout';
+export {
+  DensityProvider,
+  isTouch,
+  TOUCH_INPUT_PX,
+  TOUCH_LABEL_PX,
+  TOUCH_ROW_GAP_PX,
+  TOUCH_BUTTON_PX,
+  TOUCH_TARGET_PX,
+  useDensity,
+  withDensity,
+} from './density';
+export { Joystick, JOYSTICK_BASE_PX, type JoystickProps } from './Joystick';
+export {
+  clampToRadius,
+  stickAxes,
+  STICK_DEAD_ZONE,
+  verticalAxis,
+  ZERO_AXES,
+  type FlightAxes,
+} from './joystickMath';
+export { LayoutModeContext, useLayoutModeContext } from './layoutModeContext';
+export { MenuSheet, type MenuSheetProps } from './MenuSheet';
+export {
+  clampSideWidth,
+  SIDE_SHEET_MAX_PX,
+  SIDE_SHEET_MIN_PX,
+  SideSheet,
+  type SideSheetProps,
+} from './SideSheet';
+export { Sheet, type SheetProps } from './Sheet';
+export {
+  dragHeight,
+  PEEK_HEIGHT_PX,
+  resolveSnap,
+  snapHeights,
+  stepSnap,
+  type SheetSnap,
+  type SnapHeights,
+} from './sheetSnap';
+export { TouchToolbar, type TouchToolbarItem, type TouchToolbarProps } from './TouchToolbar';

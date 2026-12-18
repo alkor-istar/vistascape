@@ -192,6 +192,8 @@ export const menuDefinitions: readonly MenuDefinition[] = [
         action('Save BMP…', 'image-save-bmp'),
         // Shift+click asks "Use run-length compression?" and stores targa_rle.
         action('Save Targa…', 'image-save-targa'),
+        // Touch has no Shift: the explicit variant asks the same question.
+        action('Save Targa (RLE)…', 'image-save-targa-rle'),
         excluded(
           'Save PCX… (excluded — use PNG, JPG, BMP or Targa)',
           'The renderer’s PCX is the 8-bit palette framebuffer, and VistaScape renders true colour without one. Save PNG, JPG, BMP or Targa instead.',
@@ -312,6 +314,34 @@ const extraCommands: readonly Command[] = [
     run: (context) => context.runAction('redo'),
     enabled: () => true,
   },
+  // The Materials and Looks panels and the final render have no menu leaf (the
+  // Window menu is gone); pointer and touch users reach them from here, the
+  // toolbar's Panels menu and the touch overflow sheet.
+  {
+    id: 'window-materials',
+    label: 'Materials panel',
+    group: 'View',
+    path: [],
+    shortcut: acceleratorFor('window-materials') ?? 'M',
+    run: (context) => context.runAction('window-materials'),
+    enabled: () => true,
+  },
+  {
+    id: 'window-looks',
+    label: 'Looks panel',
+    group: 'View',
+    path: [],
+    run: (context) => context.runAction('window-looks'),
+    enabled: () => true,
+  },
+  {
+    id: 'render',
+    label: 'Render',
+    group: 'Image',
+    path: [],
+    run: (context) => context.runAction('render'),
+    enabled: (context) => context?.disabledActions?.render === undefined,
+  },
   // Saved cameras (U4): `document.views`, recalled in order.
   {
     id: 'view-save',
@@ -394,3 +424,33 @@ export const saveToolbarItems: readonly MenuItem[] = [
 export const helpToolbarItems: readonly MenuItem[] = menuDefinitions.find(
   (menu) => menu.id === 'help',
 )!.items;
+
+/**
+ * The toolbar's Panels menu (desktop) and its section of the touch overflow
+ * sheet: the floating panels that lost their Window-menu entries. Render Queue
+ * is the Image menu's leaf.
+ */
+export const panelsToolbarItems: readonly MenuItem[] = [
+  action('Materials panel', 'window-materials', acceleratorFor('window-materials')),
+  action('Looks panel', 'window-looks'),
+  byAction(imageItems, 'window-render-queue'),
+];
+
+export interface OverflowOptions {
+  /** The Fullscreen API is available. */
+  fullscreen: boolean;
+  /** Show Swap views (the bar has no room for the button). */
+  swap: boolean;
+}
+
+/** The touch overflow ⋯ sheet: what the top bar has no room for. */
+export function overflowToolbarItems(options: OverflowOptions): readonly MenuItem[] {
+  return [
+    action('Settings…', 'settings'),
+    submenu('Help', helpToolbarItems),
+    separator,
+    ...panelsToolbarItems,
+    ...(options.swap ? [action('Swap 3D view and map', 'swap-views')] : []),
+    ...(options.fullscreen ? [action('Fullscreen', 'toggle-fullscreen')] : []),
+  ];
+}

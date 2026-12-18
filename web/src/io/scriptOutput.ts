@@ -20,8 +20,9 @@
  */
 import { Zip, ZipPassThrough } from 'fflate';
 
-import { MemoryAnimationSink } from '@/io/animationSink';
+import { MemoryAnimationSink, type AnimationSink } from '@/io/animationSink';
 import { saveFile, type DirectorySaveSink } from '@/io/fileAccess';
+import type { OpfsSaveSink } from '@/io/opfsSink';
 
 /** One finished framing destination. */
 export interface ScriptFrameOutput {
@@ -39,9 +40,22 @@ export function frameFileStem(name: string): string {
   return base.length > 0 ? base : 'frame';
 }
 
+/**
+ * Disk-backed ZIP: the archive streams into an OPFS file (browsers without a
+ * directory picker, Android) and `deliver` hands the finished `File` to the
+ * user (a Share/Save toast) instead of `saveFile` receiving the bytes.
+ */
+export interface ZipDiskTarget {
+  sink: OpfsSaveSink;
+  /** Called with the closed file; resolves to the run's result sentence. */
+  deliver: (file: File, frames: number) => string | Promise<string>;
+}
+
 /** A streaming ZIP of the run's frame files. */
-export function createZipFrameOutput(zipName: string): ScriptFrameOutput {
-  const memory = new MemoryAnimationSink();
+export function createZipFrameOutput(zipName: string, disk?: ZipDiskTarget): ScriptFrameOutput {
+  const memory: AnimationSink & { toBytes?: () => Uint8Array } = disk
+    ? disk.sink
+    : new MemoryAnimationSink();
   let position = 0;
   let writes: Promise<void> = Promise.resolve();
   let zipError: Error | null = null;
@@ -86,8 +100,9 @@ export function createZipFrameOutput(zipName: string): ScriptFrameOutput {
       }
       await writes;
       throwIfFailed();
-      memory.close();
-      const saved = await saveFile(zipName, memory.toBytes(), '.zip', 'Frame sequence (ZIP)');
+      await memory.close();
+      if (disk) return disk.deliver(await disk.sink.getFile(), count);
+      const saved = await saveFile(zipName, memory.toBytes!(), '.zip', 'Frame sequence (ZIP)');
       return saved
         ? `Saved ${count} frame${count === 1 ? '' : 's'} to ${saved}`
         : `Rendered ${count} frame${count === 1 ? '' : 's'}; the save was cancelled`;
@@ -95,7 +110,7 @@ export function createZipFrameOutput(zipName: string): ScriptFrameOutput {
     async abort() {
       ended = true;
       await writes;
-      memory.abort();
+      await memory.abort();
     },
   };
 }

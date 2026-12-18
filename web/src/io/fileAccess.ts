@@ -10,6 +10,9 @@
  * starts: `openFileSink` returns a positional `AnimationSink` over the handle's
  * writable stream, so the output never has to be accumulated in memory.
  */
+import { pushToast } from '@/app/ui/toasts';
+import { isCoarsePointer } from '@/render/gpu/tierRuntime';
+
 import type { AnimationSink } from './animationSink';
 
 export interface OpenedFile {
@@ -72,6 +75,40 @@ function pickerTypes(accept: string, description: string): FilePickerType[] {
   return [{ description, accept: { 'application/octet-stream': extensions } }];
 }
 
+/** The extension entries (`.v4s`) of an `accept` string, lower-cased. */
+export function acceptedExtensions(accept: string): string[] {
+  return accept
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => entry.startsWith('.'));
+}
+
+/**
+ * The `accept` attribute for the fallback `<input type=file>`. Android's picker
+ * maps `accept` to MIME types and greys out files whose extension it does not
+ * know (`.v4s`), so with a coarse pointer the extension entries are dropped
+ * (MIME entries such as `image/*` stay) and `validatePickedFile` checks the
+ * choice after the fact. Desktop keeps the extension list.
+ */
+export function inputAccept(accept: string, coarse: boolean): string {
+  if (!coarse) return accept;
+  return accept
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0 && !entry.startsWith('.'))
+    .join(',');
+}
+
+/**
+ * A sentence when `name` is not one of the `accept` extensions, else null.
+ * Accepts anything when the list holds no extensions.
+ */
+export function validatePickedFile(name: string, accept: string): string | null {
+  const extensions = acceptedExtensions(accept);
+  if (extensions.length === 0 || extensions.includes(extensionOf(name))) return null;
+  return `${name} is not a supported file. Choose a ${extensions.join(', ')} file.`;
+}
+
 /** The lower-cased extension of `name` with its dot (`.v4s`), or `''`. */
 export function extensionOf(name: string): string {
   const index = name.lastIndexOf('.');
@@ -122,7 +159,9 @@ function pickWithInput(accept: string, multiple: boolean): Promise<OpenedFile[]>
   return new Promise((resolve, reject) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = accept;
+    const coarse = isCoarsePointer();
+    const inputFilter = inputAccept(accept, coarse);
+    if (inputFilter) input.accept = inputFilter;
     input.multiple = multiple;
     input.style.display = 'none';
     const cleanup = () => input.remove();
@@ -130,6 +169,16 @@ function pickWithInput(accept: string, multiple: boolean): Promise<OpenedFile[]>
       const files = Array.from(input.files ?? []);
       cleanup();
       if (files.length === 0) {
+        resolve([]);
+        return;
+      }
+      // With the extension filter dropped (coarse pointer) the picker lets
+      // anything through: reject a wrong type here, with a sentence.
+      const problem = coarse
+        ? files.map((file) => validatePickedFile(file.name, accept)).find((text) => text)
+        : null;
+      if (problem) {
+        pushToast({ tone: 'error', message: 'Cannot open that file', detail: problem });
         resolve([]);
         return;
       }
@@ -324,7 +373,14 @@ export async function openDirectorySink(): Promise<DirectorySaveSink | null> {
 
 /** Download fallback: an object URL and a temporary anchor. */
 export function download(name: string, bytes: Uint8Array): void {
-  const blob = new Blob([bytes as unknown as BlobPart], { type: 'application/octet-stream' });
+  downloadBlob(
+    name,
+    new Blob([bytes as unknown as BlobPart], { type: 'application/octet-stream' }),
+  );
+}
+
+/** Download a Blob or a disk-backed `File` without reading it into memory. */
+export function downloadBlob(name: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;

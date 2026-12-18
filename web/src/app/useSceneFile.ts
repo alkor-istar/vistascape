@@ -77,11 +77,10 @@ import {
   type ScriptHook,
 } from '@/scene/script/interpreter';
 import { decodeScriptBytes, parseScript } from '@/scene/script/parser';
-import {
-  createDirectoryFrameOutput,
-  createZipFrameOutput,
-  type ScriptFrameOutput,
-} from '@/io/scriptOutput';
+import { pushToast } from '@/app/ui/toasts';
+import { createFallbackZipOutput } from './frameOutput';
+import { classifySharedFile } from './sharedOpen';
+import { createDirectoryFrameOutput, type ScriptFrameOutput } from '@/io/scriptOutput';
 import type { RenderedFrame } from '@/render/final';
 import { useSceneStore, type SceneStoreState } from '@/scene/store';
 import { getColorMaps, whenColorMapsSettled } from '@/scene/colorMaps';
@@ -196,6 +195,8 @@ export interface SceneFileApi {
    */
   loadStartupScene: () => Promise<void>;
   openLandscape: () => Promise<void>;
+  /** Open a file handed over by the OS (share target / file handler). */
+  openSharedFile: (file: OpenedFile) => Promise<void>;
   /** Save Landscape: the native `.vscape` archive (zip of scene.json + blobs). */
   saveLandscape: () => Promise<void>;
   /**
@@ -943,6 +944,24 @@ export function useSceneFile(): SceneFileApi {
     [guard, store],
   );
 
+  /** Parse, confirm and install one height file of a known format. */
+  const importHeightFile = useCallback(
+    async (format: HeightImportFormat, file: OpenedFile): Promise<string | null> => {
+      const base = store.getState().document;
+      const parsed = await parseHeightFile(file.bytes, format, file.name);
+      if (!(await confirmHeightSummary(parsed, file.name))) {
+        return `${file.name}: import cancelled`;
+      }
+      const installed = await install(
+        file.name,
+        await heightDocument(file.name, parsed, base),
+        'import',
+      );
+      return `${installed} (${describeHeightImport(parsed)})${warningsSuffix(parsed)}`;
+    },
+    [confirmHeightSummary, install, store],
+  );
+
   const importHeightData = useCallback(
     (format: HeightImportFormat) => {
       const definition = HEIGHT_IMPORTS[format];
@@ -951,22 +970,12 @@ export function useSceneFile(): SceneFileApi {
         async () => {
           const file = await openFile(definition.accept, definition.description);
           if (!file) return null;
-          const base = store.getState().document;
-          const parsed = await parseHeightFile(file.bytes, format, file.name);
-          if (!(await confirmHeightSummary(parsed, file.name))) {
-            return `${file.name}: import cancelled`;
-          }
-          const installed = await install(
-            file.name,
-            await heightDocument(file.name, parsed, base),
-            'import',
-          );
-          return `${installed} (${describeHeightImport(parsed)})${warningsSuffix(parsed)}`;
+          return importHeightFile(format, file);
         },
         LOAD,
       );
     },
-    [confirmHeightSummary, guard, install, store],
+    [guard, importHeightFile],
   );
 
   const importBinaryElevation = useCallback(
@@ -1139,7 +1148,9 @@ export function useSceneFile(): SceneFileApi {
             frameOutput =
               request.output.mode === 'directory' && directory
                 ? createDirectoryFrameOutput(directory)
-                : createZipFrameOutput(`${outputBase.split(/[\\/]/).pop() ?? 'frames'}.zip`);
+                : await createFallbackZipOutput(
+                    `${outputBase.split(/[\\/]/).pop() ?? 'frames'}.zip`,
+                  );
           }
           const outputFormat: ScriptFrameFormat = request?.output?.format ?? 'png';
           const pendingFrames: Promise<void>[] = [];
@@ -1273,6 +1284,27 @@ export function useSceneFile(): SceneFileApi {
   );
 
   /**
+   * Open a file that arrived from outside the app (share target, installed file
+   * handler) through the same paths as the File menu: scenes confirm unsaved
+   * edits, heightmaps show their import summary, scripts run without output.
+   */
+  const openSharedFile = useCallback(
+    (file: OpenedFile) => {
+      const kind = classifySharedFile(file.name);
+      if (kind.kind === 'unsupported') {
+        pushToast({ tone: 'error', message: 'Cannot open that file', detail: kind.reason });
+        return Promise.resolve();
+      }
+      if (kind.kind === 'script') return runScriptFile({ file, output: null });
+      if (kind.kind === 'height') {
+        return guard('Open shared file', async () => importHeightFile(kind.format, file), LOAD);
+      }
+      return guard('Open shared file', () => open(file.name, file.bytes, 'open'), LOAD);
+    },
+    [guard, importHeightFile, open, runScriptFile],
+  );
+
+  /**
    * The confirmation's answers. Save goes through Save Landscape (a non-load
    * guarded action, so it runs while the load that asked is still in flight)
    * and continues only when the scene came out clean: a cancelled picker, a
@@ -1318,6 +1350,7 @@ export function useSceneFile(): SceneFileApi {
       newScene,
       loadStartupScene,
       openLandscape,
+      openSharedFile,
       saveLandscape,
       exportV4s,
       saveElevationsOnly,
@@ -1347,6 +1380,7 @@ export function useSceneFile(): SceneFileApi {
       newScene,
       loadStartupScene,
       openLandscape,
+      openSharedFile,
       saveLandscape,
       exportV4s,
       saveElevationsOnly,

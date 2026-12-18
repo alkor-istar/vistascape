@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   clearRestorePromptPreference,
+  flushAutosave,
   installAutosave,
   loadAutosave,
   loadRestorePromptDisabled,
@@ -308,5 +309,27 @@ describe('an autosave record that no longer migrates', () => {
     await expect(loadAutosave({ onUnreadable })).resolves.toBeNull();
     expect(onUnreadable.mock.calls[0]![1]).toBe(false);
     expect(records.has(UNREADABLE_AUTOSAVE_KEY)).toBe(false);
+  });
+});
+
+describe('flushAutosave', () => {
+  it('writes a pending edit now and resolves once it has landed', async () => {
+    const store = fakeStore(0);
+    const dispose = installAutosave(store, { delay: 2000 });
+    store.edit(1, 'a.vscape');
+    expect(records.has('last-session')).toBe(false);
+    const done = flushAutosave();
+    await vi.advanceTimersByTimeAsync(0);
+    await done;
+    expect(records.has('last-session')).toBe(true);
+    dispose();
+  });
+
+  it('resolves immediately when no autosave is installed or nothing is pending', async () => {
+    await expect(flushAutosave()).resolves.toBeUndefined();
+    const dispose = installAutosave(fakeStore(0));
+    await expect(flushAutosave()).resolves.toBeUndefined();
+    expect(puts).toBe(0);
+    dispose();
   });
 });

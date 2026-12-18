@@ -7,8 +7,12 @@
  */
 import styled from 'styled-components';
 
+import { OfflineSettings } from '@/app/OfflineSettings';
 import { setFeatureSettings, useFeatureSettings } from '@/app/featureSettings';
 import { DEFAULT_TILE_TEMPLATE, TERRAIN_TILES_ATTRIBUTION } from '@/io/onlineTiles';
+import { setLayoutOverride, useLayoutOverride, type LayoutOverride } from '@/app/layoutOverride';
+import { setTierOverride, useTierOverride } from '@/app/tierSetting';
+import type { TierOverride } from '@/render/gpu/tier';
 import { themeOptions, type ThemePreference } from '@/app/theme';
 import { Button, Dialog, SelectField, TextField, Toggle } from '@/app/ui';
 
@@ -37,6 +41,20 @@ const Note = styled.p`
   line-height: 1.5;
 `;
 
+const layoutOptions: readonly { label: string; value: LayoutOverride }[] = [
+  { label: 'Auto (detect the device)', value: 'auto' },
+  { label: 'Desktop', value: 'desktop' },
+  { label: 'Tablet (touch)', value: 'tablet' },
+  { label: 'Phone (touch)', value: 'phone' },
+];
+
+const TIER_OPTIONS: { value: TierOverride; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'low', label: 'Low' },
+  { value: 'mid', label: 'Mid' },
+  { value: 'high', label: 'High' },
+];
+
 export interface SettingsDialogProps {
   open: boolean;
   onClose: () => void;
@@ -51,6 +69,8 @@ export function SettingsDialog({
   onThemeChange,
 }: SettingsDialogProps) {
   const settings = useFeatureSettings();
+  const layoutOverride = useLayoutOverride();
+  const tierOverride = useTierOverride();
 
   return (
     <Dialog
@@ -70,6 +90,34 @@ export function SettingsDialog({
             onChange={onThemeChange}
             width={200}
           />
+        </Section>
+        <Section aria-label="Layout">
+          <Heading>Layout</Heading>
+          <SelectField<LayoutOverride>
+            ariaLabel="Layout mode"
+            value={layoutOverride}
+            options={layoutOptions}
+            onChange={setLayoutOverride}
+            width={240}
+          />
+          <Note>
+            Auto picks the layout from the pointer and the window size. Choose another one to try
+            the touch layouts with a mouse, or to force the desktop layout on a tablet.
+          </Note>
+        </Section>
+        <Section aria-label="Graphics quality">
+          <Heading>Graphics quality</Heading>
+          <SelectField<TierOverride>
+            ariaLabel="Quality tier"
+            value={tierOverride}
+            options={TIER_OPTIONS}
+            onChange={setTierOverride}
+            width={200}
+          />
+          <Note>
+            Auto picks the preview and shadow budgets from your device. Lower tiers use less memory
+            and battery; the tier never changes a saved scene or a render's composition.
+          </Note>
         </Section>
         <Section aria-label="Experimental features">
           <Heading>Experimental</Heading>
@@ -127,6 +175,7 @@ export function SettingsDialog({
             {TERRAIN_TILES_ATTRIBUTION}
           </Note>
         </Section>
+        <OfflineSettings />
       </div>
     </Dialog>
   );

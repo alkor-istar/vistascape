@@ -2,14 +2,14 @@
  * Building blocks the screens share: the group/note layout, the one-call
  * settings write and the slider + number pair.
  */
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 
 import {
   setEnhancedToggle,
   useFeatureSettings,
   type EnhancedToggleId,
 } from '@/app/featureSettings';
-import { NumberField, SliderField, Toggle } from '@/app/ui';
+import { isTouch, NumberField, SliderField, Toggle } from '@/app/ui';
 import type { SceneSettings } from '@/scene/schema.gen';
 import { useSceneStore } from '@/scene/store';
 
@@ -21,7 +21,7 @@ export const Row = styled.div`
   min-width: 0;
 `;
 
-export const Group = styled.div`
+export const Group = styled.div.attrs(() => ({ 'data-group': '' }) as Record<string, string>)`
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -48,6 +48,19 @@ export const SliderRow = styled.div`
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;
   align-items: center;
+
+  /* Touch steppers are 48 px each: in a narrow column the number field goes
+     under the slider rather than squeezing its track to nothing. */
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      display: flex;
+      flex-wrap: wrap;
+
+      > :first-child {
+        flex: 1 1 150px;
+      }
+    `}
 `;
 
 export const Status = styled.div`

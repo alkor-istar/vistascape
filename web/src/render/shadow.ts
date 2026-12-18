@@ -30,6 +30,7 @@ import {
   type Vec3,
 } from './camera';
 import { tierValue, type QualityTier } from './gpu/device';
+import { shadowMapEdge } from './gpu/tier';
 
 /** The preview's shadow-map edge, in texels. */
 export const SHADOW_MAP_PREVIEW = 1024;
@@ -110,8 +111,8 @@ export function quantiseHalfSize(value: number): number {
 }
 
 /** The shadow map's edge for a render target (the preview draws a smaller map). */
-export function shadowMapSize(target: 'preview' | 'final'): number {
-  return target === 'final' ? SHADOW_MAP_FINAL : SHADOW_MAP_PREVIEW;
+export function shadowMapSize(target: 'preview' | 'final', tier: QualityTier = 'high'): number {
+  return shadowMapEdge(target, tier);
 }
 
 /**

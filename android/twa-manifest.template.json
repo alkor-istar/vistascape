@@ -1,0 +1,55 @@
+{
+  "packageId": "org.example.vistascape",
+  "host": "todo-origin.example.invalid",
+  "name": "VistaScape",
+  "launcherName": "VistaScape",
+  "display": "standalone",
+  "orientation": "default",
+  "themeColor": "#d3d8d4",
+  "themeColorDark": "#262c28",
+  "navigationColor": "#d3d8d4",
+  "navigationColorDark": "#262c28",
+  "navigationDividerColor": "#d3d8d4",
+  "navigationDividerColorDark": "#262c28",
+  "backgroundColor": "#d3d8d4",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://todo-origin.example.invalid/icons/icon-512.png",
+  "maskableIconUrl": "https://todo-origin.example.invalid/icons/icon-maskable-512.png",
+  "webManifestUrl": "https://todo-origin.example.invalid/manifest.webmanifest",
+  "fullScopeUrl": "https://todo-origin.example.invalid/",
+  "splashScreenFadeOutDuration": 300,
+  "fallbackType": "customtabs",
+  "enableSiteSettingsShortcut": false,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "minSdkVersion": 21,
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shareTarget": {
+    "action": "/share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "files": [
+        {
+          "name": "files",
+          "accept": [
+            ".v4s",
+            ".scm",
+            ".dem",
+            ".vscape",
+            ".cld",
+            ".scr",
+            "image/*"
+          ]
+        }
+      ]
+    }
+  },
+  "signingKey": {
+    "path": "../../vistascape-keys/vistascape-upload.jks",
+    "alias": "vistascape-upload"
+  },
+  "features": {}
+}

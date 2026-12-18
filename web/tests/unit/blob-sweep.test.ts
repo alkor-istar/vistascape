@@ -6,14 +6,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  IndexedDbBlobStore,
-  MemoryBlobStore,
-  pinBlobs,
-  resetBlobPins,
-  sha256Hex,
-} from '@/io/blobStore';
+import { IndexedDbBlobStore, MemoryBlobStore, pinBlobs, resetBlobPins } from '@/io/blobStore';
 import { collectBlobIds, createBlobSweeper, sweepUnreferencedBlobs } from '@/io/blobSweep';
+import { sha256Hex } from '@/io/sha256';
 import { createDefaultDocument } from '@/scene/document';
 import { createSceneStore } from '@/scene/store';
 
@@ -33,7 +28,7 @@ afterEach(() => {
 
 describe('collectBlobIds', () => {
   it('finds sha-256 ids and …blobId values anywhere, skipping binary data', async () => {
-    const id = await sha256Hex(bytes(1));
+    const id = sha256Hex(bytes(1));
     const found = collectBlobIds({
       a: [{ path: ['terrain', 'source'], value: { kind: 'imported', blobId: id } }],
       cloudPatternBlobId: 'short-test-id',

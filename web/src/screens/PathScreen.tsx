@@ -18,9 +18,19 @@
  * scrubs the same frame and drags node altitudes as ordinary node edits.
  */
 import { useEffect, useRef, useState } from 'react';
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 
-import { Button, Field, NumberField, SelectField, SliderField, Stack, Toggle } from '@/app/ui';
+import {
+  Button,
+  Field,
+  isTouch,
+  NumberField,
+  SelectField,
+  SliderField,
+  Stack,
+  TOUCH_TARGET_PX,
+  Toggle,
+} from '@/app/ui';
 import { openFile, saveFile, withExtension } from '@/io/fileAccess';
 import { setPreviewCameraOverride } from '@/render/previewCamera';
 import { clearTrackOverride, setTrackFrame } from '@/render/trackOverride';
@@ -98,6 +108,13 @@ const NodeRow = styled.button<{ $selected: boolean }>`
   text-align: left;
   cursor: pointer;
   min-width: 0;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      min-height: ${TOUCH_TARGET_PX}px;
+      align-items: center;
+      font-size: 14px;
+    `}
 `;
 
 const NodeCell = styled.span`

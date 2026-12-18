@@ -7,7 +7,7 @@ export { menuDefinitions } from '@/app/commands';
 
 import appIcon from '../../../assets/icon.svg';
 
-const Bar = styled.header<{ $stacked: boolean }>`
+const Bar = styled.header<{ $stacked: boolean; $touch: boolean }>`
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -19,6 +19,18 @@ const Bar = styled.header<{ $stacked: boolean }>`
   flex: none;
   position: relative;
   z-index: 500;
+
+  /* Touch layouts: one full-width 48 dp row, never stacked or wrapped (the
+     page root already pads by the safe-area insets). */
+  ${({ $touch }) =>
+    $touch
+      ? `
+    flex-wrap: nowrap;
+    min-height: 48px;
+    padding: 0 4px;
+    gap: 6px;
+  `
+      : ''}
 
   /* Sidebar variant: title and search on one row, the menus wrapping below. */
   ${({ $stacked, theme }) =>
@@ -98,12 +110,14 @@ export interface MenuBarProps {
   toolbar?: ReactNode;
   /** Lay out for the left sidebar: title + actions row, toolbar wrapping below. */
   stacked?: boolean;
+  /** Touch layouts (tablet, phone): a single 48 dp top-bar row. */
+  touch?: boolean;
 }
 
 /** The application header: icon, title, and the quick-action toolbar. */
-export function MenuBar({ actions, toolbar, stacked = false }: MenuBarProps) {
+export function MenuBar({ actions, toolbar, stacked = false, touch = false }: MenuBarProps) {
   return (
-    <Bar $stacked={stacked} aria-label="Application toolbar">
+    <Bar $stacked={stacked} $touch={touch} aria-label="Application toolbar">
       <TitleIcon src={appIcon} alt="" aria-hidden />
       <Title>VistaScape</Title>
       <ToolbarSlot $stacked={stacked}>{toolbar}</ToolbarSlot>

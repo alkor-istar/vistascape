@@ -57,6 +57,8 @@
  * exact (before the wave normal's perturbation).
  */
 import { type CameraFrame, type Mat4, type Vec3 } from './camera';
+import type { QualityTier } from './gpu/device';
+import { waterReflectionScale } from './gpu/tier';
 
 /**
  * The world height of the flat sea surface (see the module comment): the
@@ -167,18 +169,27 @@ export function mirrorViewProjection(viewProj: Mat4, planeZ: number = WATER_PLAN
   return out;
 }
 
+/** The reflection target's size relative to the drawn frame (half resolution). */
+export const REFLECTION_BASE_SCALE = 0.5;
+
+/** The reflection target's scale relative to the frame on `tier` (0.5 on mid/high, 0.25 on low). */
+export function reflectionScaleForTier(tier: QualityTier): number {
+  return REFLECTION_BASE_SCALE * waterReflectionScale(tier);
+}
+
 /**
- * The half-resolution reflection target's size (at least 1×1). This is the
+ * The reflection target's size (at least 1×1). This is the
  * *drawn target* size (a tile's width/height, or the canvas), not the frame's:
  * the reflection has to cover the same pixels the main pass writes.
  */
 export function reflectionTargetSize(
   width: number,
   height: number,
+  scale: number = REFLECTION_BASE_SCALE,
 ): { width: number; height: number } {
-  const half = (value: number): number =>
-    Math.max(1, Math.ceil((Number.isFinite(value) ? value : 1) / 2));
-  return { width: half(width), height: half(height) };
+  const scaled = (value: number): number =>
+    Math.max(1, Math.ceil((Number.isFinite(value) ? value : 1) * scale));
+  return { width: scaled(width), height: scaled(height) };
 }
 
 /**
@@ -187,12 +198,15 @@ export function reflectionTargetSize(
  * size makes the same projection matrix produce the same NDC image at half
  * resolution (the M×M square may have a negative y — the integer-frame crop).
  */
-export function reflectionViewport(viewport: ViewportRect): ViewportRect {
+export function reflectionViewport(
+  viewport: ViewportRect,
+  scale: number = REFLECTION_BASE_SCALE,
+): ViewportRect {
   return {
-    x: Math.floor(viewport.x / 2),
-    y: Math.floor(viewport.y / 2),
-    width: Math.max(1, Math.ceil(viewport.width / 2)),
-    height: Math.max(1, Math.ceil(viewport.height / 2)),
+    x: Math.floor(viewport.x * scale),
+    y: Math.floor(viewport.y * scale),
+    width: Math.max(1, Math.ceil(viewport.width * scale)),
+    height: Math.max(1, Math.ceil(viewport.height * scale)),
   };
 }
 
@@ -201,8 +215,12 @@ export function reflectionViewport(viewport: ViewportRect): ViewportRect {
  * reflection: half the drawn frame's pixel offset, normalised by the target's
  * own size.
  */
-export function reflectionUvScale(width: number, height: number): [number, number] {
-  return [0.5 / Math.max(1, width), 0.5 / Math.max(1, height)];
+export function reflectionUvScale(
+  width: number,
+  height: number,
+  scale: number = REFLECTION_BASE_SCALE,
+): [number, number] {
+  return [scale / Math.max(1, width), scale / Math.max(1, height)];
 }
 
 /**

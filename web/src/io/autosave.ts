@@ -168,6 +168,18 @@ export function shouldOfferRestore(
   return record !== null && !promptDisabled;
 }
 
+/** Flushers of every installed autosave, so the app can flush before a reload. */
+const activeFlushers = new Set<() => Promise<void>>();
+
+/**
+ * Write any pending autosave now and resolve when it has landed (the same
+ * flush `pagehide` triggers). Used before applying an app update and when a
+ * long job starts (callers there may ignore the promise).
+ */
+export async function flushAutosave(): Promise<void> {
+  await Promise.all([...activeFlushers].map((flush) => flush()));
+}
+
 export interface AutosaveOptions {
   /** Debounce window in ms (default 2000). */
   delay?: number;
@@ -207,6 +219,9 @@ export function installAutosave(
   /** Bumped per write: only the latest write's success moves `lastKey`. */
   let writeSeq = 0;
 
+  /** The latest write started by `flush`, for `flushAutosave` to await. */
+  let lastWrite: Promise<void> = Promise.resolve();
+
   const flush = () => {
     if (timer !== null) {
       clearTimeout(timer);
@@ -230,6 +245,7 @@ export function installAutosave(
     } catch (error) {
       write = Promise.reject(error);
     }
+    lastWrite = write.catch(() => undefined);
     write.then(
       () => {
         if (seq !== writeSeq) return;
@@ -243,6 +259,12 @@ export function installAutosave(
       },
     );
   };
+
+  const flushAndWait = async () => {
+    flush();
+    await lastWrite;
+  };
+  activeFlushers.add(flushAndWait);
 
   const unsubscribe = store.subscribe(() => {
     if (timer !== null) clearTimeout(timer);
@@ -258,6 +280,7 @@ export function installAutosave(
   if (hasWindow) window.addEventListener('pagehide', flush);
 
   return () => {
+    activeFlushers.delete(flushAndWait);
     unsubscribe();
     if (hasDocument) document.removeEventListener('visibilitychange', onVisibilityChange);
     if (hasWindow) window.removeEventListener('pagehide', flush);

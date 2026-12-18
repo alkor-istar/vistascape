@@ -1,7 +1,8 @@
+import { useRef, useState } from 'react';
 import { MenuList, MenuListItem, Separator } from 'react95';
 import styled from 'styled-components';
 
-import type { MenuItem } from '@/app/commands';
+import type { MenuItem, MenuLeaf } from '@/app/commands';
 import { acceleratorFor } from '@/app/shortcuts';
 
 export const Menu = styled(MenuList)`
@@ -12,7 +13,8 @@ const SubmenuItem = styled(MenuListItem)`
   position: relative;
 
   &:hover > ul,
-  &:focus-within > ul {
+  &:focus-within > ul,
+  &[data-open='true'] > ul {
     display: block;
   }
 `;
@@ -64,21 +66,13 @@ export function MenuItems({ items, disabledActions, onAction, onClose }: MenuIte
         }
         if (entry.items) {
           return (
-            // A submenu parent is not a placeholder: it opens a menu that may hold
-            // working actions, so it must not be aria-disabled (that also makes
-            // assistive tech and automated clicks treat the whole subtree as dead).
-            <SubmenuItem key={entry.label} aria-haspopup="menu" tabIndex={0}>
-              {entry.label}
-              <Arrow aria-hidden>▸</Arrow>
-              <Submenu role="menu" aria-label={entry.label}>
-                <MenuItems
-                  items={entry.items}
-                  disabledActions={disabledActions}
-                  onAction={onAction}
-                  onClose={onClose}
-                />
-              </Submenu>
-            </SubmenuItem>
+            <SubmenuParent
+              key={entry.label}
+              entry={entry}
+              disabledActions={disabledActions}
+              onAction={onAction}
+              onClose={onClose}
+            />
           );
         }
         const actionId = entry.action;
@@ -107,5 +101,52 @@ export function MenuItems({ items, disabledActions, onAction, onClose }: MenuIte
         );
       })}
     </>
+  );
+}
+
+/**
+ * A submenu parent opens on hover/focus and on tap or click: `:hover` never
+ * fires reliably on touch, so the click toggles `data-open` as well. A click
+ * inside the open submenu belongs to its leaves and does not toggle.
+ */
+function SubmenuParent({
+  entry,
+  disabledActions,
+  onAction,
+  onClose,
+}: Omit<MenuItemsProps, 'items'> & { entry: MenuLeaf }) {
+  const [open, setOpen] = useState(false);
+  const listRef = useRef<HTMLUListElement>(null);
+  return (
+    // A submenu parent is not a placeholder: it opens a menu that may hold
+    // working actions, so it must not be aria-disabled (that also makes
+    // assistive tech and automated clicks treat the whole subtree as dead).
+    <SubmenuItem
+      aria-haspopup="menu"
+      aria-expanded={open}
+      tabIndex={0}
+      data-open={open}
+      onClick={(event) => {
+        if (listRef.current?.contains(event.target as Node)) return;
+        setOpen((current) => !current);
+      }}
+      onKeyDown={(event) => {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          setOpen((current) => !current);
+        }
+      }}
+    >
+      {entry.label}
+      <Arrow aria-hidden>▸</Arrow>
+      <Submenu ref={listRef} role="menu" aria-label={entry.label}>
+        <MenuItems
+          items={entry.items ?? []}
+          disabledActions={disabledActions}
+          onAction={onAction}
+          onClose={onClose}
+        />
+      </Submenu>
+    </SubmenuItem>
   );
 }

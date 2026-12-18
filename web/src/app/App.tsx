@@ -11,6 +11,7 @@ import { HelpDialogs, type HelpDialogId } from '@/app/HelpDialogs';
 import { imageFormatFromName } from '@/app/helpFacts';
 import type { PaletteHost } from '@/app/paletteEntries';
 import { focusParamWhenReady } from '@/app/paletteFocus';
+import { useGridCapOffer } from '@/app/gridCapOffer';
 import { ImageWindow } from '@/app/ImageWindow';
 import { RenderProgressDialog } from '@/app/RenderProgress';
 import { RunScriptDialog } from '@/app/RunScriptDialog';
@@ -25,6 +26,7 @@ import { UnsavedChangesDialog } from '@/app/UnsavedChangesDialog';
 import { markTestBridgeReady } from '@/app/testMode';
 import { useBeforeUnloadPrompt } from '@/app/useBeforeUnloadPrompt';
 import { useGlobalShortcuts } from '@/app/useGlobalShortcuts';
+import { renderShareAction } from '@/app/shareImage';
 import { pushToast } from '@/app/ui/toasts';
 import { GlobalStyle } from '@/app/GlobalStyle';
 import { QuickToolbar } from '@/app/layout/QuickToolbar';
@@ -37,7 +39,11 @@ import { TopoMap } from '@/app/layout/TopoMap';
 import { Viewport, type ViewportSize } from '@/app/layout/Viewport';
 import { ViewportHost, ViewportSlot } from '@/app/layout/ViewportHost';
 import { themes } from '@/app/theme';
-import { stackCss, Toaster } from '@/app/ui';
+import { useBackEntry } from '@/app/backStack';
+import { toggleFullscreen } from '@/app/fullscreen';
+import { PhoneShell, TabletShell, disarmMapTools, useMapToolArmed } from '@/app/layout/TouchShell';
+import { DensityProvider, LayoutModeContext, stackCss, Toaster } from '@/app/ui';
+import { densityForMode, useLayoutMode } from '@/app/useLayoutMode';
 import { useHashRoute } from '@/app/useHashRoute';
 import { useKernel } from '@/app/useKernel';
 import { useMediaQuery } from '@/app/useMediaQuery';
@@ -174,9 +180,15 @@ export function App() {
   const kernel = useKernel();
   const file = useSceneFile();
   const isNarrow = useMediaQuery('(max-width: 900px)');
+  // Tablet and phone replace the drawers with the touch shell (view plus the same panels);
+  // desktop and the fine-pointer narrow layout keep today's shell.
+  const mode = useLayoutMode();
+  const touchMode = mode === 'tablet' || mode === 'phone';
   // Closing the tab with unsaved work asks first (autosave's pagehide flush is
   // the safety net, not a substitute for the prompt).
   useBeforeUnloadPrompt();
+  // A loaded landscape over the device's grid cap offers a downsample (touch only).
+  useGridCapOffer();
 
   const [drawer, setDrawer] = useState<'left' | 'right' | null>(null);
   const [screenId, setScreenId] = useState<ScreenId>(defaultScreenId);
@@ -202,6 +214,15 @@ export function App() {
   // `Render` or an animation export. Those share one renderer, so a second
   // render may not start meanwhile (RV6).
   const finalRenderBusy = useFinalRenderBusy();
+  const renderBusy = rendering || finalRenderBusy;
+  // Menu/palette actions that are off for now, with the reason.
+  const disabledActions = useMemo(
+    () => ({
+      ...hdrDisabledActions,
+      ...(renderBusy ? { render: 'A render is already running' } : {}),
+    }),
+    [hdrDisabledActions, renderBusy],
+  );
   // The "Session closed" state. Closing the session swaps the workspace for
   // `ClosedScreen`; nothing unmounts, so Reopen gets the same editor (and
   // scene) back without a page reload. The exit confirmation is the shared
@@ -294,7 +315,7 @@ export function App() {
   const group =
     screenGroups.find((entry) => entry.screens.includes(activeScreenId)) ?? defaultGroup;
   // Drawers only exist in the narrow layout; widening the window closes them.
-  const openDrawer = isNarrow ? drawer : null;
+  const openDrawer = isNarrow && !touchMode ? drawer : null;
 
   /** A section click clears a cross-screen link, so the user's choice wins. */
   const selectScreen = useCallback((next: ScreenId) => {
@@ -326,16 +347,21 @@ export function App() {
   const focusPanel = useCallback(
     (panel: 'topo' | 'view' | 'screens' | 'image') => {
       if (panel === 'screens') {
-        if (isNarrow) setDrawer('right');
+        if (!touchMode && isNarrow) setDrawer('right');
       } else if (panel === 'topo' || panel === 'view') {
-        const inLeftDrawer = panel === (swapped ? 'view' : 'topo');
-        if (isNarrow && inLeftDrawer) setDrawer('left');
+        if (touchMode) {
+          // The touch layout has one centre view: bring the requested one there.
+          setSwapped(panel === 'topo');
+        } else {
+          const inLeftDrawer = panel === (swapped ? 'view' : 'topo');
+          if (isNarrow && inLeftDrawer) setDrawer('left');
+        }
       } else {
         setImageOpen(true);
       }
       setFocusRequest((current) => ({ panel, nonce: (current?.nonce ?? 0) + 1 }));
     },
-    [isNarrow, swapped],
+    [isNarrow, swapped, touchMode],
   );
 
   useEffect(() => {
@@ -385,7 +411,11 @@ export function App() {
         });
         setImageOpen(true);
         setMessage(`Rendered ${frame.width} × ${frame.height}`);
-        pushToast({ tone: 'success', message: `Rendered ${frame.width} × ${frame.height}` });
+        pushToast({
+          tone: 'success',
+          message: `Rendered ${frame.width} × ${frame.height}`,
+          ...renderShareAction(frame.dataUrl),
+        });
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         setMessage(`Render failed: ${detail}`);
@@ -708,6 +738,8 @@ export function App() {
         'image-save-bmp': async () => saveImage('bmp'),
         // Shift+Save Targa asks the RLE question (F1).
         'image-save-targa': async () => saveImage('targa', { shiftKey: modifiers?.shiftKey }),
+        // The explicit variant for touch, which has no Shift.
+        'image-save-targa-rle': async () => saveImage('targa', { shiftKey: true }),
         'image-load-pcx': async () => loadImage('image-load-pcx'),
         'image-load-bmp': async () => loadImage('image-load-bmp'),
         'image-load-jpg': async () => loadImage('image-load-jpg'),
@@ -724,6 +756,9 @@ export function App() {
         'window-focus-view': async () => focusPanel('view'),
         'window-focus-screens': async () => focusPanel('screens'),
         'window-image': async () => focusPanel('image'),
+        render: async () => handleRender(),
+        'swap-views': async () => handleSwap(),
+        'toggle-fullscreen': async () => toggleFullscreen(),
         'window-materials': async () => useMaterialUi.getState().togglePanel(),
         'window-material-toolbar': async () => toggleToolbar(),
         'window-looks': async () => useLooksUi.getState().togglePanel(),
@@ -758,8 +793,11 @@ export function App() {
       exportElevations,
       file,
       focusPanel,
+      handleRender,
+      handleSwap,
       loadImage,
       requestExit,
+      saveHdr,
       saveImage,
       selectScreen,
     ],
@@ -773,12 +811,12 @@ export function App() {
   const paletteHost = useMemo<PaletteHost>(
     () => ({
       runAction: handleMenuAction,
-      disabledActions: hdrDisabledActions,
+      disabledActions,
       showScreen: (screen, options) => {
         if (screen === 'topo') focusPanel('topo');
         else if (screen === 'preview') focusPanel('view');
         else if (isGroupedScreen(screen)) {
-          if (isNarrow) setDrawer('right');
+          if (!touchMode && isNarrow) setDrawer('right');
           selectScreen(screen);
           const param = options?.param;
           if (param) {
@@ -796,7 +834,7 @@ export function App() {
         globalThis.open(`guide.html#${anchor}`, '_blank', 'noopener');
       },
     }),
-    [focusPanel, handleMenuAction, hdrDisabledActions, isNarrow, selectScreen],
+    [disabledActions, focusPanel, handleMenuAction, isNarrow, selectScreen, touchMode],
   );
 
   // Global shortcuts from the registry (S2): Escape stops a running
@@ -821,6 +859,13 @@ export function App() {
       canRedo: useSceneStore.getState().future.length > 0,
     }),
   );
+
+  // The Android Back button closes an armed map tool or the Image window
+  // before it leaves the app (dialogs and sheets register themselves).
+  const mapToolArmed = useMapToolArmed();
+  useBackEntry(touchMode && mapToolArmed, disarmMapTools);
+  const closeImage = useCallback(() => setImageOpen(false), []);
+  useBackEntry(touchMode && imageOpen, closeImage);
 
   useEffect(() => {
     if (!drawer) return;
@@ -865,7 +910,7 @@ export function App() {
 
   const themeActions = (
     <>
-      {isNarrow ? (
+      {isNarrow && !touchMode ? (
         <>
           <ActionButton type="button" onClick={() => setDrawer('left')}>
             {swapped ? '3D view' : 'Topo'}
@@ -888,156 +933,195 @@ export function App() {
           onNewScene={() => void handleMenuAction('new-scene')}
           onSearch={() => setPaletteOpen(true)}
           onAction={handleMenuAction}
-          disabledActions={hdrDisabledActions}
+          disabledActions={disabledActions}
+          onRender={handleRender}
+          renderDisabled={renderBusy}
+          onSwap={handleSwap}
+          swapped={swapped}
         />
       }
-      stacked={!isNarrow && !isGallery}
+      stacked={!isNarrow && !isGallery && !touchMode}
+      touch={touchMode}
     />
   );
+
+  const floatingPanels = (
+    <>
+      <MaterialsPanel />
+      <LooksPanel />
+      <RenderQueuePanel />
+    </>
+  );
+  const statusBar = (
+    <StatusBar
+      message={message}
+      progress={rendering ? renderProgress : null}
+      viewport={viewport}
+      kernel={kernel}
+      themeMode={themeState.mode}
+    />
+  );
+  const showTouchShell = touchMode && !isGallery;
+  const touchShellProps = {
+    menuBar,
+    swapped,
+    onSwap: handleSwap,
+    screens: right,
+    panels: floatingPanels,
+  };
 
   return (
     <StyleSheetManager shouldForwardProp={(prop) => isPropValid(prop)}>
       <ThemeProvider theme={themes[themeState.mode]}>
-        <GlobalStyle />
-        <Shell>
-          {/* The single viewport lives in this portal for the whole session,
+        <DensityProvider density={densityForMode(mode)}>
+          <LayoutModeContext.Provider value={mode}>
+            <GlobalStyle />
+            <Shell>
+              {/* The single viewport lives in this portal for the whole session,
               whichever layout slot is showing it. */}
-          <ViewportHost viewport={viewportView}>
-            {sessionClosed ? (
-              // The session's screens, dialogs and the menu are gone; only Reopen
-              // (and the session glue, whose autosave is now off) remain.
-              <ClosedScreen onReopen={reopenSession} />
-            ) : (
-              <>
-                {isNarrow || isGallery ? menuBar : null}
-                {isGallery ? (
-                  <Gallery />
+              <ViewportHost viewport={viewportView}>
+                {sessionClosed ? (
+                  // The session's screens, dialogs and the menu are gone; only Reopen
+                  // (and the session glue, whose autosave is now off) remain.
+                  <ClosedScreen onReopen={reopenSession} />
                 ) : (
-                  <Grid $narrow={isNarrow}>
-                    {isNarrow ? null : (
-                      <SidebarColumn>
-                        {menuBar}
-                        {left}
-                      </SidebarColumn>
-                    )}
-                    {swapped ? (
-                      <TopoMap onSwap={handleSwap} swapped={swapped} />
+                  <>
+                    {showTouchShell ? (
+                      mode === 'phone' ? (
+                        <PhoneShell {...touchShellProps} />
+                      ) : (
+                        <TabletShell {...touchShellProps} statusBar={statusBar} />
+                      )
                     ) : (
-                      <MaterialToolbarFrame>
-                        <ViewportSlot />
-                      </MaterialToolbarFrame>
+                      <>
+                        {isNarrow || isGallery ? menuBar : null}
+                        {isGallery ? (
+                          <Gallery />
+                        ) : (
+                          <Grid $narrow={isNarrow}>
+                            {isNarrow ? null : (
+                              <SidebarColumn>
+                                {menuBar}
+                                {left}
+                              </SidebarColumn>
+                            )}
+                            {swapped ? (
+                              <TopoMap onSwap={handleSwap} swapped={swapped} />
+                            ) : (
+                              <MaterialToolbarFrame>
+                                <ViewportSlot />
+                              </MaterialToolbarFrame>
+                            )}
+                            {isNarrow ? null : right}
+                            {floatingPanels}
+                          </Grid>
+                        )}
+                      </>
                     )}
-                    {isNarrow ? null : right}
-                    <MaterialsPanel />
-                    <LooksPanel />
-                    <RenderQueuePanel />
-                  </Grid>
-                )}
-                {openDrawer ? (
-                  <DrawerOverlay
-                    onMouseDown={(event) => {
-                      if (event.target === event.currentTarget) setDrawer(null);
-                    }}
-                  >
-                    <DrawerPanel $side={openDrawer} data-testid={`drawer-${openDrawer}`}>
-                      <DrawerHead>
-                        <ActionButton
-                          type="button"
-                          onClick={() => setDrawer(null)}
-                          aria-label="Close drawer"
-                        >
-                          ✕
-                        </ActionButton>
-                      </DrawerHead>
-                      {openDrawer === 'left' ? left : right}
-                    </DrawerPanel>
-                  </DrawerOverlay>
-                ) : null}
-                <ImageWindow
-                  open={imageOpen}
-                  image={image}
-                  status={imageStatus}
-                  onClose={() => setImageOpen(false)}
-                  onSavePng={() => saveImage('png')}
-                  onSaveJpeg={() => saveImage('jpeg')}
-                  onSaveBmp={() => saveImage('bmp')}
-                  onSaveTarga={() => saveImage('targa')}
-                  onSavePng16={() => saveHdr('png16')}
-                  onSaveExr={() => saveHdr('exr')}
-                  hdrDisabledReason={hdrDisabled}
-                  onCopy={copyImage}
-                />
-                <BinaryElevationDialog
-                  request={file.binaryElevation}
-                  onCancel={() => file.resolveBinaryElevation(null)}
-                  onAccept={(options) => file.resolveBinaryElevation(options)}
-                />
-                <RunScriptDialog
-                  open={runScriptOpen}
-                  onClose={() => setRunScriptOpen(false)}
-                  onRun={(request) => {
-                    setRunScriptOpen(false);
-                    void file.runScriptFile(request);
-                  }}
-                />
-                <SettingsDialog
-                  open={settingsOpen}
-                  onClose={() => setSettingsOpen(false)}
-                  themePreference={themeState.preference}
-                  onThemeChange={themeState.setPreference}
-                />
-                <HeightImportDialog
-                  summary={file.heightSummary}
-                  onCancel={() => file.resolveHeightSummary(false)}
-                  onAccept={() => file.resolveHeightSummary(true)}
-                />
-                <OnlineTilesDialog
-                  open={onlineTilesOpen}
-                  template={getFeatureSettings().demTileTemplate}
-                  currentSamples={useSceneStore.getState().document.settings.grid_size[0] - 1}
-                  onCancel={() => setOnlineTilesOpen(false)}
-                  onAccept={(request) => {
-                    setOnlineTilesOpen(false);
-                    void file.importOnlineTiles(request, getFeatureSettings().demTileTemplate);
-                  }}
-                />
-                <CommandPalette
-                  open={paletteOpen}
-                  onClose={() => setPaletteOpen(false)}
-                  host={paletteHost}
-                />
-                <RenderProgressDialog
-                  open={rendering}
-                  progress={renderProgress}
-                  onCancel={cancelFinalRender}
-                />
-                {/* A script's Pause suspends the run until this answers. */}
-                <ScriptPauseDialog request={file.scriptPause} onAnswer={file.resolveScriptPause} />
-                {/* Exit and the scene-replacing loads ask here before
+                    {openDrawer ? (
+                      <DrawerOverlay
+                        onMouseDown={(event) => {
+                          if (event.target === event.currentTarget) setDrawer(null);
+                        }}
+                      >
+                        <DrawerPanel $side={openDrawer} data-testid={`drawer-${openDrawer}`}>
+                          <DrawerHead>
+                            <ActionButton
+                              type="button"
+                              onClick={() => setDrawer(null)}
+                              aria-label="Close drawer"
+                            >
+                              ✕
+                            </ActionButton>
+                          </DrawerHead>
+                          {openDrawer === 'left' ? left : right}
+                        </DrawerPanel>
+                      </DrawerOverlay>
+                    ) : null}
+                    <ImageWindow
+                      open={imageOpen}
+                      image={image}
+                      status={imageStatus}
+                      onClose={() => setImageOpen(false)}
+                      onSavePng={() => saveImage('png')}
+                      onSaveJpeg={() => saveImage('jpeg')}
+                      onSaveBmp={() => saveImage('bmp')}
+                      onSaveTarga={() => saveImage('targa')}
+                      onSavePng16={() => saveHdr('png16')}
+                      onSaveExr={() => saveHdr('exr')}
+                      hdrDisabledReason={hdrDisabled}
+                      onCopy={copyImage}
+                    />
+                    <BinaryElevationDialog
+                      request={file.binaryElevation}
+                      onCancel={() => file.resolveBinaryElevation(null)}
+                      onAccept={(options) => file.resolveBinaryElevation(options)}
+                    />
+                    <RunScriptDialog
+                      open={runScriptOpen}
+                      onClose={() => setRunScriptOpen(false)}
+                      onRun={(request) => {
+                        setRunScriptOpen(false);
+                        void file.runScriptFile(request);
+                      }}
+                    />
+                    <SettingsDialog
+                      open={settingsOpen}
+                      onClose={() => setSettingsOpen(false)}
+                      themePreference={themeState.preference}
+                      onThemeChange={themeState.setPreference}
+                    />
+                    <HeightImportDialog
+                      summary={file.heightSummary}
+                      onCancel={() => file.resolveHeightSummary(false)}
+                      onAccept={() => file.resolveHeightSummary(true)}
+                    />
+                    <OnlineTilesDialog
+                      open={onlineTilesOpen}
+                      template={getFeatureSettings().demTileTemplate}
+                      currentSamples={useSceneStore.getState().document.settings.grid_size[0] - 1}
+                      onCancel={() => setOnlineTilesOpen(false)}
+                      onAccept={(request) => {
+                        setOnlineTilesOpen(false);
+                        void file.importOnlineTiles(request, getFeatureSettings().demTileTemplate);
+                      }}
+                    />
+                    <CommandPalette
+                      open={paletteOpen}
+                      onClose={() => setPaletteOpen(false)}
+                      host={paletteHost}
+                    />
+                    <RenderProgressDialog
+                      open={rendering}
+                      progress={renderProgress}
+                      onCancel={cancelFinalRender}
+                    />
+                    {/* A script's Pause suspends the run until this answers. */}
+                    <ScriptPauseDialog
+                      request={file.scriptPause}
+                      onAnswer={file.resolveScriptPause}
+                    />
+                    {/* Exit and the scene-replacing loads ask here before
                     dropping unsaved work. */}
-                <UnsavedChangesDialog request={file.unsaved} onAnswer={file.resolveUnsaved} />
-                <HelpDialogs
-                  id={helpDialog}
-                  onClose={() => setHelpDialog(null)}
-                  image={image}
-                  kernelVersion={kernel.version}
-                />
-                <StatusBar
-                  message={message}
-                  progress={rendering ? renderProgress : null}
-                  viewport={viewport}
-                  kernel={kernel}
-                  themeMode={themeState.mode}
-                />
-              </>
-            )}
-            {/* Mounted once, never unmounted: `closed` only switches the
+                    <UnsavedChangesDialog request={file.unsaved} onAnswer={file.resolveUnsaved} />
+                    <HelpDialogs
+                      id={helpDialog}
+                      onClose={() => setHelpDialog(null)}
+                      image={image}
+                      kernelVersion={kernel.version}
+                    />
+                    {showTouchShell ? null : statusBar}
+                  </>
+                )}
+                {/* Mounted once, never unmounted: `closed` only switches the
                 autosave off and clears the record, so Reopen gets the same
                 session back without re-running the startup scene. */}
-            <SceneSession file={file} closed={sessionClosed} onMessage={setMessage} />
-            <Toaster />
-          </ViewportHost>
-        </Shell>
+                <SceneSession file={file} closed={sessionClosed} onMessage={setMessage} />
+                <Toaster />
+              </ViewportHost>
+            </Shell>
+          </LayoutModeContext.Provider>
+        </DensityProvider>
       </ThemeProvider>
     </StyleSheetManager>
   );

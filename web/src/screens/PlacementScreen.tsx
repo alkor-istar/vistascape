@@ -19,7 +19,9 @@
 import { useEffect } from 'react';
 import styled from 'styled-components';
 
-import { Button, NumberField, PolarPicker, Stack } from '@/app/ui';
+import { Trash2 } from 'lucide-react';
+
+import { Button, NumberField, PolarPicker, Stack, useDensity } from '@/app/ui';
 import { sameCell, type SceneObject } from '@/scene/document';
 import { houseCode, normalizeRotation } from '@/scene/houseLayer';
 import { selectSettings, useSceneStore } from '@/scene/store';
@@ -133,6 +135,7 @@ export function PlacementScreen() {
   const objects = useSceneStore((state) => state.document.objects);
   const roads = useSceneStore((state) => state.document.roads);
   const selection = useUiStore((state) => state.selection);
+  const touch = useDensity() === 'touch';
   const angles = strataAngles(settings.strata_dir);
   const selectedObject =
     selection?.kind === 'object'
@@ -189,8 +192,10 @@ export function PlacementScreen() {
           drag, with no line fill. A Road click writes the whole colour-map word, so it erases the
           object or water/beach paint on its cell, while a house or tree placed on a road keeps the
           road under it. Water and Beach paint the terrain slot itself (water1 / beach, as the
-          expected tools do), so they clear any object on the cell and survive Erase all. The tool
-          stays armed until you press it again (or Esc). Select marks a cell and Delete removes it.
+          expected tools do), so they clear any object on the cell and survive Erase all. The tool{' '}
+          {touch
+            ? 'stays armed until you press it again. Select marks a cell and the Delete button removes it.'
+            : 'stays armed until you press it again (or Esc). Select marks a cell and Delete removes it.'}{' '}
           Erase all clears every placed house, tree and road (the renderer's one button); Clear
           roads is a port convenience that clears only the roads.
         </Note>
@@ -223,6 +228,9 @@ export function PlacementScreen() {
               disabled={!selection}
               onClick={() => deleteSelection()}
             >
+              {touch ? (
+                <Trash2 size={18} aria-hidden style={{ verticalAlign: 'middle', marginRight: 4 }} />
+              ) : null}
               Delete
             </Button>
           </Row>

@@ -3,8 +3,12 @@
  *
  * Render-on-demand: a frame is drawn only when the scene document, the derived
  * grid, the canvas size or the camera changed — a static scene costs nothing.
- * The loop still runs at `requestAnimationFrame` so that a change is picked up
- * on the next vsync, and so the FPS meter keeps reporting.
+ * While something is pending the loop runs at `requestAnimationFrame`, so a
+ * change is picked up on the next vsync. Once the frame is clean and no detail
+ * build is pending the loop *stops* (no idle wake-ups at 60-120 Hz, which
+ * costs battery on phones) and the FPS meter reports "idle"; every input the
+ * preview draws from wakes it again (`wake`, behind each subscription,
+ * `invalidate`, a canvas resize and a context restore).
  *
  * Dynamic resolution (User input 2): the target is ≥ 30 fps at 1920×1080 on
  * the reference machine. The renderer draws at full resolution until the
@@ -16,6 +20,8 @@
  * means the reduced resolution holds the refresh rate (≥ ~55 fps).
  */
 import { getFeatureSettings, subscribeFeatureSettings } from '@/app/featureSettings';
+import { getTierOverride } from '@/app/tierSetting';
+import { pushToast } from '@/app/ui/toasts';
 import {
   getAtmosphereAssets,
   subscribeAtmosphereAssets,
@@ -29,6 +35,7 @@ import {
   type TextureAssets,
 } from '@/scene/textureAssets';
 import { subscribeOceanField } from '@/scene/oceanField';
+import { subscribeTerrainRuntime } from '@/scene/terrainRuntime';
 import { getWaveField, subscribeWaveField, type WaveField } from '@/scene/waterField';
 import {
   getAnalysisView,
@@ -65,6 +72,9 @@ import {
   withPreviewLightOverride,
   type PreviewLightOverride,
 } from './previewLight';
+import { dprCap, dynamicResLadder, tierRank } from './gpu/tier';
+import { reportWarmup } from './gpu/tierRuntime';
+import type { QualityTier } from './gpu/device';
 import { Renderer, type RenderStats } from './renderer';
 import type { AnalysisView, TerrainAuxMaps } from './terrainAux';
 
@@ -111,6 +121,10 @@ export interface PreviewStats {
   height: number;
   triangles: number;
   chunks: number;
+  /** True while the loop is stopped because nothing is pending (the meter shows "idle"). */
+  idle: boolean;
+  /** The quality tier the preview is drawing at. */
+  tier: QualityTier;
 }
 
 /**
@@ -193,7 +207,16 @@ export class Preview {
 
   private raf = 0;
   private running = false;
+  /**
+   * An explicit stop (suspension, dispose, or not started yet). While halted,
+   * `wake` only marks the preview dirty; the owner's `start()` resumes it.
+   */
+  private halted = true;
   private dirty = true;
+  /** True while a detail build is waiting for its idle clock or running. */
+  private detailPending = true;
+  private canvasObserver: ResizeObserver | null = null;
+  private readonly onWindowResize = (): void => this.wake();
   private captures: { resolve: (image: ImageBitmap) => void; reject: (error: unknown) => void }[] =
     [];
   private disposed = false;
@@ -221,7 +244,8 @@ export class Preview {
   /** rAF timestamp of the previous drawn frame, for the frame-interval estimate. */
   private lastFrameAt = -1;
 
-  private scale = 1;
+  /** Index into the tier's dynamic-resolution ladder (0 = full quality). */
+  private scaleIndex = 0;
   /** Test-only pinned scale (the perf harness); null = adaptive. */
   private forcedScale: number | null = null;
   /** Test-only frame samples, collected only while a tap is installed. */
@@ -241,21 +265,59 @@ export class Preview {
     height: 0,
     triangles: 0,
     chunks: 0,
+    idle: false,
+    tier: 'high',
   };
+  /** The warm-up interval has been reported (once per preview). */
+  private warmedUp = false;
+  /** The tier in force when the context was lost (for the restore toast). */
+  private tierAtLoss: QualityTier | null = null;
 
   constructor(options: PreviewOptions) {
     this.options = options;
     this.canvas = options.canvas;
-    this.renderer = Renderer.create(options.canvas);
+    this.renderer = Renderer.create(options.canvas, {
+      onLost: (info) => {
+        this.tierAtLoss = this.renderer?.device.qualityTier ?? null;
+        pushToast({
+          tone: 'info',
+          message: info.steppedDown
+            ? 'Graphics context lost again. Restoring and lowering the preview quality.'
+            : 'Graphics context lost. Restoring the preview…',
+        });
+      },
+      onRestored: () => {
+        const tier = this.renderer?.device.qualityTier ?? null;
+        const lowered =
+          tier !== null && this.tierAtLoss !== null && tierRank(tier) < tierRank(this.tierAtLoss);
+        pushToast({
+          tone: 'success',
+          message: lowered ? `Graphics restored at ${tier} quality.` : 'Graphics restored.',
+        });
+        this.tierAtLoss = null;
+        this.resetScaleLadder();
+        this.wake();
+      },
+      onTierChanged: (tier, previous) => {
+        this.resetScaleLadder();
+        if (tierRank(tier) < tierRank(previous) && getTierOverride() === 'auto') {
+          pushToast({
+            tone: 'info',
+            message: `Preview quality lowered to ${tier} for this device.`,
+          });
+        }
+        this.wake();
+      },
+    });
     if (!this.renderer) {
       options.onError?.('WebGL2 is not available in this browser.');
     }
-    const markDirty = (): void => {
-      this.dirty = true;
-    };
+    const markDirty = (): void => this.wake();
     this.unsubscribers = [
       // Any document change (including undo).
       useSceneStore.subscribe(markDirty),
+      // A new grid (generation, import, edit).
+      subscribeTerrainRuntime(markDirty),
       // The kernel worker's asynchronous products: the colour/shade maps, the
       // atmosphere tables, the wave height field, the texture maps and the
       // background/foreground overlays.
@@ -279,6 +341,14 @@ export class Preview {
       subscribeFeatureSettings(markDirty),
     ];
 
+    // The loop is idle between changes, so a size change has to wake it:
+    // the canvas's CSS size follows the window and the letterboxed frame.
+    if (typeof ResizeObserver === 'function') {
+      this.canvasObserver = new ResizeObserver(() => this.wake());
+      this.canvasObserver.observe(options.canvas);
+    }
+    globalThis.addEventListener?.('resize', this.onWindowResize);
+
     if (perfTapEnabled()) {
       // The perf harness measures the real preview loop, so it needs the
       // loop's own frame timing, a pinned resolution scale and a camera it can
@@ -293,12 +363,10 @@ export class Preview {
           this.forcedScale = scale;
           this.frameTimes = [];
           this.framesSinceScale = 0;
-          this.dirty = true;
+          this.wake();
         },
         setCamera: (camera) => setPreviewCameraOverride(camera),
-        invalidate: () => {
-          this.dirty = true;
-        },
+        invalidate: () => this.wake(),
         stats: () => this.stats,
       };
       this.perfSamples = [];
@@ -306,9 +374,44 @@ export class Preview {
     }
   }
 
-  /** Request a redraw on the next frame. */
+  /** Request a redraw on the next frame (restarts the loop if it went idle). */
   invalidate(): void {
+    this.wake();
+  }
+
+  /**
+   * Mark the preview dirty and make sure the loop runs to draw it. A preview
+   * the owner stopped (suspension, dispose) only records the dirty flag; its
+   * `start()` resumes it with the catch-up frame.
+   */
+  private wake(): void {
+    if (this.disposed) return;
     this.dirty = true;
+    this.detailPending = true;
+    if (!this.running && !this.halted) this.start();
+  }
+
+  /** The quality tier the renderer draws at ('high' without a renderer). */
+  private get tier(): QualityTier {
+    return this.renderer?.device.qualityTier ?? 'high';
+  }
+
+  /** The device-pixel ratio to draw at: the browser's, capped by the tier. */
+  private effectiveDpr(): number {
+    return Math.min(this.options.dpr ?? globalThis.devicePixelRatio ?? 1, dprCap(this.tier));
+  }
+
+  /** The resolution scale in use: the ladder step, or the perf harness's pin. */
+  private currentScale(): number {
+    const ladder = dynamicResLadder(this.tier);
+    return ladder[Math.min(this.scaleIndex, ladder.length - 1)] ?? 1;
+  }
+
+  /** Back to full quality for the (new) tier's ladder. */
+  private resetScaleLadder(): void {
+    this.scaleIndex = 0;
+    this.frameTimes = [];
+    this.framesSinceScale = 0;
   }
 
   /**
@@ -325,7 +428,7 @@ export class Preview {
     }
     return new Promise<ImageBitmap>((resolve, reject) => {
       this.captures.push({ resolve, reject });
-      this.dirty = true;
+      this.wake();
     });
   }
 
@@ -340,7 +443,7 @@ export class Preview {
     if (this.disposed || !renderer?.available) return null;
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
-    const dpr = Math.min(globalThis.devicePixelRatio || 1, 3);
+    const dpr = Math.min(globalThis.devicePixelRatio || 1, dprCap(this.tier));
     const width = Math.max(1, Math.round(rect.width * dpr));
     const height = Math.max(1, Math.round(rect.height * dpr));
     this.syncScene();
@@ -352,7 +455,7 @@ export class Preview {
       getFeatureSettings().enhanced ? 'enhanced' : 'classic',
       currentFeatures(),
     );
-    this.dirty = true;
+    this.wake();
     return slot;
   }
 
@@ -376,7 +479,9 @@ export class Preview {
   }
 
   start(): void {
-    if (this.running || this.disposed) return;
+    if (this.disposed) return;
+    this.halted = false;
+    if (this.running) return;
     this.running = true;
     const tick = (now: number) => {
       if (!this.running) return;
@@ -388,12 +493,30 @@ export class Preview {
         this.reportFrameError(error, now);
       }
       // `frame` may have disposed the preview through a callback.
-      if (this.running) this.raf = requestAnimationFrame(tick);
+      if (!this.running) return;
+      // Nothing left to draw or build: stop instead of ticking at the display
+      // rate. `wake` (any input change) starts the loop again.
+      if (!this.dirty && !this.detailPending) {
+        this.goIdle();
+        return;
+      }
+      this.raf = requestAnimationFrame(tick);
     };
     this.raf = requestAnimationFrame(tick);
   }
 
+  /** Stop the idle loop and tell the meter. */
+  private goIdle(): void {
+    this.running = false;
+    this.raf = 0;
+    this.lastFrameAt = -1;
+    this.stats = { ...this.stats, fps: 0, idle: true, tier: this.tier };
+    this.options.onStats?.(this.stats);
+  }
+
+  /** Stop drawing for good (until the owner calls `start()` again). */
   stop(): void {
+    this.halted = true;
     this.running = false;
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
@@ -407,6 +530,9 @@ export class Preview {
   dispose(): void {
     this.disposed = true;
     this.stop();
+    this.canvasObserver?.disconnect();
+    this.canvasObserver = null;
+    globalThis.removeEventListener?.('resize', this.onWindowResize);
     for (const capture of this.captures) capture.reject(new Error('The preview was disposed.'));
     this.captures = [];
     for (const unsubscribe of this.unsubscribers) unsubscribe();
@@ -519,10 +645,14 @@ export class Preview {
     const renderer = this.renderer;
     if (!renderer || !renderer.available) {
       // Lost context: forget the interval so the restore does not count the
-      // whole outage as one slow frame.
+      // whole outage as one slow frame. Nothing can be drawn or built until
+      // the restore wakes the loop.
       this.lastFrameAt = -1;
+      this.detailPending = false;
       return;
     }
+    // A tier change (override, warm-up, step-down) lands between draws.
+    renderer.syncTier();
     if (renderer.finalRenderActive) {
       // A tiled final render is in flight on the same context: neither push
       // the scene (the renderer would only defer it) nor draw or build detail
@@ -533,7 +663,7 @@ export class Preview {
     }
 
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(this.options.dpr ?? globalThis.devicePixelRatio ?? 1, 3);
+    const dpr = this.effectiveDpr();
     const cssWidth = Math.max(1, Math.round(rect.width));
     const cssHeight = Math.max(1, Math.round(rect.height));
     const key = `${cssWidth}x${cssHeight}@${dpr}`;
@@ -549,7 +679,7 @@ export class Preview {
       // Idle frames are not timed: only back-to-back draws measure the cost.
       this.lastFrameAt = -1;
       // The camera has settled, so the adaptive detail mesh may be built.
-      this.buildDetail(now);
+      this.detailPending = this.buildDetail(now);
       return;
     }
     this.dirty = false;
@@ -561,8 +691,10 @@ export class Preview {
       this.detailBuilding = false;
     }
     this.detailIdleAt = now + DETAIL_IDLE_MS;
+    // The idle clock is armed: keep ticking until the detail build is done.
+    this.detailPending = true;
 
-    const scale = this.forcedScale ?? this.scale;
+    const scale = this.forcedScale ?? this.currentScale();
     const width = Math.max(1, Math.round(cssWidth * dpr * scale));
     const height = Math.max(1, Math.round(cssHeight * dpr * scale));
     const renderStart = performance.now();
@@ -605,7 +737,7 @@ export class Preview {
     this.perfSamples!.push({
       interval,
       renderMs,
-      scale: this.forcedScale ?? this.scale,
+      scale: this.forcedScale ?? this.currentScale(),
       width: stats.width,
       height: stats.height,
       triangles: stats.triangles,
@@ -628,12 +760,14 @@ export class Preview {
    * never blocks the frame loop for more than `DETAIL_SLICE_MS`, and any redraw
    * cancels it — a camera move costs no extra work.
    */
-  private buildDetail(now: number): void {
+  private buildDetail(now: number): boolean {
     const renderer = this.renderer;
-    if (!renderer || !renderer.available) return;
-    if (now < this.detailIdleAt) return;
+    if (!renderer || !renderer.available) return false;
+    // Still inside the idle window: a build may start once it passes.
+    if (now < this.detailIdleAt) return true;
     if (!this.detailBuilding) {
-      if (!renderer.startPreviewDetail()) return;
+      // Nothing to build for this camera (already built, or none wanted).
+      if (!renderer.startPreviewDetail()) return false;
       this.detailBuilding = true;
     }
     const deadline = performance.now() + DETAIL_SLICE_MS;
@@ -644,9 +778,10 @@ export class Preview {
         // A finished mesh must be drawn; a failed or superseded one just leaves
         // the coarse mesh in place.
         if (report.state === 'ready') this.dirty = true;
-        return;
+        return false;
       }
     } while (performance.now() < deadline);
+    return true;
   }
 
   private recordFrameTime(interval: number, now: number, stats: RenderStats): void {
@@ -661,17 +796,24 @@ export class Preview {
     const budget = 1000 / TARGET_FPS;
     // A pinned scale (the perf harness) disables dynamic resolution, so the two
     // configurations stay comparable.
+    if (!this.warmedUp && this.frameTimes.length >= FPS_WINDOW) {
+      // The first full window of back-to-back frames is the warm-up the device
+      // tier reads (coarse-pointer devices only; see `deviceTier`).
+      this.warmedUp = true;
+      reportWarmup(average);
+    }
     if (
       this.forcedScale === null &&
       this.framesSinceScale >= SCALE_COOLDOWN &&
       this.frameTimes.length >= FPS_WINDOW
     ) {
-      if (average > budget * 1.1 && this.scale > REDUCED_SCALE) {
-        this.scale = REDUCED_SCALE;
+      const last = dynamicResLadder(this.tier).length - 1;
+      if (average > budget * 1.1 && this.scaleIndex < last) {
+        this.scaleIndex += 1;
         this.framesSinceScale = 0;
         this.dirty = true;
-      } else if (average < budget * HEADROOM && this.scale < 1) {
-        this.scale = 1;
+      } else if (average < budget * HEADROOM && this.scaleIndex > 0) {
+        this.scaleIndex -= 1;
         this.framesSinceScale = 0;
         this.dirty = true;
       }
@@ -679,11 +821,13 @@ export class Preview {
 
     this.stats = {
       fps: average > 0 ? 1000 / average : 0,
-      scale: this.forcedScale ?? this.scale,
+      scale: this.forcedScale ?? this.currentScale(),
       width: stats.width,
       height: stats.height,
       triangles: stats.triangles,
       chunks: stats.chunks,
+      idle: false,
+      tier: this.tier,
     };
     // Report at most four times a second while animating, but always report a
     // frame whose scene changed: the preview is render-on-demand, so the last

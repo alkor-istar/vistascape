@@ -12,7 +12,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import styled from 'styled-components';
 
-import { pushToast } from '@/app/ui';
+import type { Density } from '@/app/theme';
+import { pushToast, useDensity } from '@/app/ui';
 import { useColorMaps } from '@/scene/colorMaps';
 import { useMaterialUi } from '@/scene/materialUiState';
 import { MATERIAL_ROLES, roleOf, type RoleId } from '@/scene/materialRoles';
@@ -33,6 +34,12 @@ import { TextureThumb } from './TextureThumb';
 import { useSlotNames } from './useSlotNames';
 
 export const ROW_HEIGHT = 28;
+/** Row height at touch density: a full 48 px target. */
+export const TOUCH_ROW_HEIGHT = 48;
+
+/** The slot list's row height for a density. */
+export const rowHeightFor = (density: Density): number =>
+  density === 'touch' ? TOUCH_ROW_HEIGHT : ROW_HEIGHT;
 const FALLBACK_HEIGHT = 320;
 const OVERSCAN = 6;
 
@@ -53,11 +60,11 @@ const Spacer = styled.div`
   width: 100%;
 `;
 
-const RowBase = styled.div`
+const RowBase = styled.div<{ $rowHeight: number }>`
   position: absolute;
   left: 0;
   right: 0;
-  height: ${ROW_HEIGHT}px;
+  height: ${({ $rowHeight }) => $rowHeight}px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -78,7 +85,8 @@ const SlotRow = styled(RowBase)<{ $selected: boolean; $dim: boolean }>`
 const HeaderRow = styled(RowBase)`
   background: ${({ theme }) => theme.material};
   font-weight: bold;
-  border-bottom: 1px solid ${({ theme }) => theme.borderDark};
+  /* An inset line, so the row keeps its full height (a 48 px Fold at touch density). */
+  box-shadow: inset 0 -1px 0 ${({ theme }) => theme.borderDark};
 `;
 
 const Fold = styled.button`
@@ -212,6 +220,7 @@ export function SlotList({ onNote }: SlotListProps) {
   );
 
   // --- windowing -------------------------------------------------------------
+  const rowHeight = rowHeightFor(useDensity());
   const viewportRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(FALLBACK_HEIGHT);
@@ -226,20 +235,23 @@ export function SlotList({ onNote }: SlotListProps) {
     return () => observer.disconnect();
   }, []);
 
-  const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
-  const last = Math.min(items.length, Math.ceil((scrollTop + height) / ROW_HEIGHT) + OVERSCAN);
+  const first = Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN);
+  const last = Math.min(items.length, Math.ceil((scrollTop + height) / rowHeight) + OVERSCAN);
 
-  const scrollToIndex = useCallback((index: number) => {
-    const element = viewportRef.current;
-    if (!element || index < 0) return;
-    const top = index * ROW_HEIGHT;
-    const viewHeight = element.clientHeight || FALLBACK_HEIGHT;
-    if (top < element.scrollTop) element.scrollTop = top;
-    else if (top + ROW_HEIGHT > element.scrollTop + viewHeight) {
-      element.scrollTop = top + ROW_HEIGHT - viewHeight;
-    }
-    setScrollTop(element.scrollTop);
-  }, []);
+  const scrollToIndex = useCallback(
+    (index: number) => {
+      const element = viewportRef.current;
+      if (!element || index < 0) return;
+      const top = index * rowHeight;
+      const viewHeight = element.clientHeight || FALLBACK_HEIGHT;
+      if (top < element.scrollTop) element.scrollTop = top;
+      else if (top + rowHeight > element.scrollTop + viewHeight) {
+        element.scrollTop = top + rowHeight - viewHeight;
+      }
+      setScrollTop(element.scrollTop);
+    },
+    [rowHeight],
+  );
 
   // A caller asked for a slot (palette, slot pick): bring it into view.
   const lastScroll = useRef(0);
@@ -348,7 +360,7 @@ export function SlotList({ onNote }: SlotListProps) {
     }
   };
 
-  const total = items.length * ROW_HEIGHT;
+  const total = items.length * rowHeight;
 
   return (
     <Viewport
@@ -374,10 +386,15 @@ export function SlotList({ onNote }: SlotListProps) {
       <Spacer style={{ height: total }}>
         {items.slice(first, last).map((item, offset) => {
           const index = first + offset;
-          const top = index * ROW_HEIGHT;
+          const top = index * rowHeight;
           if (item.kind === 'header') {
             return (
-              <HeaderRow key={`h-${item.role}`} role="presentation" style={{ top }}>
+              <HeaderRow
+                key={`h-${item.role}`}
+                role="presentation"
+                $rowHeight={rowHeight}
+                style={{ top }}
+              >
                 <Fold
                   type="button"
                   aria-expanded={!item.collapsed}
@@ -405,6 +422,7 @@ export function SlotList({ onNote }: SlotListProps) {
               aria-label={`${nameOf(slot)} (#${slot})`}
               $selected={selected}
               $dim={usage !== null && fraction === 0 && roleOf(slot) !== 'unassigned'}
+              $rowHeight={rowHeight}
               style={{ top }}
               draggable
               onClick={(event) => onRowClick(slot, event)}

@@ -535,7 +535,20 @@ function syncFromStore(): void {
 
 /** Start a derivation and remember it for `whenTerrainSettled`. */
 function scheduleDerive(): void {
-  const run = derive();
+  const run = derive().catch((error: unknown) => {
+    // `derive` reports its own kernel failures; this catches anything thrown
+    // before that (the state hash), which would otherwise leave an empty
+    // viewport with no explanation.
+    if (inFlight !== run) return;
+    console.error('VistaScape terrain: derivation failed', error);
+    setState({
+      status: 'error',
+      progress: null,
+      cancellable: false,
+      error: errorMessage(error),
+      message: `Terrain failed: ${errorMessage(error)}`,
+    });
+  });
   inFlight = run;
   void run.finally(() => {
     if (inFlight === run) inFlight = null;

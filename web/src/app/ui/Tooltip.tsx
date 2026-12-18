@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
 import styled from 'styled-components';
 
@@ -8,6 +16,9 @@ import { placeTooltip, type TooltipPoint } from './tooltipPlacement';
 const GAP = 6;
 /** Keep this much clearance from the viewport edge. */
 const MARGIN = 8;
+/** Touch long press that shows the tip, and how far the finger may drift. */
+export const LONG_PRESS_MS = 500;
+const LONG_PRESS_SLOP_PX = 10;
 
 /**
  * The tip is portalled to the body and positioned with `position: fixed`, so a
@@ -67,6 +78,8 @@ export function Tooltip({ text, children, enterDelay = 400, className }: Tooltip
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<TooltipPoint | null>(null);
+  /** The touch that started a long press, to cancel it when the finger moves. */
+  const pressRef = useRef<{ x: number; y: number } | null>(null);
 
   const cancel = useCallback(() => {
     if (timerRef.current !== null) {
@@ -128,6 +141,44 @@ export function Tooltip({ text, children, enterDelay = 400, className }: Tooltip
     };
   }, [hide, open]);
 
+  // Touch has no hover: a long press (500 ms) shows the tip, and the next
+  // touch anywhere else (or lifting after it showed) hides it.
+  const onPointerDown = (event: PointerEvent<HTMLSpanElement>): void => {
+    if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
+    pressRef.current = { x: event.clientX, y: event.clientY };
+    cancel();
+    timerRef.current = globalThis.setTimeout(() => {
+      timerRef.current = null;
+      setOpen(true);
+    }, LONG_PRESS_MS);
+  };
+  const onPointerMove = (event: PointerEvent<HTMLSpanElement>): void => {
+    const start = pressRef.current;
+    if (!start || timerRef.current === null) return;
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > LONG_PRESS_SLOP_PX) {
+      pressRef.current = null;
+      cancel();
+    }
+  };
+  const onPointerEnd = (event: PointerEvent<HTMLSpanElement>): void => {
+    if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
+    pressRef.current = null;
+    // Lifting before the delay is a tap, not a press.
+    if (timerRef.current !== null) cancel();
+  };
+
+  // A shown long-press tip closes on the next pointer-down elsewhere.
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: globalThis.PointerEvent): void => {
+      if (event.pointerType === 'mouse') return;
+      if (anchorRef.current?.contains(event.target as Node)) return;
+      hide();
+    };
+    globalThis.document.addEventListener('pointerdown', close, true);
+    return () => globalThis.document.removeEventListener('pointerdown', close, true);
+  }, [hide, open]);
+
   return (
     <Anchor
       ref={anchorRef}
@@ -135,6 +186,14 @@ export function Tooltip({ text, children, enterDelay = 400, className }: Tooltip
       onMouseLeave={hide}
       onFocus={scheduleShow}
       onBlur={hide}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerEnd}
+      onPointerCancel={onPointerEnd}
+      onContextMenu={(event) => {
+        // Android raises a context menu on long press; it would hide the tip.
+        if (open || timerRef.current !== null) event.preventDefault();
+      }}
     >
       {children}
       {open

@@ -63,6 +63,7 @@ import type { TerrainGrid } from '@/scene/terrain';
 import type { RenderedFrame } from './final';
 import { currentFeatures, currentRenderMode } from './features';
 import { setPreviewCameraOverride, type PreviewCameraOverride } from './previewCamera';
+import { contextLossCount } from './gpu/tierRuntime';
 import { resumePreview, suspendPreview } from './previewSuspend';
 import { clearTrackOverride, setTrackFrame } from './trackOverride';
 
@@ -379,7 +380,8 @@ export function createAnimationRun(options: AnimationRunOptions): AnimationRun {
     // Render or a script `Render` started during the run waits instead of
     // interleaving tiles on the shared target with the export's frames. The
     // loop calls the viewport hook directly, so it must take the slot itself.
-    const releaseSlot = await acquireFinalRenderSlot();
+    const releaseSlot = await acquireFinalRenderSlot({ wakeLock: true });
+    const lossesAtStart = contextLossCount();
     // Rule 11's forced polygon size also governs the derived maps: the tree
     // shade stamp is gated on `polygon_size`, so building the maps from the
     // document's value (say 2) while every frame draws with 1 would stamp the
@@ -469,7 +471,17 @@ export function createAnimationRun(options: AnimationRunOptions): AnimationRun {
         if (cancelled || options.isCancelled?.() === true) {
           return finish(rendered, { cancelled: true });
         }
-        if (!frame) return finish(rendered, { error: 'the renderer returned no frame' });
+        if (!frame) {
+          // A lost GPU context ends the frame with no image: say that, rather
+          // than a generic failure. The run's `finally` still releases the
+          // slot, the wake lock and the suspension, so the screen is usable.
+          return finish(rendered, {
+            error:
+              contextLossCount() > lossesAtStart
+                ? `the graphics context was lost during the export (after ${rendered} frame${rendered === 1 ? '' : 's'}); run it again`
+                : 'the renderer returned no frame',
+          });
+        }
 
         const meta: AnimationFrameMeta = {
           index,

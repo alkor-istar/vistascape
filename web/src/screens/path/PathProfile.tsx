@@ -20,7 +20,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 
-import { Button } from '@/app/ui';
+import { Button, useDensity } from '@/app/ui';
 import { pathSetting, setPathSetting } from '@/scene/path';
 import type { PathPoint } from '@/scene/pathGeometry';
 import { terrainMaxAt } from '@/scene/pathGeometry';
@@ -72,6 +72,18 @@ const ZoomColumn = styled.div`
   flex-direction: column;
   gap: 2px;
   padding-top: 18px;
+`;
+
+/** Frame steppers at touch density (they replace the arrow, PgUp/PgDn, Home/End keys). */
+const StepRow = styled.div`
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+
+  & > button {
+    flex: 1 1 48px;
+  }
 `;
 
 const Main = styled.div`
@@ -302,6 +314,7 @@ export function PathProfile({ points, frame, onFrameChange }: PathProfileProps) 
   }, [layout, selectedNode, cssWidth]);
 
   const count = points.length;
+  const touch = useDensity() === 'touch';
 
   const step = useCallback(
     (delta: number) => {
@@ -423,7 +436,10 @@ export function PathProfile({ points, frame, onFrameChange }: PathProfileProps) 
             const current = layout;
             // A node square takes the press (the slop widens on a scaled-down
             // canvas so the square stays grabbable).
-            const slop = Math.max(PROFILE_NODE_HALF, (PROFILE_WIDTH / (cssWidth || 1)) * 4);
+            const slop = Math.max(
+              PROFILE_NODE_HALF,
+              (PROFILE_WIDTH / (cssWidth || 1)) * (touch ? 24 : 4),
+            );
             const hit = hitProfileNode(current, point.column, point.row, slop);
             canvas.setPointerCapture?.(event.pointerId);
             if (hit) {
@@ -498,6 +514,36 @@ export function PathProfile({ points, frame, onFrameChange }: PathProfileProps) 
           }}
         />
       </Main>
+      {touch ? (
+        <StepRow
+          role="group"
+          aria-label="Step through the path frames"
+          data-testid="path-profile-steps"
+        >
+          {(
+            [
+              ['Go to the first frame', '⏮', () => onFrameChange(0), 'first'],
+              ['Back 10 frames', '◀◀', () => step(-10), 'back-10'],
+              ['Previous frame', '◀', () => step(-1), 'back'],
+              ['Next frame', '▶', () => step(1), 'forward'],
+              ['Forward 10 frames', '▶▶', () => step(10), 'forward-10'],
+              ['Go to the last frame', '⏭', () => onFrameChange(count - 1), 'last'],
+            ] as const
+          ).map(([label, glyph, action, id]) => (
+            <Button
+              key={id}
+              type="button"
+              aria-label={label}
+              title={label}
+              data-testid={`path-profile-step-${id}`}
+              disabled={count === 0}
+              onClick={action}
+            >
+              {glyph}
+            </Button>
+          ))}
+        </StepRow>
+      ) : null}
     </Wrapper>
   );
 }

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 
+import { isTouch, TOUCH_LABEL_PX, TOUCH_ROW_GAP_PX, TOUCH_TARGET_PX } from './density';
 import { KeyButton, type KeyableTarget } from './KeyButton';
 import { Tooltip } from './Tooltip';
 
@@ -13,6 +14,15 @@ const Row = styled.div<{ $inline: boolean }>`
   align-items: center;
   gap: ${({ $inline }) => ($inline ? '4px' : '2px')};
   min-width: 0;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      gap: ${TOUCH_ROW_GAP_PX}px;
+      min-height: ${TOUCH_TARGET_PX}px;
+      /* Inline fields stack at touch density: label above, the control (with
+         its 48 px steppers) gets the full sheet width. */
+      grid-template-columns: minmax(0, 1fr);
+    `}
 `;
 
 const LabelRow = styled.div`
@@ -28,6 +38,11 @@ const Label = styled.label`
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      font-size: ${TOUCH_LABEL_PX}px;
+    `}
 `;
 
 const Help = styled.span`
@@ -47,11 +62,36 @@ const Help = styled.span`
      the icon on the label's glyphs rather than on the leading. */
   position: relative;
   top: -1px;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      /* A 48 px target (the box itself, so it measures 48) drawing a 24 px
+         icon; negative margins keep the row's layout unchanged. */
+      width: ${TOUCH_TARGET_PX}px;
+      height: ${TOUCH_TARGET_PX}px;
+      margin: -12px;
+      border: 0;
+      background: transparent;
+      font-size: 14px;
+      &::before {
+        content: '';
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 24px;
+        height: 24px;
+        transform: translate(-50%, -50%);
+        border: 1px solid ${({ theme }) => theme.borderDark};
+        background: ${({ theme }) => theme.material};
+        z-index: -1;
+      }
+      isolation: isolate;
+    `}
 `;
 
 const Control = styled.div<{ $inline: boolean }>`
   min-width: 0;
-  ${({ $inline }) => ($inline ? 'justify-self: end;' : '')}
+  ${(props) => (props.$inline && !isTouch(props) ? 'justify-self: end;' : '')}
 `;
 
 export interface FieldProps {

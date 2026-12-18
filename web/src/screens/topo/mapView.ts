@@ -219,6 +219,24 @@ export function panBy(
 }
 
 /**
+ * One two-finger step: zoom by the incremental pinch `ratio` about the
+ * midpoint (the world point under it stays put), then pan by the midpoint's
+ * movement. `mid` is in canvas pixels, `dx`/`dy` the midpoint's movement.
+ */
+export function pinchView(
+  view: MapView,
+  size: CanvasSize,
+  rect: WorldRect,
+  ratio: number,
+  mid: Point,
+  dx: number,
+  dy: number,
+): MapView {
+  const zoomed = ratio > 0 && Number.isFinite(ratio) ? zoomAt(view, size, rect, ratio, mid) : view;
+  return dx === 0 && dy === 0 ? zoomed : panBy(zoomed, size, rect, dx, dy);
+}
+
+/**
  * The world point under a canvas pixel, or null when the pixel is off the
  * canvas or outside the grid (the hit test: no readout, no placement there).
  */

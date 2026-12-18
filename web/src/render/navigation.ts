@@ -15,6 +15,7 @@
  */
 import {
   applyCameraPosition,
+  applyTargetPosition,
   sunVector,
   applyHeadingPitch,
   headingPitchFrom,
@@ -63,8 +64,9 @@ export function viewBasis(settings: SceneSettings): {
 
 /**
  * Keyboard flight. `axes` is (right, forward, up) in −1..1; `seconds` is the
- * frame time. The camera moves, the target stays put, so the view re-aims —
- * which is what the renderer's camera fields do.
+ * frame time. Camera and target move together by the same offset, so the aim
+ * (heading, pitch, distance) is unchanged and flying forward can never run the
+ * camera into the target. Locked axes keep their values.
  */
 export function flyPatch(
   settings: SceneSettings,
@@ -80,12 +82,24 @@ export function flyPatch(
     (basis.right[1] * axes.right + basis.forward[1] * axes.forward + basis.up[1] * axes.up) * speed,
     (basis.right[2] * axes.right + basis.forward[2] * axes.forward + basis.up[2] * axes.up) * speed,
   ];
-  const camera = settings.camera_position;
-  return applyCameraPosition(settings, [
-    camera[0] + delta[0],
-    camera[1] + delta[1],
-    camera[2] + delta[2],
+  const from = settings.camera_position as Vec3;
+  const moved = applyCameraPosition(settings, [
+    from[0] + delta[0],
+    from[1] + delta[1],
+    from[2] + delta[2],
   ]);
+  const camera = [...moved.camera_position] as [number, number, number];
+  const target = settings.target_position as Vec3;
+  const nextTarget = applyTargetPosition(settings, [
+    target[0] + camera[0] - from[0],
+    target[1] + camera[1] - from[1],
+    target[2] + camera[2] - from[2],
+  ]);
+  return {
+    camera_position: camera,
+    target_position: nextTarget.target_position,
+    ...headingPitchFrom(camera, nextTarget.target_position as Vec3),
+  };
 }
 
 /**

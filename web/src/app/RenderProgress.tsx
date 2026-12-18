@@ -7,6 +7,7 @@
 import { ProgressBar } from 'react95';
 import styled from 'styled-components';
 
+import { KeepOpenNote } from '@/app/KeepOpenNote';
 import { Button, Dialog } from '@/app/ui';
 
 const Row = styled.div`
@@ -47,6 +48,7 @@ export function RenderProgressDialog({ open, progress, onCancel }: RenderProgres
         <Label>Rendering the final image…</Label>
         <ProgressBar value={progress} hideValue aria-label="Render progress" />
         <Label>{Math.round(progress)} %</Label>
+        <KeepOpenNote />
       </Row>
     </Dialog>
   );

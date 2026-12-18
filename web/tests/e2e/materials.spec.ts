@@ -79,10 +79,14 @@ test('Materials: Pick slot selects the slot under a click in the preview', async
   );
 });
 
-test('Materials: the Window menu opens the panel', async ({ page }) => {
+test('Materials: a colour entry in the command palette (opened from the toolbar) opens the panel', async ({
+  page,
+}) => {
   await openApp(page);
-  await page.getByRole('menuitem', { name: 'Window' }).click();
-  await page.getByRole('menuitem', { name: /^Materials/ }).click();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  const search = page.getByRole('combobox', { name: /search settings/i });
+  await search.fill('sky');
+  await page.locator('[role="option"][data-kind="colour"]').first().click();
   const panel = page.getByRole('dialog', { name: 'Materials' });
   await expect(panel).toBeVisible();
   await panel.getByRole('button', { name: 'Close', exact: true }).click();

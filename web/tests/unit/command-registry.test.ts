@@ -1,7 +1,15 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 
-import { COMMANDS, commandsFromMenus, menuDefinitions, type MenuItem } from '@/app/commands';
+import {
+  COMMANDS,
+  commandsFromMenus,
+  helpToolbarItems,
+  menuDefinitions,
+  overflowToolbarItems,
+  panelsToolbarItems,
+  type MenuItem,
+} from '@/app/commands';
 import { commandEntry, staticEntries } from '@/app/paletteEntries';
 
 function leaves(items: readonly MenuItem[]): { label: string; action?: string }[] {
@@ -68,5 +76,57 @@ describe('command registry', () => {
     const entry = commandEntry(COMMANDS.find((command) => command.id === 'save-landscape')!);
     entry.run(host, { jump: false });
     expect(host.runAction).toHaveBeenCalledWith('save-landscape', undefined);
+  });
+
+  it('has pointer routes for the panels that lost their Window-menu entries', () => {
+    for (const [id, label] of [
+      ['window-materials', 'Materials panel'],
+      ['window-looks', 'Looks panel'],
+      ['window-render-queue', 'Render Queue…'],
+    ] as const) {
+      const command = COMMANDS.find((entry) => entry.id === id);
+      expect(command?.label).toBe(label);
+      const runAction = vi.fn();
+      command?.run({ runAction });
+      expect(runAction.mock.calls[0]?.[0]).toBe(id);
+    }
+    expect(COMMANDS.find((entry) => entry.id === 'window-materials')?.shortcut).toBe('M');
+    const panels = panelsToolbarItems.flatMap((entry) =>
+      entry.kind === 'item' && entry.action ? [entry.action] : [],
+    );
+    expect(panels).toEqual(['window-materials', 'window-looks', 'window-render-queue']);
+  });
+
+  it('has an explicit Save Targa (RLE) leaf for touch, next to Save Targa', () => {
+    const rle = COMMANDS.find((entry) => entry.id === 'image-save-targa-rle');
+    expect(rle?.label).toBe('Save Targa (RLE)…');
+    expect(rle?.path).toEqual(['Save']);
+    expect(COMMANDS.some((entry) => entry.id === 'image-save-targa')).toBe(true);
+    const runAction = vi.fn();
+    rle?.run({ runAction });
+    expect(runAction).toHaveBeenCalledWith('image-save-targa-rle', undefined);
+  });
+
+  it('builds the touch overflow sheet from the options', () => {
+    const ids = (items: ReturnType<typeof overflowToolbarItems>): string[] =>
+      items.flatMap((entry) => (entry.kind === 'item' && entry.action ? [entry.action] : []));
+    expect(ids(overflowToolbarItems({ fullscreen: false, swap: false }))).toEqual([
+      'settings',
+      'window-materials',
+      'window-looks',
+      'window-render-queue',
+    ]);
+    expect(ids(overflowToolbarItems({ fullscreen: true, swap: true }))).toEqual([
+      'settings',
+      'window-materials',
+      'window-looks',
+      'window-render-queue',
+      'swap-views',
+      'toggle-fullscreen',
+    ]);
+    const help = overflowToolbarItems({ fullscreen: false, swap: false }).find(
+      (entry) => entry.kind === 'item' && entry.label === 'Help',
+    );
+    expect(help && help.kind === 'item' ? help.items : undefined).toBe(helpToolbarItems);
   });
 });

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import styled from 'styled-components';
 
 import { useFeatureSettings } from '@/app/featureSettings';
+import { useGridCap } from '@/app/useGridCap';
 import { Button, Field, SelectField, Stack, Toggle } from '@/app/ui';
 import {
   LANDSCAPE_SIZE_AUTOMATIC,
@@ -9,6 +10,7 @@ import {
   normalizeLandscapeSizeMode,
   type LandscapeSizeMode,
 } from '@/scene/landscapeSize';
+import { allowedGridSizes, largestGridSize } from '@/scene/gridCap';
 import { useSceneStore } from '@/scene/store';
 import { GRID_SIZE_LABELS, GRID_SIZES, type GridSize } from '@/scene/terrain';
 
@@ -45,6 +47,12 @@ const SIZE_OPTIONS = (Object.keys(GRID_SIZES) as GridSize[])
   .filter((size) => size !== 'ohmygod')
   .map((size) => ({ value: size, label: GRID_SIZE_LABELS[size] }));
 
+/** The size list under the device cap (touch layouts); desktop sees all of it. */
+export function sizeOptionsFor(cap: number): typeof SIZE_OPTIONS {
+  const allowed = allowedGridSizes(cap);
+  return SIZE_OPTIONS.filter((option) => allowed.includes(option.value));
+}
+
 const SIZE_MODE_OPTIONS: readonly { value: LandscapeSizeMode; label: string }[] = [
   { value: LANDSCAPE_SIZE_AUTOMATIC, label: 'Automatic' },
   { value: LANDSCAPE_SIZE_FIXED, label: 'Fixed' },
@@ -64,7 +72,9 @@ export function CreationScreen() {
   const busy = session.status !== 'idle';
   // The OhMyGod tier is experimental and hidden whenever the setting is off
   // (File ▸ Settings…).
-  const showOhMyGod = features.experimental;
+  const cap = useGridCap();
+  const showOhMyGod = features.experimental && allowedGridSizes(cap).includes('ohmygod');
+  const sizeOptions = sizeOptionsFor(cap);
 
   // Turning the setting off while OhMyGod is selected must not leave the hidden
   // tier in the draft (the size dropdown has no option for it): fall back to
@@ -74,6 +84,12 @@ export function CreationScreen() {
       updateSource({ size: 'mega' });
     }
   }, [features.experimental, session.draft.size]);
+  // A device cap below the draft's tier (touch layouts) steps it down likewise.
+  useEffect(() => {
+    if (!allowedGridSizes(cap).includes(session.draft.size)) {
+      updateSource({ size: largestGridSize(cap) });
+    }
+  }, [cap, session.draft.size]);
   // A document setting, not a draft field: a loaded scene's mode shows here
   // and every change is one undoable step.
   const sizeMode = useSceneStore((store) =>
@@ -106,7 +122,7 @@ export function CreationScreen() {
         <Field label="Landscape size" help="Working samples per side; the buffer is two larger.">
           <SelectField<GridSize>
             value={session.draft.size}
-            options={SIZE_OPTIONS}
+            options={sizeOptions}
             onChange={pickSize}
             disabled={busy}
             ariaLabel="Landscape size"

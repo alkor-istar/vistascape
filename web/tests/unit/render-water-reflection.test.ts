@@ -26,6 +26,8 @@ import {
   type Mat4,
   type Vec3,
 } from '@/render/camera';
+import type { QualityTier } from '@/render/gpu/device';
+import { waterReflectionScale } from '@/render/gpu/tier';
 import { resolveFeatures } from '@/render/features';
 import { Renderer } from '@/render/renderer';
 import { TERRAIN_COLOR_FRAGMENT } from '@/render/shaders/terrain';
@@ -38,6 +40,7 @@ import {
   isAboveWaterPlane,
   mirrorCamera,
   mirrorViewProjection,
+  reflectionScaleForTier,
   reflectionTargetSize,
   reflectionUvScale,
   reflectionUvTransform,
@@ -200,6 +203,35 @@ describe('reflection target geometry', () => {
     // Pixel 319 in the frame lands in texel 159.5 of a 160-wide target.
     expect(319 * reflectionUvScale(160, 120)[0]).toBeCloseTo(159.5 / 160, 9);
     expect(reflectionUvScale(0, 0)).toEqual([0.5, 0.5]);
+  });
+});
+
+describe('tiered reflection target', () => {
+  it('waterReflectionScale is 0.5 on low and 1 elsewhere', () => {
+    expect([
+      waterReflectionScale('low'),
+      waterReflectionScale('mid'),
+      waterReflectionScale('high'),
+    ]).toEqual([0.5, 1, 1]);
+  });
+
+  it('high and mid keep the half-resolution target; low halves it again', () => {
+    expect(reflectionScaleForTier('high')).toBe(0.5);
+    expect(reflectionScaleForTier('mid')).toBe(0.5);
+    expect(reflectionScaleForTier('low')).toBe(0.25);
+    const size = (tier: 'low' | 'mid' | 'high') =>
+      reflectionTargetSize(320, 240, reflectionScaleForTier(tier));
+    expect(size('high')).toEqual(reflectionTargetSize(320, 240));
+    expect(size('high')).toEqual({ width: 160, height: 120 });
+    expect(size('low')).toEqual({ width: 80, height: 60 });
+  });
+
+  it('the viewport and uv scale follow the same scale', () => {
+    const frame = { x: 0, y: 0, width: 320, height: 240 };
+    const scale = reflectionScaleForTier('low');
+    expect(reflectionViewport(frame, scale)).toEqual({ x: 0, y: 0, width: 80, height: 60 });
+    expect(reflectionViewport(frame)).toEqual(reflectionViewport(frame, 0.5));
+    expect(reflectionUvScale(80, 60, scale)).toEqual([0.25 / 80, 0.25 / 60]);
   });
 });
 
@@ -563,10 +595,20 @@ function fakeCanvas(gl: WebGL2RenderingContext): HTMLCanvasElement {
 }
 
 /** The half-resolution (160×120 for a 320×240 frame) RGBA8 allocations. */
-function reflectionAllocations(gl: WebGL2RenderingContext, calls: readonly Call[]): Call[] {
+/** The reflection target's allocations: 160x120 of a 320x240 frame, scaled by the device's tier. */
+function reflectionAllocations(
+  gl: WebGL2RenderingContext,
+  calls: readonly Call[],
+  renderer: Renderer,
+): Call[] {
+  const tier = (renderer as unknown as { device: { qualityTier: QualityTier } }).device.qualityTier;
+  const size = reflectionTargetSize(320, 240, reflectionScaleForTier(tier));
   return calls.filter(
     ([name, args]) =>
-      name === 'texImage2D' && args[2] === gl.RGBA8 && args[3] === 160 && args[4] === 120,
+      name === 'texImage2D' &&
+      args[2] === gl.RGBA8 &&
+      args[3] === size.width &&
+      args[4] === size.height,
   );
 }
 
@@ -578,7 +620,7 @@ function renderGate(water: boolean, zone: number, features: ReturnType<typeof re
   void fake.gl.FRAMEBUFFER_COMPLETE;
   const start = fake.calls.length;
   renderer.renderImage(320, 240, 'enhanced', { features });
-  const allocations = reflectionAllocations(fake.gl, fake.calls.slice(start));
+  const allocations = reflectionAllocations(fake.gl, fake.calls.slice(start), renderer);
   renderer.dispose();
   return allocations;
 }
@@ -649,7 +691,7 @@ describe('water reflection pass gate', () => {
       void fake.gl.FRAMEBUFFER_COMPLETE;
       const start = fake.calls.length;
       renderer.renderImage(320, 240, 'enhanced', { features });
-      const count = reflectionAllocations(fake.gl, fake.calls.slice(start)).length;
+      const count = reflectionAllocations(fake.gl, fake.calls.slice(start), renderer).length;
       renderer.dispose();
       return count;
     };

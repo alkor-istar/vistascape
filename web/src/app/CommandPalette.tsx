@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { TextInput } from 'react95';
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 
 import { rank } from '@/app/fuzzy';
 import {
@@ -20,7 +20,7 @@ import {
   type PaletteHost,
 } from '@/app/paletteEntries';
 import { loadRecent, recordRecent, type RecentMap } from '@/app/paletteRecent';
-import { Dialog, NumberField, SelectField, Toggle } from '@/app/ui';
+import { Dialog, isTouch, NumberField, SelectField, Toggle } from '@/app/ui';
 import { toggleValue, type ParamEditor } from '@/app/paramEditor';
 import { useSceneStore } from '@/scene/store';
 
@@ -32,12 +32,28 @@ const Box = styled.div`
   min-width: 0;
 `;
 
+/** 16 px on touch: smaller text makes mobile browsers zoom the page on focus. */
+const SearchInput = styled(TextInput)`
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      font-size: 16px;
+      min-height: 48px;
+    `}
+`;
+
 const List = styled.ul`
   list-style: none;
   margin: 0;
   padding: 0;
   max-height: min(46vh, 360px);
   overflow-y: auto;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      max-height: none;
+      flex: 1 1 auto;
+    `}
   background: ${({ theme }) => theme.canvas};
   border: 2px solid ${({ theme }) => theme.borderDark};
   border-right-color: ${({ theme }) => theme.borderLightest};
@@ -51,6 +67,13 @@ const Row = styled.li<{ $active: boolean }>`
   padding: 3px 6px;
   font-size: 12px;
   cursor: default;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      min-height: 48px;
+      align-items: center;
+      font-size: 14px;
+    `}
   color: ${({ theme, $active }) => ($active ? theme.canvasTextInvert : theme.canvasText)};
   background: ${({ theme, $active }) => ($active ? theme.hoverBackground : 'transparent')};
 `;
@@ -227,7 +250,7 @@ function PaletteBody({ onClose, host }: Omit<CommandPaletteProps, 'open'>) {
 
   return (
     <Box>
-      <TextInput
+      <SearchInput
         ref={inputRef}
         role="combobox"
         aria-label="Search settings, commands and screens"

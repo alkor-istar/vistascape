@@ -18,6 +18,7 @@ import { createDefaultDocument } from '@/scene/document';
 import type { TextureAssets } from '@/scene/textureAssets';
 import type { TerrainGrid } from '@/scene/terrain';
 import { resolveFeatures } from '@/render/features';
+import { anisotropyLimit } from '@/render/gpu/tier';
 import { Renderer } from '@/render/renderer';
 import {
   ANISOTROPY_CAP,
@@ -280,7 +281,7 @@ describe('the renderer wiring', () => {
       mode: options.mode ?? 'classic',
       ...(options.features ? { features: options.features } : {}),
     });
-    return fake;
+    return Object.assign(fake, { tier: renderer.device.qualityTier });
   }
 
   it('switches the arrays to trilinear when resolveFeatures(true, { triplanar: true })', () => {
@@ -292,7 +293,9 @@ describe('the renderer wiring', () => {
       .map((args) => [args[1], args[2]] as const);
     expect(params).toContainEqual([fake.gl.TEXTURE_MIN_FILTER, fake.gl.LINEAR_MIPMAP_LINEAR]);
     expect(params).toContainEqual([fake.gl.TEXTURE_MAG_FILTER, fake.gl.LINEAR]);
-    expect(params).toContainEqual([TEXTURE_MAX_ANISOTROPY_EXT, ANISOTROPY_CAP]);
+    // The anisotropy ceiling follows the quality tier (the fake context has no
+    // float targets, so it is the low tier's 2; a high tier gets ANISOTROPY_CAP).
+    expect(params).toContainEqual([TEXTURE_MAX_ANISOTROPY_EXT, anisotropyLimit(fake.tier)]);
   });
 
   it('leaves the Classic render on the nearest filter', () => {

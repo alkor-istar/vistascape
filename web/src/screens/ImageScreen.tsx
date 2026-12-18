@@ -387,6 +387,16 @@ export function ImageScreen() {
             </ShiftTarget>
           </Field>
           <Field
+            label="Gaussian antialiasing"
+            help="The renderer's hidden Antialias type as an explicit switch (the same as Shift+click on Antialiasing, which touch screens lack): the 4×4 Gaussian reduce instead of the 2×2 box. Turning it on also turns Antialiasing on."
+          >
+            <Toggle
+              label={settings.antialiasing === 2 ? 'On' : 'Off'}
+              checked={settings.antialiasing === 2}
+              onChange={(checked) => apply({ antialiasing: checked ? 2 : 1 })}
+            />
+          </Field>
+          <Field
             label="Pixel dithering"
             help="Rounding dither applied to the colour before the 8-bit store (24-bit output too), at the drawn resolution before the antialiasing reduce. 0 = off, 100 = the renderer's default."
           >

@@ -10,9 +10,9 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useSyncExternalStore } from 'react';
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 
-import { Button, pushToast } from '@/app/ui';
+import { Button, isTouch, pushToast, TOUCH_TARGET_PX } from '@/app/ui';
 import { viewportHint } from '@/app/layout/viewportGestures';
 import { currentRenderMode } from '@/render/features';
 import { sunMarker } from '@/render/navigation';
@@ -36,6 +36,12 @@ const Select = styled.select`
   height: 26px;
   max-width: 130px;
   font-size: 12px;
+  ${(props) =>
+    isTouch(props) &&
+    css`
+      height: ${TOUCH_TARGET_PX}px;
+      font-size: 16px;
+    `}
 `;
 
 const Hint = styled.div`

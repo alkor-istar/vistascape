@@ -32,6 +32,7 @@ import {
   ANIMATION_FORMAT_LABEL,
   ANIMATION_MIME,
   animationFormatSupport,
+  type AnimationProbeSize,
   createAnimationWriter,
   sanitiseAnimationBase,
 } from '@/io/animationWriters';
@@ -122,7 +123,7 @@ export interface AnimationExportOptions {
    * Test seam: replaces `animationFormatSupport`. The real probe asks
    * `VideoEncoder.isConfigSupported`, which jsdom cannot answer.
    */
-  support?: () => Promise<AnimationFormatSupport>;
+  support?: (size?: AnimationProbeSize) => Promise<AnimationFormatSupport>;
   /**
    * Test seam: build the writer directly. Providing it skips the codec
    * support probe (the injected writer is taken to be usable), which is how
@@ -206,7 +207,11 @@ export function createAnimationExport(options: AnimationExportOptions): Animatio
       // Codec support first: a browser without WebCodecs (or without H.264)
       // must fail with a sentence, not an encoder exception.
       if (format !== 'png-zip' && !options.writerFactory) {
-        const support = await (options.support ?? animationFormatSupport)();
+        const support = await (options.support ?? animationFormatSupport)({
+          width: options.width,
+          height: options.height,
+          frameRate,
+        });
         if (cancelled) {
           await abortSink();
           return null;
