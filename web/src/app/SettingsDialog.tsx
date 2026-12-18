@@ -5,7 +5,10 @@
  * one with an effect today (the OhMyGod landscape tier); Enhanced only shows the
  * per-feature switches, which live in the panel each feature affects.
  */
+import { useEffect, useState } from 'react';
 import styled from 'styled-components';
+
+import { loadRestorePromptDisabled, setRestorePromptDisabled } from '@/io/autosave';
 
 import { OfflineSettings } from '@/app/OfflineSettings';
 import { setFeatureSettings, useFeatureSettings } from '@/app/featureSettings';
@@ -71,6 +74,19 @@ export function SettingsDialog({
   const settings = useFeatureSettings();
   const layoutOverride = useLayoutOverride();
   const tierOverride = useTierOverride();
+  const [restorePromptOff, setRestorePromptOff] = useState(false);
+
+  // The "Discard forever" flag lives in IndexedDB; read it whenever the dialog opens.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void loadRestorePromptDisabled().then((off) => {
+      if (!cancelled) setRestorePromptOff(off);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   return (
     <Dialog
@@ -117,6 +133,21 @@ export function SettingsDialog({
           <Note>
             Auto picks the preview and shadow budgets from your device. Lower tiers use less memory
             and battery; the tier never changes a saved scene or a render's composition.
+          </Note>
+        </Section>
+        <Section aria-label="Session restore">
+          <Heading>Session restore</Heading>
+          <Toggle
+            checked={!restorePromptOff}
+            onChange={(on) => {
+              setRestorePromptOff(!on);
+              void setRestorePromptDisabled(!on);
+            }}
+            label="Offer to restore the last session on startup"
+          />
+          <Note>
+            When off, an autosaved session is not offered on the next visit (the same as choosing
+            Discard forever in the restore prompt).
           </Note>
         </Section>
         <Section aria-label="Experimental features">

@@ -110,7 +110,7 @@ describe('restore prompt', () => {
   it('does not offer the prompt when the preference is already stored', async () => {
     loadPromptOffMock.mockResolvedValue(true);
     renderWithTheme(<SceneSession file={file} onMessage={() => undefined} />);
-    await screen.findByTestId('restore-prompt-off');
+    await waitFor(() => expect(loadMock).toHaveBeenCalledTimes(1));
     expect(loadMock).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('Restore last session?')).toBeNull();
   });
@@ -122,17 +122,7 @@ describe('restore prompt', () => {
     await waitFor(() => expect(clearMock).toHaveBeenCalledTimes(1));
     expect(setPromptOffMock).toHaveBeenCalledWith(true);
     await waitFor(() => expect(screen.queryByText('Restore last session?')).toBeNull());
-    expect(await screen.findByTestId('restore-prompt-off')).toBeTruthy();
-  });
-
-  it('turns the preference back on from the notice', async () => {
-    loadPromptOffMock.mockResolvedValue(true);
-    const user = userEvent.setup();
-    renderWithTheme(<SceneSession file={file} onMessage={() => undefined} />);
-    await screen.findByTestId('restore-prompt-off');
-    await user.click(screen.getByRole('button', { name: 'Turn it back on' }));
-    await waitFor(() => expect(clearPromptOffMock).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.queryByTestId('restore-prompt-off')).toBeNull());
+    expect(screen.queryByTestId('restore-prompt-off')).toBeNull();
   });
 });
 

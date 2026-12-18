@@ -14,7 +14,6 @@ import { Dialog } from '@/app/ui';
 import { pushToast } from '@/app/ui/toasts';
 import {
   clearAutosave,
-  clearRestorePromptPreference,
   flushAutosave,
   installAutosave,
   loadAutosave,
@@ -73,19 +72,6 @@ const PlacementHint = styled.div`
   box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.35);
 `;
 
-/**
- * The "restore prompt is off" notice: a non-modal reminder with the only
- * control that turns the preference back on. It appears whenever the stored
- * flag suppresses the prompt, so the choice is reversible on a later visit.
- */
-const PromptOffNotice = styled(PlacementHint)`
-  top: auto;
-  bottom: 28px;
-  left: auto;
-  right: 10px;
-  transform: none;
-`;
-
 export interface SceneSessionProps {
   file: SceneFileApi;
   /** Status-bar message sink. */
@@ -111,8 +97,6 @@ export function SceneSession({ file, onMessage, closed = false }: SceneSessionPr
   const [restorable, setRestorable] = useState<{ savedAt: number; fileName: string | null } | null>(
     null,
   );
-  /** Mirrors the stored "Discard forever" flag; also drives the off notice. */
-  const [restorePromptOff, setRestorePromptOff] = useState(false);
   const landscapePlacement = useLandscapePlacementRequest();
   /** Dialogs and notices belong to the open session; the closed screen owns the page. */
   const open = !closed;
@@ -291,7 +275,6 @@ export function SceneSession({ file, onMessage, closed = false }: SceneSessionPr
       const record = await loadAutosave({ onUnreadable: reportUnreadable });
       const promptDisabled = await loadRestorePromptDisabled();
       if (cancelled) return;
-      if (promptDisabled) setRestorePromptOff(true);
       const shared = takeSharedRequest();
       if (shared) {
         if (record && shouldOfferRestore(record, promptDisabled)) {
@@ -399,16 +382,11 @@ export function SceneSession({ file, onMessage, closed = false }: SceneSessionPr
     await clearAutosave();
     await setRestorePromptDisabled(true);
     setRestorable(null);
-    setRestorePromptOff(true);
     markSessionReady();
     void loadStartupScene();
-    onMessage('Discarded the autosaved session; the restore prompt is now off.');
-  };
-
-  const turnRestorePromptBackOn = async () => {
-    await clearRestorePromptPreference();
-    setRestorePromptOff(false);
-    onMessage('The restore prompt is back on: the next autosaved session will be offered.');
+    onMessage(
+      'Discarded the autosaved session; the restore prompt is now off (File ▸ Settings turns it back on).',
+    );
   };
 
   return (
@@ -437,15 +415,6 @@ export function SceneSession({ file, onMessage, closed = false }: SceneSessionPr
           to restore on later visits.
         </Text>
       </Dialog>
-
-      {open && restorePromptOff ? (
-        <PromptOffNotice data-testid="restore-prompt-off">
-          <span>
-            Restore prompt is off: a new autosave won&apos;t be offered on the next visit.
-          </span>
-          <Button onClick={() => void turnRestorePromptBackOn()}>Turn it back on</Button>
-        </PromptOffNotice>
-      ) : null}
 
       <Dialog
         open={open && file.placement !== null}
