@@ -818,11 +818,6 @@ export function migrateAnimation(raw: unknown): AnimationTracks | undefined {
   return out;
 }
 
-/** Placeholder payload of an optional record-shaped extension field. */
-export type ExtensionRecord = Record<string, unknown>;
-/** Placeholder payload of an optional list-shaped extension field. */
-export type ExtensionList = unknown[];
-
 /** The optional opaque extension fields of the document, by shape (`geo` is typed). */
 export const EXTENSION_RECORD_FIELDS = ['looks', 'animation'] as const;
 export const EXTENSION_LIST_FIELDS = ['views', 'renderQueue'] as const;

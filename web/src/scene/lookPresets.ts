@@ -51,8 +51,6 @@ export const LOOK_SETTING_IDS = [
   'water_foam',
 ] as const satisfies readonly (keyof SceneSettings)[];
 
-export type LookSettingId = (typeof LOOK_SETTING_IDS)[number];
-
 const LOOK_SETTING_SET: ReadonlySet<string> = new Set(LOOK_SETTING_IDS);
 
 /** The bundled looks. */

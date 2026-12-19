@@ -179,9 +179,6 @@ export function canRemoveRow(log: LayerLog, index: number): string | null {
   return null;
 }
 
-/** Same rule as {@link canRemoveRow}: toggling a barrier changes the grid size too. */
-export const canToggleRow = canRemoveRow;
-
 /**
  * Why row `from` cannot move to position `to` (a row index in the same
  * list), or null when it can. Cell-addressed rows cannot cross a resizing row

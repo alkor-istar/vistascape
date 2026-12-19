@@ -15,7 +15,6 @@
 import type { AnimationTrack, SceneDocument, TrackEase, TrackKey, TrackTarget } from './document';
 import { gradientAt } from './colourSpace';
 import {
-  ATTRIBUTE_KEYS,
   SCENE_DEFAULTS,
   SETTING_ROWS,
   type AnimateClass,
@@ -61,10 +60,6 @@ export function trackCost(target: TrackTarget): TrackCost | null {
   if (settingComponents(target.id) > 1 && target.index === undefined) return null;
   if (target.index !== undefined && target.index >= settingComponents(target.id)) return null;
   return cost;
-}
-
-export function isKernelCost(cost: TrackCost | null): boolean {
-  return cost !== null && cost !== 'slot' && KERNEL_CLASSES.includes(cost);
 }
 
 /** Human label of a cost class (the Timeline shows it next to each track). */
@@ -391,11 +386,6 @@ export function formatSeconds(seconds: number): string {
   const rest = total % 60;
   if (minutes < 60) return `${minutes} min ${rest} s`;
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
-}
-
-/** True for an attribute channel name. */
-export function isAttributeChannel(value: string): value is AttributeKey {
-  return (ATTRIBUTE_KEYS as readonly string[]).includes(value);
 }
 
 /** Tracks whose keys sit beyond `frameCount - 1` (shown greyed; kept, never deleted). */

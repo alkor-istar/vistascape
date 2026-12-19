@@ -226,9 +226,3 @@ export function addTracks(
   });
   return added;
 }
-
-export function clearTracks(): void {
-  useSceneStore.getState().update((draft) => {
-    delete draft.animation;
-  });
-}

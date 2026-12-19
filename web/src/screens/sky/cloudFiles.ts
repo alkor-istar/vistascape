@@ -26,21 +26,10 @@ import { decodeTextureFile } from '@/scene/textureAssets';
 
 import { imageToCloudDensity, type CloudSourceImage } from './cloudImage';
 
-export interface CloudFileOption {
-  /** Install-relative path (the `.CLD` file) or one of the source ids below. */
-  id: string;
-  label: string;
-}
-
 /** The select's "no blob" entry: the renderer generates from `cloud_size`. */
 export const GENERATED_PATTERN = 'generated';
 /** The select's entry for whatever blob the document currently holds. */
 export const CUSTOM_PATTERN = 'custom';
-
-/** A bundled option's label, or the path when it is not one of them. */
-export function cloudFileLabel(id: string): string {
-  return id;
-}
 
 /**
  * Load a `.CLD` the user picked. Same raw 65536-byte buffer write as the

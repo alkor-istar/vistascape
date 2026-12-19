@@ -77,11 +77,6 @@ export function registerPaletteProvider(provider: PaletteProvider): () => void {
 
 // --- settings ----------------------------------------------------------------
 
-/** The current value of a setting. */
-export function readSetting(id: keyof SceneSettings): unknown {
-  return useSceneStore.getState().document.settings[id];
-}
-
 /**
  * Write one setting through the store: one undo step, folded with the other
  * writes of the same setting within the coalescing window (a stepped field).

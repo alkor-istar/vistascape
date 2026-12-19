@@ -254,11 +254,6 @@ export function setPathSpline(path: PathState, spline: number): PathState {
   return setPathSetting(path, 'spline', spline === 0 || spline === 2 ? spline : 1);
 }
 
-/** Replace the node list (copied). */
-export function setPathNodes(path: PathState, nodes: readonly PathNode[]): PathState {
-  return { settingsWords: wordsOf(path), nodes: nodes.map((node) => ({ ...node })) };
-}
-
 /** Overwrite one node; out-of-range indices leave the path unchanged. */
 export function updatePathNode(
   path: PathState,

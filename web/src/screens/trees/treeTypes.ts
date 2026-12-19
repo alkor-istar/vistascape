@@ -27,7 +27,6 @@ export const TREE_SPECIES = [
 ] as const;
 
 export type TreeSpecies = (typeof TREE_SPECIES)[number];
-export type TreeSpeciesId = TreeSpecies['id'];
 
 /** Zones 1–4 are elevation bands below the tree line, 1 lowest. */
 export const TREE_ZONES = [1, 2, 3, 4] as const;

@@ -74,14 +74,6 @@ export async function bitmapToUrl(bitmap: ImageBitmap): Promise<string> {
   }
 }
 
-/** Release the object URLs of a pair. */
-export function releasePair(pair: ComparePair | null): void {
-  if (!pair) return;
-  for (const image of [pair.before, pair.after]) {
-    if (image.url.startsWith('blob:')) URL.revokeObjectURL(image.url);
-  }
-}
-
 /** A snapshot of the preview as it draws now. Null when there is no preview. */
 export async function snapshotPreview(): Promise<string | null> {
   const preview = getActivePreview();

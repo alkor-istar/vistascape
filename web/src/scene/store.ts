@@ -307,8 +307,6 @@ export const selectCanUndoTerrain = (state: SceneStoreState): boolean =>
 
 export const selectCanRedoTerrain = (state: SceneStoreState): boolean =>
   entryTouches(state.future[0], 'terrain');
-export const selectIsDirty = (state: SceneStoreState): boolean =>
-  state.revision !== state.savedRevision;
 
 /**
  * What the scene info panel shows. Plain fields only, so a shallow

@@ -39,8 +39,6 @@ import {
 import { useSceneStore } from './store';
 import { rawSeaLevel, settingVerticalScale } from './verticalScale';
 
-export type WaterTool = 'lake' | 'river';
-
 /** What the last tool run did, for the screen's status line. */
 export interface WaterToolResult {
   ok: boolean;
@@ -76,7 +74,6 @@ export type WaterToolPrompt =
 
 let nextSerial = 1;
 
-let lastResult: WaterToolResult | null = null;
 let prompt: WaterToolPrompt | null = null;
 /** True while a `WaterToolPrompts` dialog is mounted to answer prompts. */
 let dialogMounted = 0;
@@ -85,10 +82,6 @@ const listeners = new Set<() => void>();
 
 function emit(): void {
   for (const listener of listeners) listener();
-}
-
-export function getWaterToolResult(): WaterToolResult | null {
-  return lastResult;
 }
 
 /** The prompt the dialog should show, or null. */
@@ -203,7 +196,6 @@ export interface WaterToolRunOptions {
 }
 
 function report(result: WaterToolResult): WaterToolResult {
-  lastResult = result;
   emit();
   return result;
 }
@@ -390,7 +382,6 @@ function countMarked(slots: Uint8Array): number {
 /** Back to the initial state (tests). */
 export function resetWaterTools(): void {
   if (prompt) answer(prompt.kind === 'lake-level' ? null : false);
-  lastResult = null;
   prompter = null;
   emit();
 }

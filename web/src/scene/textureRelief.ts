@@ -14,7 +14,7 @@
  * the derivation, so a slot is never left without a layer.
  */
 import { subscribeFeatureSettings } from '@/app/featureSettings';
-import { currentFeatures, type FeatureFlags } from '@/render/features';
+import { currentFeatures } from '@/render/features';
 import {
   heightFromAlbedo,
   heightFromReliefImage,
@@ -106,7 +106,6 @@ let relief: TextureRelief | null = null;
 const listeners = new Set<() => void>();
 let inFlight: Promise<void> = Promise.resolve();
 let pendingKey: string | null = null;
-let featureOverride: FeatureFlags | null = null;
 
 function emit(): void {
   for (const listener of listeners) listener();
@@ -126,7 +125,7 @@ export function subscribeTextureRelief(listener: () => void): () => void {
 
 /** Bring the layers in line with the resolved textures and the flag. */
 export function syncTextureRelief(): void {
-  const features = featureOverride ?? currentFeatures();
+  const features = currentFeatures();
   const assets = getTextureAssets();
   if (!features.materialSplat || assets.status !== 'ready' || assets.textures.size === 0) {
     pendingKey = null;
@@ -156,19 +155,6 @@ export function syncTextureRelief(): void {
 /** Resolve once no relief load is running (the render hook, tests). */
 export async function whenTextureReliefSettled(): Promise<void> {
   for (let attempt = 0; attempt < 10 && pendingKey !== null; attempt += 1) await inFlight;
-}
-
-/** Test seam: the flags the demand reads. */
-export function setTextureReliefFeatures(features: FeatureFlags | null): void {
-  featureOverride = features;
-  syncTextureRelief();
-}
-
-/** Back to the initial state (tests). */
-export function resetTextureRelief(): void {
-  relief = null;
-  pendingKey = null;
-  emit();
 }
 
 subscribeTextureAssets(syncTextureRelief);

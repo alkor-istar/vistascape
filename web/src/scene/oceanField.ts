@@ -14,7 +14,6 @@
  * `phase% / 100 · wave_speed / 25` seconds: the waves move in real time at
  * 25 frames per second whatever the classic wave speed.
  */
-import { useSyncExternalStore } from 'react';
 
 import { subscribeFeatureSettings } from '@/app/featureSettings';
 import { getKernelClient } from '@/kernel/singleton';
@@ -65,10 +64,6 @@ let desired: { params: number[]; seed: number; key: string } | null = null;
 let running = false;
 let inFlight: Promise<void> = Promise.resolve();
 
-export function setOceanFieldKernel(next: OceanFieldKernel | null): void {
-  kernel = next;
-}
-
 export function getOceanField(): OceanFieldState {
   return state;
 }
@@ -78,10 +73,6 @@ export function subscribeOceanField(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
   };
-}
-
-export function useOceanField(): OceanFieldState {
-  return useSyncExternalStore(subscribeOceanField, getOceanField, getOceanField);
 }
 
 function setState(patch: Partial<OceanFieldState>): void {

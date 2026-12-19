@@ -37,18 +37,6 @@ export async function tap(page: Page, at: Point): Promise<void> {
   }
 }
 
-/** Press and hold at `at` for `holdMs` (default past the 500 ms long-press threshold). */
-export async function longPress(page: Page, at: Point, holdMs = 700): Promise<void> {
-  const cdp = await session(page);
-  try {
-    await send(cdp, 'touchStart', [{ ...at, id: 0 }]);
-    await page.waitForTimeout(holdMs);
-    await send(cdp, 'touchEnd', []);
-  } finally {
-    await cdp.detach();
-  }
-}
-
 /**
  * Two fingers horizontally centred on `center`, moving from `fromDistance` to
  * `toDistance` apart (px) in `steps` moves.
@@ -70,32 +58,6 @@ export async function pinch(
     for (let i = 1; i <= steps; i++) {
       await send(cdp, 'touchMove', at(lerp(fromDistance, toDistance, i / steps)));
     }
-    await send(cdp, 'touchEnd', []);
-  } finally {
-    await cdp.detach();
-  }
-}
-
-/** Two fingers (`spacing` px apart) starting at `from` and translating by `delta`. */
-export async function twoFingerPan(
-  page: Page,
-  from: Point,
-  delta: Point,
-  spacing = 80,
-  steps = 8,
-): Promise<void> {
-  const cdp = await session(page);
-  const at = (t: number): TouchPoint[] => {
-    const cx = from.x + delta.x * t;
-    const cy = from.y + delta.y * t;
-    return [
-      { x: cx - spacing / 2, y: cy, id: 0 },
-      { x: cx + spacing / 2, y: cy, id: 1 },
-    ];
-  };
-  try {
-    await send(cdp, 'touchStart', at(0));
-    for (let i = 1; i <= steps; i++) await send(cdp, 'touchMove', at(i / steps));
     await send(cdp, 'touchEnd', []);
   } finally {
     await cdp.detach();
