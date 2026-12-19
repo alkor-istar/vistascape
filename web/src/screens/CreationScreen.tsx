@@ -177,6 +177,10 @@ export function CreationScreen() {
             updateSource({ seed: Math.floor(Math.random() * 0x7fffffff) - 0x40000000 });
             generateTerrain();
           }}
+          onApply={(seed) => {
+            updateSource({ seed: seed | 0 });
+            generateTerrain();
+          }}
           disabled={busy}
         />
 

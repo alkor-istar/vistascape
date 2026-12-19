@@ -995,7 +995,7 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
         <Empty data-testid="topo-empty">
           {session.status === 'generating'
             ? 'Generating the landscape…'
-            : 'No landscape yet — press Randomize and generate.'}
+            : 'No landscape yet — press Randomize.'}
         </Empty>
       )}
 

@@ -27,7 +27,6 @@ import { useUiStore } from '@/scene/uiState';
 
 import { useMaterialUi } from '@/scene/materialUiState';
 import {
-  FlagToggle,
   Group,
   GroupTitle,
   Note,
@@ -70,30 +69,31 @@ export function TreeScreen() {
         <Group>
           <GroupTitle>Trees</GroupTitle>
           <Field
-            label="Trees"
-            inline
-            help="Draw trees. Switching this off keeps the per-zone types, so switching it back on plants the same species again."
-          >
-            <FlagToggle value={settings.trees} onChange={(trees) => apply({ trees })} />
-          </Field>
-          <Field
             label="Draw as"
-            help="2D: procedural flat blade fans. 3D: recursive fractal branches with the detail level and bending below."
+            help="Off: no trees (the per-zone types are kept, so switching back plants the same species). 2D: procedural flat blade fans. 3D: recursive fractal branches with the detail level and bending below."
           >
             <Row role="group" aria-label="Draw as">
               <Button
                 size="sm"
-                active={settings.tree_3d === 0}
-                aria-pressed={settings.tree_3d === 0}
-                onClick={() => apply({ tree_3d: 0 })}
+                active={settings.trees === 0}
+                aria-pressed={settings.trees === 0}
+                onClick={() => apply({ trees: 0 })}
+              >
+                Off
+              </Button>
+              <Button
+                size="sm"
+                active={settings.trees !== 0 && settings.tree_3d === 0}
+                aria-pressed={settings.trees !== 0 && settings.tree_3d === 0}
+                onClick={() => apply({ trees: 1, tree_3d: 0 })}
               >
                 2D
               </Button>
               <Button
                 size="sm"
-                active={settings.tree_3d !== 0}
-                aria-pressed={settings.tree_3d !== 0}
-                onClick={() => apply({ tree_3d: 1 })}
+                active={settings.trees !== 0 && settings.tree_3d !== 0}
+                aria-pressed={settings.trees !== 0 && settings.tree_3d !== 0}
+                onClick={() => apply({ trees: 1, tree_3d: 1 })}
               >
                 3D
               </Button>

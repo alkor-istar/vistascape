@@ -77,16 +77,18 @@ export interface SeedFieldProps {
   value: number;
   onChange: (value: number) => void;
   onRandomize: () => void;
+  /** Generates the landscape with the given (typed) seed. */
+  onApply: (seed: number) => void;
   disabled?: boolean;
 }
 
 /**
- * Seed field plus Randomize and generate. The displayed value is the stored `random_seed`:
+ * Seed field (with an apply button that generates with the current seed) plus Randomize. The displayed value is the stored `random_seed`:
  * the renderer's field handler stores the typed integer exactly (`the implementation =
  * field int`), and only the `.SCR` text path rounds through a 32-bit float
  * (docs/architecture.md rule 11).
  */
-export function SeedField({ value, onChange, onRandomize, disabled = false }: SeedFieldProps) {
+export function SeedField({ value, onChange, onRandomize, onApply, disabled = false }: SeedFieldProps) {
   return (
     <Field
       label="Seed"
@@ -102,6 +104,8 @@ export function SeedField({ value, onChange, onRandomize, disabled = false }: Se
           disabled={disabled}
           ariaLabel="Seed"
           width={96}
+          onApply={onApply}
+          applyLabel="Generate with this seed"
         />
         <Button
           primary
@@ -111,7 +115,7 @@ export function SeedField({ value, onChange, onRandomize, disabled = false }: Se
           title="Pick a new seed and generate the landscape"
           data-testid="generate"
         >
-          Randomize and generate
+          Randomize
         </Button>
       </Row>
     </Field>

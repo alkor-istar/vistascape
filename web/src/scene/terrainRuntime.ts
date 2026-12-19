@@ -213,7 +213,7 @@ function initialState(document: SceneDocument): TerrainRuntimeState {
     progress: null,
     cancellable: false,
     error: null,
-    message: 'No landscape yet — press Randomize and generate.',
+    message: 'No landscape yet — press Randomize.',
     hash: null,
     stateKey: null,
     baseSpacing,
@@ -778,7 +778,7 @@ async function derive(): Promise<void> {
         message: retract
           ? 'Edit cancelled — the landscape is unchanged.'
           : generating
-            ? 'Generation cancelled — press Randomize and generate to try again.'
+            ? 'Generation cancelled — press Randomize to try again.'
             : 'Cancelled — the landscape shows the last completed state.',
       });
       if (retract) storeState().retract();

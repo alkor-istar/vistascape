@@ -69,7 +69,7 @@ describe('Creation screen', () => {
     const seed = screen.getByLabelText('Seed');
     await user.clear(seed);
     await user.type(seed, '12345{Enter}');
-    await user.click(screen.getByRole('button', { name: 'Randomize and generate' }));
+    await user.click(screen.getByRole('button', { name: 'Randomize' }));
 
     await waitFor(() => expect(getTerrainRuntime().grid).not.toBeNull());
     const used = kernel.sources.at(-1)!.seed;

@@ -26,16 +26,6 @@ afterEach(() => {
   useSceneStore.getState().replaceDocument(createDefaultDocument());
 });
 
-/** The Field wrapper whose label is `label` (the group heading is not one). */
-function fieldOf(label: string): HTMLElement {
-  const found = screen
-    .getAllByText(label)
-    .map((element) => element.closest<HTMLElement>('[data-testid="field"]'))
-    .find((element) => element !== null);
-  if (!found) throw new Error(`no field labelled ${label}`);
-  return found;
-}
-
 const settings = () => useSceneStore.getState().document.settings;
 const document_ = () => useSceneStore.getState().document;
 
@@ -78,7 +68,7 @@ describe('Tree screen', () => {
     const listsBefore = [...document_().trees.zoneLists];
     renderWithTheme(<TreeScreen />);
 
-    await user.click(within(fieldOf('Trees')).getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: '2D' }));
 
     expect(settings().trees).toBe(1);
     expect(settings().tree_zone_types).toEqual([0, 0, 0, 0]);
