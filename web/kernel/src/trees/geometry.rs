@@ -871,6 +871,11 @@ fn rot(vec: [f64; 3], ang: [f64; 3]) -> [f64; 3] {
     [x, y, z]
 }
 
+/// Enhanced bend: the projected length that still splits, in px.
+const ENHANCED_BEND_MIN_PX: f64 = 4.0;
+/// Enhanced bend: the kink divisor (the classic one is 200 000).
+const ENHANCED_BEND_DIVISOR: f64 = 40_000.0;
+
 /// Split a branch in two halves with a random kink.
 ///
 /// Only when the projected length clears 16 px and the split counter is
@@ -881,6 +886,7 @@ fn bend_split(
     pos: [f64; 3],
     vec: [f64; 3],
     bend: i32,
+    enhanced: bool,
     rng: &mut Stream0,
     nesting: i32,
     out: &mut Vec<Segment>,
@@ -888,7 +894,9 @@ fn bend_split(
     focal: f64,
     maxdim: f64,
 ) {
-    bend_split_r(pos, vec, -1.0, bend, rng, nesting, out, dist, focal, maxdim);
+    bend_split_r(
+        pos, vec, -1.0, bend, enhanced, rng, nesting, out, dist, focal, maxdim,
+    );
 }
 
 /// [`bend_split`] with the branch's radius carried onto its segments.
@@ -898,6 +906,7 @@ fn bend_split_r(
     vec: [f64; 3],
     radius: f64,
     bend: i32,
+    enhanced: bool,
     rng: &mut Stream0,
     nesting: i32,
     out: &mut Vec<Segment>,
@@ -909,8 +918,16 @@ fn bend_split_r(
     if length <= 0.0 {
         return;
     }
-    if branch_px(length, dist, focal, maxdim) >= 16.0 && nesting <= 5 {
-        let a = bend as f64 * length / 200_000.0;
+    // Enhanced (`TREE_BENDING`): shorter branches split too (4 px instead of
+    // 16) and the kink is 5x larger, so the slider is visible; the classic
+    // values reproduce the legacy renderer.
+    let (min_px, divisor) = if enhanced {
+        (ENHANCED_BEND_MIN_PX, ENHANCED_BEND_DIVISOR)
+    } else {
+        (16.0, 200_000.0)
+    };
+    if branch_px(length, dist, focal, maxdim) >= min_px && nesting <= 5 {
+        let a = bend as f64 * length / divisor;
         let kink = [
             rng.step() as f64 * a,
             rng.step() as f64 * a,
@@ -956,6 +973,8 @@ pub fn branch_px(length: f64, dist: f64, focal: f64, maxdim: f64) -> f64 {
 #[derive(Clone, Copy, Debug)]
 pub struct BranchParams {
     pub bend: i32,
+    /// Enhanced `TREE_BENDING`: visible bending (see `bend_split_r`).
+    pub enhanced_bend: bool,
     pub leaves: bool,
     pub focal: f64,
     pub maxdim: f64,
@@ -1028,6 +1047,7 @@ pub fn oak_3d(
                     half,
                     radius,
                     params.bend,
+                    params.enhanced_bend,
                     rng,
                     nesting,
                     segments,
@@ -1105,6 +1125,7 @@ pub fn oak_3d(
             vec,
             radius,
             params.bend,
+            params.enhanced_bend,
             rng,
             nesting,
             segments,
@@ -1204,6 +1225,7 @@ fn draw_branch(
         node.vec,
         node.radius,
         bend,
+        params.enhanced_bend,
         rng,
         1,
         &mut out.segments,
@@ -1534,6 +1556,7 @@ pub fn cactus_a_3d(
             origin,
             vec,
             params.bend,
+            params.enhanced_bend,
             &mut rng,
             level + 1,
             &mut segments,
@@ -1551,6 +1574,7 @@ pub fn cactus_a_3d(
                 end,
                 arm,
                 params.bend,
+                params.enhanced_bend,
                 &mut rng,
                 level + 2,
                 &mut segments,
@@ -2250,6 +2274,7 @@ mod tests {
         // draws only its leaf quad; with leaves off neither is emitted.
         let params = |leaves: bool| BranchParams {
             bend: 100,
+            enhanced_bend: false,
             leaves,
             focal: 2.0,
             maxdim: 800.0,
@@ -2269,6 +2294,7 @@ mod tests {
     fn the_oak_3d_grows_more_branches_with_depth() {
         let params = |depth_leaf: usize| BranchParams {
             bend: 100,
+            enhanced_bend: false,
             leaves: true,
             focal: 2.0,
             maxdim: 800.0,
@@ -2285,6 +2311,7 @@ mod tests {
     fn bend_zero_keeps_the_halves_collinear() {
         let params = BranchParams {
             bend: 0,
+            enhanced_bend: false,
             leaves: false,
             focal: 2.0,
             maxdim: 800.0,
@@ -2309,9 +2336,36 @@ mod tests {
         assert!(longest.end[2] > longest.start[2]);
     }
 
+    #[test]
+    fn enhanced_bend_moves_the_branches_and_scales_with_the_slider() {
+        let spread = |bend: i32, enhanced: bool| {
+            let p = BranchParams {
+                bend,
+                enhanced_bend: enhanced,
+                leaves: true,
+                focal: 2.0,
+                maxdim: 800.0,
+                dist: 400.0,
+                leaf_index: 6,
+            };
+            let (segments, _) = oak_3d(8473, 25, 6, &p);
+            segments
+                .iter()
+                .map(|g| g.end[0].abs() + g.end[1].abs())
+                .sum::<f64>()
+        };
+        // Classic: the slider barely moves anything (legacy behaviour).
+        let classic = (spread(100, false) - spread(0, false)).abs();
+        // Enhanced: the same slider range changes the crown far more.
+        let enhanced = (spread(100, true) - spread(0, true)).abs();
+        assert!(enhanced > classic * 20.0, "{enhanced} vs {classic}");
+        assert!(spread(100, true) != spread(50, true));
+    }
+
     fn branch_params(leaves: bool, leaf_index: usize) -> BranchParams {
         BranchParams {
             bend: 50,
+            enhanced_bend: false,
             leaves,
             focal: 2.0,
             maxdim: 800.0,

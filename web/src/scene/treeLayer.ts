@@ -143,6 +143,12 @@ export interface TreeParams {
   ecology: boolean;
   /** `tree_ecology`: `[moisture weight, max slope°, aspect bias]`. */
   tree_ecology: [number, number, number];
+  /**
+   * Enhanced visible branch bending (`TREE_BENDING`): the 3D templates' bend
+   * split fires on shorter branches with a larger kink; false is the classic
+   * split byte for byte.
+   */
+  enhanced_bend: boolean;
 }
 
 /**
@@ -230,6 +236,7 @@ export function treeParams(
     // it is folded to false and stays out of the layer key.
     ecology: features.poissonTrees && features.ecologicalTrees,
     tree_ecology: ecologySetting(settings.tree_ecology),
+    enhanced_bend: features.treeBending,
   };
 }
 
@@ -287,6 +294,7 @@ export function treeTemplateKey(params: TreeParams): string {
     params.tree_texture,
     params.tree_size,
     params.tree_bend,
+    params.enhanced_bend,
     params.tree_leaves,
     params.focal,
     params.maxdim,

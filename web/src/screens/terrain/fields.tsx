@@ -88,7 +88,13 @@ export interface SeedFieldProps {
  * field int`), and only the `.SCR` text path rounds through a 32-bit float
  * (docs/architecture.md rule 11).
  */
-export function SeedField({ value, onChange, onRandomize, onApply, disabled = false }: SeedFieldProps) {
+export function SeedField({
+  value,
+  onChange,
+  onRandomize,
+  onApply,
+  disabled = false,
+}: SeedFieldProps) {
   return (
     <Field
       label="Seed"

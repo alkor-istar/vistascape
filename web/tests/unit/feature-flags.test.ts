@@ -49,6 +49,7 @@ const IDS: EnhancedFeatureId[] = [
   'progressiveRender',
   'ecologicalTrees',
   'treeWind',
+  'treeBending',
   'treeImpostors',
   'volumetricClouds',
 ];
@@ -80,6 +81,7 @@ const DEFINE_NAMES = [
   'PROGRESSIVE_RENDER',
   'ECOLOGICAL_TREES',
   'TREE_WIND',
+  'TREE_BENDING',
   'TREE_IMPOSTORS',
   'VOLUMETRIC_CLOUDS',
 ];
@@ -112,6 +114,7 @@ const IMPLEMENTED: EnhancedFeatureId[] = [
   'progressiveRender',
   'ecologicalTrees',
   'treeWind',
+  'treeBending',
   'treeImpostors',
   'volumetricClouds',
 ];

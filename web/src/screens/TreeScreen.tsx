@@ -121,7 +121,7 @@ export function TreeScreen() {
           </Field>
           <Field
             label="3D branch bending"
-            help="How bent the 3D branches are, 0–100. The renderer sets all four species to the same value from this field."
+            help="How bent the 3D branches are, 0–100. The renderer sets all four species to the same value from this field. Classic rendering reproduces the original's very subtle bending; the Enhanced Visible branch bending switch makes it clearly visible."
           >
             <SliderNumber
               value={settings.tree_bend[0] ?? 0}
@@ -217,6 +217,7 @@ export function TreeScreen() {
             <EnhancedSwitch id="poissonTrees" label="Poisson tree placement" />
             <EnhancedSwitch id="ecologicalTrees" label="Ecological placement" />
             <EnhancedSwitch id="treeWind" label="Tree wind" />
+            <EnhancedSwitch id="treeBending" label="Visible branch bending" />
             <EnhancedSwitch id="treeImpostors" label="Tree impostors" />
             {on('ecologicalTrees') ? (
               <Row>

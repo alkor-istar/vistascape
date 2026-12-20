@@ -179,6 +179,9 @@ pub struct TreeParams {
     /// `tree_ecology`: `[moisture weight, max slope°, aspect bias]`
     /// ([`ecology::EcologyParams`]).
     pub tree_ecology: [f64; 3],
+    /// Enhanced visible branch bending (`TREE_BENDING`): more branches split
+    /// and the kink is larger. False is the classic split byte for byte.
+    pub enhanced_bend: bool,
 }
 
 impl Default for TreeParams {
@@ -208,6 +211,7 @@ impl Default for TreeParams {
             poisson: false,
             ecology: false,
             tree_ecology: ecology::DEFAULT_ECOLOGY,
+            enhanced_bend: false,
         }
     }
 }
@@ -884,6 +888,7 @@ pub fn templates(params: &TreeParams) -> Vec<Template> {
             let seeds_3d = variant_seeds_3d(sp);
             let branch = BranchParams {
                 bend: params.tree_bend[sp as usize],
+                enhanced_bend: params.enhanced_bend,
                 leaves: params.tree_leaves[sp as usize] != 0,
                 focal: params.focal,
                 maxdim: params.maxdim,

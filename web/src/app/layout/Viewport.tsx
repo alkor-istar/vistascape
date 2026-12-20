@@ -1049,12 +1049,7 @@ export function Viewport({ onSizeChange, onSwap, swapped }: ViewportProps) {
             : 'click to pick a colour from the preview'}
         </PickHint>
       ) : null}
-      <ViewportTools
-        frame={frame}
-        onFrameAll={frameAll}
-        onSwap={onSwap}
-        swapped={swapped}
-      />
+      <ViewportTools frame={frame} onFrameAll={frameAll} onSwap={onSwap} swapped={swapped} />
       <TouchStick />
       {error ? <ErrorNote>{error}</ErrorNote> : null}
     </Wrap>

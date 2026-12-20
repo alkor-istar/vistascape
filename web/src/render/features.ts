@@ -50,6 +50,7 @@ export type EnhancedFeatureId =
   | 'progressiveRender'
   | 'ecologicalTrees'
   | 'treeWind'
+  | 'treeBending'
   | 'treeImpostors'
   | 'volumetricClouds';
 
@@ -106,6 +107,9 @@ export const DEFAULT_ENHANCED_FEATURES: Readonly<FeatureFlags> = Object.freeze({
   // impostors replace the preview's far-tree blade fans (render/treeImpostors.ts).
   ecologicalTrees: true,
   treeWind: true,
+  // Visible 3D branch bending: the `tree_bend` slider's kink is enlarged and
+  // short branches split too (kernel `trees::geometry::bend_split_r`).
+  treeBending: true,
   treeImpostors: true,
   // Material splatting with relief normals (render/materialSplat.ts): reads
   // the analysis layers when they are ready (TERRAIN_AUX_CONSUMERS).
@@ -143,6 +147,7 @@ const FEATURE_DEFINE_NAMES: Record<EnhancedFeatureId, string> = {
   progressiveRender: 'PROGRESSIVE_RENDER',
   ecologicalTrees: 'ECOLOGICAL_TREES',
   treeWind: 'TREE_WIND',
+  treeBending: 'TREE_BENDING',
   treeImpostors: 'TREE_IMPOSTORS',
   materialSplat: 'MATERIAL_SPLAT',
   volumetricClouds: 'VOLUMETRIC_CLOUDS',

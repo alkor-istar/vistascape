@@ -76,6 +76,7 @@ export const FEATURE_MAP: Record<EnhancedFeatureId, MaterialFeatureId | null> = 
   progressiveRender: null,
   ecologicalTrees: null,
   treeWind: null,
+  treeBending: null,
   treeImpostors: null,
   materialSplat: null,
   volumetricClouds: null,

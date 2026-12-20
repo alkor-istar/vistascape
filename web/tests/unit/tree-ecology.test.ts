@@ -12,7 +12,7 @@ import { createDefaultDocument } from '@/scene/document';
 import type { TerrainGrid } from '@/scene/terrain';
 import { ecologyDemandsAnalysis } from '@/scene/terrainAnalysis';
 import { ecologyWetness } from '@/scene/treeEcology';
-import { treeLayerKey, treeParams } from '@/scene/treeLayer';
+import { treeLayerKey, treeParams, treeTemplateKey } from '@/scene/treeLayer';
 
 import { loadKernel } from './helpers/kernel';
 
@@ -54,6 +54,18 @@ describe('ecological placement parameters', () => {
     expect(treeLayerKey(changed, 0)).toBe(treeLayerKey(off, 0));
     const changedOn = { ...on, tree_ecology: [1, 10, -1] as [number, number, number] };
     expect(treeLayerKey(changedOn, 0)).not.toBe(treeLayerKey(on, 0));
+  });
+
+  it('passes the Enhanced bending flag and keys the templates on it', () => {
+    const doc = document();
+    const g = grid(4, 4);
+    const on = treeParams(doc, g, undefined, resolveFeatures(true));
+    const off = treeParams(doc, g, undefined, resolveFeatures(true, { treeBending: false }));
+    expect(on.enhanced_bend).toBe(true);
+    expect(off.enhanced_bend).toBe(false);
+    expect(treeParams(doc, g, undefined, resolveFeatures(false)).enhanced_bend).toBe(false);
+    expect(treeTemplateKey(on)).not.toBe(treeTemplateKey(off));
+    expect(treeLayerKey(on, 0)).toBe(treeLayerKey(off, 0));
   });
 
   it('sanitises a non-finite setting', () => {

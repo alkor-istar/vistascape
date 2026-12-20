@@ -761,6 +761,15 @@ linear light into an `RGBA16F` target and turned into display pixels by one
   is the previous one; `tests/e2e/hdr.spec.ts` pins the flag-off frames' pixel
   hashes.
 
+### Enhanced branch bending
+
+`treeBending` (`TREE_BENDING`) makes the 3D `tree_bend` slider visible. The
+classic split kinks only branches of 16 px or more at the templates' fixed
+400 m distance, by `r·bend·|vec|/200000`, which is a few centimetres. With the
+flag the threshold is 4 px and the divisor 40000 (`bend_split_r`), so more
+branches split and the kink is five times larger. `TreeParams.enhanced_bend`
+is part of `treeTemplateKey`; flag off is the classic split byte for byte.
+
 ### Enhanced tree wind and impostors
 
 **Wind** (`treeWind`, `TREE_WIND`; `render/treeWind.ts`). The lit and the
