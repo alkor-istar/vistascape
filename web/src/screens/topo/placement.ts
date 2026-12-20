@@ -25,6 +25,7 @@ import {
   WATER_PAINT_SLOT,
   type SceneObject,
 } from '@/scene/document';
+import { houseCode } from '@/scene/houseLayer';
 import {
   applyCameraPosition,
   applyTargetPosition,
@@ -231,6 +232,42 @@ export function deleteSelection(): boolean {
     draft.paints.push({ cell: selection.cell, slot: CLEARED_PAINT_SLOT });
   });
   ui.clearSelection();
+  return true;
+}
+
+/**
+ * The house on a cell (the Move tool's pick), or null. Trees are not movable.
+ */
+export function houseAt(cell: [number, number]): SceneObject | null {
+  const object = useSceneStore
+    .getState()
+    .document.objects.find((entry) => sameCell(entry.cell, cell));
+  return object && houseCode(object.type) !== null ? object : null;
+}
+
+/**
+ * Move the selected house to another cell (the Move tool's drag). Refused when
+ * the target is the same cell or already holds another object. The UI
+ * selection follows the house *before* the document changes, so
+ * `reconcileSelection` still finds it. `options.coalesce` keeps one drag one
+ * undo step. Returns true when the house moved.
+ */
+export function moveSelectedObject(to: [number, number], options?: { coalesce?: string }): boolean {
+  const ui = useUiStore.getState();
+  const selection = ui.selection;
+  if (!selection || selection.kind !== 'object') return false;
+  if (sameCell(selection.cell, to)) return false;
+  const document = useSceneStore.getState().document;
+  if (document.objects.some((object) => sameCell(object.cell, to))) return false;
+  const from = selection.cell;
+  ui.setSelection({ cell: to, kind: 'object' });
+  useSceneStore.getState().update(
+    (draft) => {
+      const object = draft.objects.find((entry) => sameCell(entry.cell, from));
+      if (object) object.cell = [to[0], to[1]];
+    },
+    { coalesce: options?.coalesce },
+  );
   return true;
 }
 

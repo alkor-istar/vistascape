@@ -32,6 +32,7 @@ import {
 import { headingPitchFrom } from '@/scene/derived';
 import { terrainOrigin } from '@/scene/document';
 import { usePathExpansion } from '@/scene/pathRuntime';
+import { houseCode } from '@/scene/houseLayer';
 import { useSceneStore } from '@/scene/store';
 import { addBrushCell, beginBrushStroke, endBrushStroke } from '@/scene/terrainBrush';
 import { elevationAt } from '@/scene/terrainSampling';
@@ -65,7 +66,7 @@ import {
   useLandscapePlacementRequest,
 } from './manualPlacement';
 import { addPathNodeAt, movePathNode, nearestPathNodeIndex, removePathNodeAt } from './pathTools';
-import { applyPlacement, cellUnder } from './placement';
+import { applyPlacement, cellUnder, houseAt, moveSelectedObject } from './placement';
 import { WaterToolPrompts } from './WaterToolPrompts';
 
 const Wrap = styled.div<{ $armed: boolean; $dragging: boolean }>`
@@ -221,6 +222,11 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
   const togglePlacement = useUiStore((state) => state.togglePlacement);
   const setTopoCursor = useUiStore((state) => state.setTopoCursor);
   const selection = useUiStore((state) => state.selection);
+  const objects = useSceneStore((state) => state.document.objects);
+  const houses = useMemo(
+    () => objects.filter((object) => houseCode(object.type) !== null),
+    [objects],
+  );
   const markerSelection = useUiStore((state) => state.markerSelection);
   const setMarkerSelection = useUiStore((state) => state.setMarkerSelection);
   const pathTool = useUiStore((state) => state.pathTool);
@@ -292,6 +298,7 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
    * The click that starts it also selects the marker (`markerSelection`), so
    * a click without a move is a selection only.
    */
+  const objectDragRef = useRef<{ pointerId: number; key: string } | null>(null);
   const markerDragRef = useRef<{ pointerId: number; marker: 'camera' | 'target' } | null>(null);
   /** The brush stroke's pointer (T10); the stroke itself lives in the helper. */
   const brushDragRef = useRef<number | null>(null);
@@ -471,6 +478,7 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
       bbox,
       spacing,
       selection,
+      houses,
       path: path.points,
       pathNodes,
       selectedPathNode,
@@ -493,6 +501,7 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
     bbox,
     spacing,
     selection,
+    houses,
     path.points,
     pathNodes,
     selectedPathNode,
@@ -733,7 +742,17 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
         event.currentTarget.setPointerCapture(event.pointerId);
       } else {
         setMarkerSelection(null);
-        startPan(event, point);
+        const world = worldAtPixel(activeView, size, rect, point.x, point.y);
+        const cell = world ? cellUnder(world) : null;
+        if (cell && houseAt(cell)) {
+          // A house under the pointer: select it and drag it cell by cell.
+          useUiStore.getState().setSelection({ cell, kind: 'object' });
+          objectDragRef.current = { pointerId: event.pointerId, key: `${cell[0]},${cell[1]}` };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        } else {
+          useUiStore.getState().clearSelection();
+          startPan(event, point);
+        }
       }
       return;
     }
@@ -793,6 +812,12 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
       }
       return;
     }
+    const objectDrag = objectDragRef.current;
+    if (objectDrag && objectDrag.pointerId === event.pointerId) {
+      const cell = world ? cellUnder(world) : null;
+      if (cell) moveSelectedObject(cell, { coalesce: `object-move:${objectDrag.key}` });
+      return;
+    }
     const pathDrag = pathDragRef.current;
     if (pathDrag && pathDrag.pointerId === event.pointerId) {
       // The move re-places z from the terrain; a hand-set
@@ -827,6 +852,8 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
       endBrushStroke();
     } else if (markerDragRef.current?.pointerId === event.pointerId) {
       markerDragRef.current = null;
+    } else if (objectDragRef.current?.pointerId === event.pointerId) {
+      objectDragRef.current = null;
     } else if (pathDragRef.current?.pointerId === event.pointerId) {
       pathDragRef.current = null;
     } else if (paintRef.current?.pointerId === event.pointerId) {
@@ -845,6 +872,7 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
     paintRef.current = null;
     pathDragRef.current = null;
     markerDragRef.current = null;
+    objectDragRef.current = null;
     brushDragRef.current = null;
     endBrushStroke();
     setBrushPoint(null);
@@ -983,7 +1011,12 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
         onPointerLeave={() => {
           // A captured drag keeps reporting outside the canvas; only a plain
           // hover leaving the map clears the readout.
-          if (!dragRef.current && !pathDragRef.current && !markerDragRef.current) {
+          if (
+            !dragRef.current &&
+            !pathDragRef.current &&
+            !markerDragRef.current &&
+            !objectDragRef.current
+          ) {
             setTopoCursor(null);
           }
           setBrushPoint(null);
@@ -1130,8 +1163,8 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
       {placement === 'move' ? (
         <PathNote data-testid="topo-move-note">
           {touchDensity
-            ? 'Move tool: touch and drag a marker to move it; hold it to select. Tap the Move button to disarm.'
-            : 'Move tool: click a marker to select it, drag to move it. M disarms.'}
+            ? 'Move tool: touch and drag a marker or house to move it; hold it to select. Tap the Move button to disarm.'
+            : 'Move tool: click a marker or house to select it, drag to move it. M disarms.'}
         </PathNote>
       ) : null}
       {pathTool !== 'none' && pathNodes.length < 4 ? (

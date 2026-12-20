@@ -12,6 +12,7 @@ import type { PathPoint } from '@/scene/pathGeometry';
 
 import {
   fovSegments,
+  pixelsPerMetre,
   worldToPixel,
   type CanvasSize,
   type MapView,
@@ -96,6 +97,8 @@ export interface TopoDrawState {
   spacing: number;
   /** The Placement screen's selected cell (`useUiStore.selection`), or null. */
   selection: { cell: readonly [number, number]; kind: 'object' | 'road' } | null;
+  /** The placed houses (cell + rotation), drawn as small oriented footprints. */
+  houses?: readonly { cell: readonly [number, number]; rotation: number }[];
   /** The expanded path, one world x/y per frame (`scene/pathRuntime.ts`). */
   path: readonly PathPoint[];
   /** The path's control nodes (`document.path.nodes`). */
@@ -144,6 +147,7 @@ export function drawTopoMap(context: CanvasRenderingContext2D, state: TopoDrawSt
 
   drawBoundingBox(context, state);
   drawViewCone(context, state);
+  drawHouses(context, state);
   drawPath(context, state);
   drawMarkers(context, state);
   drawSelection(context, state);
@@ -160,6 +164,45 @@ export function drawTopoMap(context: CanvasRenderingContext2D, state: TopoDrawSt
     borderBottomRight.x - borderTopLeft.x,
     borderBottomRight.y - borderTopLeft.y,
   );
+}
+
+const HOUSE_FILL = '#d9774a';
+const HOUSE_OUTLINE = '#2b1a10';
+const HOUSE_MIN_PIXELS = 5;
+
+/**
+ * The placed houses: one rectangle per house centred on its cell, one cell
+ * wide (at least `HOUSE_MIN_PIXELS` so it stays visible zoomed out), turned by
+ * the house's rotation (degrees anticlockwise, as the 3D view).
+ */
+function drawHouses(context: CanvasRenderingContext2D, state: TopoDrawState): void {
+  const houses = state.houses;
+  if (!houses || houses.length === 0) return;
+  const { size, view, rect, spacing } = state;
+  const scale = pixelsPerMetre(view, size, rect);
+  const side = Math.max(HOUSE_MIN_PIXELS, spacing * scale);
+  context.save();
+  context.fillStyle = HOUSE_FILL;
+  context.strokeStyle = HOUSE_OUTLINE;
+  context.lineWidth = 1;
+  for (const house of houses) {
+    const pixel = worldToPixel(view, size, rect, house.cell[0] * spacing, house.cell[1] * spacing);
+    if (
+      pixel.x < -side ||
+      pixel.y < -side ||
+      pixel.x > size.width + side ||
+      pixel.y > size.height + side
+    ) {
+      continue;
+    }
+    context.save();
+    context.translate(pixel.x, pixel.y);
+    context.rotate(-(house.rotation * Math.PI) / 180);
+    context.fillRect(-side / 2, -side / 2, side, side);
+    context.strokeRect(-side / 2, -side / 2, side, side);
+    context.restore();
+  }
+  context.restore();
 }
 
 /**

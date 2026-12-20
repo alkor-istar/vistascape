@@ -16,14 +16,14 @@
  * those dialogs live on the Texture screen in VistaScape (`TextureScreen`), so
  * this screen only points at them instead of growing a second copy.
  */
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import styled from 'styled-components';
 
 import { Trash2 } from 'lucide-react';
 
-import { Button, NumberField, PolarPicker, Stack, useDensity } from '@/app/ui';
+import { Button, NumberField, PolarPicker, SelectField, Stack, useDensity } from '@/app/ui';
 import { sameCell, type SceneObject } from '@/scene/document';
-import { houseCode, normalizeRotation } from '@/scene/houseLayer';
+import { clampElevation, houseCode, normalizeRotation } from '@/scene/houseLayer';
 import { selectSettings, useSceneStore } from '@/scene/store';
 import { useUiStore, type ObjectTool, type TopoSelection } from '@/scene/uiState';
 
@@ -119,6 +119,40 @@ function ToolButton({
   );
 }
 
+/** Select of house/road kinds plus one Place button that arms the chosen kind. */
+function HouseToolPicker() {
+  const placement = useUiStore((state) => state.placement);
+  const setPlacement = useUiStore((state) => state.setPlacement);
+  const [chosen, setChosen] = useState<ObjectTool>('house1');
+  const armedKind = HOUSE_TOOLS.find((entry) => entry.tool === placement)?.tool;
+  const value = armedKind ?? chosen;
+  return (
+    <Row role="group" aria-label="House and road tools">
+      <SelectField<string>
+        ariaLabel="House or road type"
+        width={120}
+        value={value}
+        options={HOUSE_TOOLS.map((entry) => ({ value: entry.tool, label: entry.label }))}
+        onChange={(next) => {
+          const tool = next as ObjectTool;
+          setChosen(tool);
+          // Changing the kind while placing keeps placing, with the new kind.
+          if (armedKind) setPlacement(tool);
+        }}
+      />
+      <Button
+        size="sm"
+        active={armedKind !== undefined}
+        aria-pressed={armedKind !== undefined}
+        data-testid="tool-place-house"
+        onClick={() => setPlacement(armedKind ? 'none' : value)}
+      >
+        Place
+      </Button>
+    </Row>
+  );
+}
+
 function objectToolButton(entry: { tool: ObjectTool; label: string }) {
   return (
     <ToolButton
@@ -160,6 +194,19 @@ export function PlacementScreen() {
         if (object) object.rotation = rotation;
       },
       { coalesce: `object-rotation:${selection.cell[0]},${selection.cell[1]}` },
+    );
+  };
+
+  /** Write the selected house's vertical offset in metres (one undoable step per run). */
+  const setElevation = (metres: number): void => {
+    if (!selection) return;
+    const elevation = clampElevation(metres);
+    useSceneStore.getState().update(
+      (draft) => {
+        const object = draft.objects.find((entry) => sameCell(entry.cell, selection.cell));
+        if (object) object.elevation = elevation;
+      },
+      { coalesce: `object-elevation:${selection.cell[0]},${selection.cell[1]}` },
     );
   };
 
@@ -217,9 +264,7 @@ export function PlacementScreen() {
 
         <Group>
           <GroupTitle>Houses and roads</GroupTitle>
-          <Row role="group" aria-label="House and road tools">
-            {HOUSE_TOOLS.map(objectToolButton)}
-          </Row>
+          <HouseToolPicker />
           <Row role="group" aria-label="Selection">
             <ToolButton tool="select" label="Select" testId="tool-select" />
             <Button
@@ -282,6 +327,27 @@ export function PlacementScreen() {
                   +15°
                 </Button>
               </Row>
+              <Row>
+                <FieldLabel>Vertical offset</FieldLabel>
+                <NumberField
+                  value={selectedObject.elevation ?? 0}
+                  min={-1000}
+                  max={1000}
+                  step={0.5}
+                  precision={1}
+                  unit="m"
+                  ariaLabel="Object vertical offset"
+                  onChange={(value) => setElevation(value)}
+                />
+                <Button
+                  size="sm"
+                  data-testid="elevation-reset"
+                  disabled={(selectedObject.elevation ?? 0) === 0}
+                  onClick={() => setElevation(0)}
+                >
+                  Reset
+                </Button>
+              </Row>
               <Note data-testid="placement-rotation-note">
                 Degrees anticlockwise seen from above, 0 = the renderer&apos;s fixed orientation
                 (0–359; arrow keys step 1°, Shift 10°, the buttons 15°). Enhanced only: the drawn
@@ -300,8 +366,8 @@ export function PlacementScreen() {
             </Note>
           ) : (
             <Note data-testid="placement-rotation-note">
-              Pick Select and click a house to set its rotation. The Road tool and the object tools
-              always place rotation 0.
+              Pick Select (or Move, to drag it) and click a house to set its rotation and vertical
+              offset. The Road tool and the object tools always place rotation 0.
             </Note>
           )}
         </Group>

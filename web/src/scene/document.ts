@@ -210,6 +210,8 @@ export interface SceneObject {
   cell: [number, number];
   /** Rotation in degrees (0 = the renderer's fixed orientation). */
   rotation: number;
+  /** Vertical offset above the terrain, metres (houses only; absent = 0). */
+  elevation?: number;
 }
 
 /**

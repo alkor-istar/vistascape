@@ -34,7 +34,7 @@ The document contains:
 | `settings`           | Every catalog row of kind _setting_: camera, light, sky, terrain, water, trees, texture, render and image options. Defaults come from `schema.gen.ts`.                                   |
 | `colours`            | 256 material slots, each RGB plus the five attribute bytes (Phong intensity/sharpness, flare intensity/radius, roughness).                                                               |
 | `terrain`            | The grid source (`generated` with parameters, or `imported` with a blob id) and an ordered, undoable edit log; `origin` records where an imported landscape was placed in a larger grid. |
-| `objects`            | Placed houses and trees (a cell and a rotation).                                                                                                                                         |
+| `objects`            | Placed houses and trees (a cell, a rotation and, for houses, an optional vertical offset in metres).                                                                                                                                         |
 | `roads`, `paints`    | Road, water, beach and cleared cells written into the colour map.                                                                                                                        |
 | `trees`              | The four per-zone type lists. Zone masks and densities live in `settings`.                                                                                                               |
 | `path`               | Animation path nodes and the raw path-settings words.                                                                                                                                    |

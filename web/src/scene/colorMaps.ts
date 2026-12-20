@@ -36,6 +36,7 @@ import {
   emptyHouseLayer,
   houseCells,
   houseLayerKey,
+  houseElevations,
   houseRotations,
   objectParams,
   HOUSE_INSTANCE_STRIDE,
@@ -294,6 +295,8 @@ interface Job {
    * instance records (`houseRotations`, O8). All zero in a Classic scene.
    */
   rotations: Float32Array;
+  /** Per-house vertical offsets in metres, aligned like `rotations`. */
+  elevations: Float32Array;
   /** The kernel's `ObjectParams` for the house instances. */
   objectParams: ObjectParams;
   /** `revisions.objects` when the job was built (the placed objects' input). */
@@ -682,6 +685,7 @@ function currentJob(): Job | null {
   // with the kernel's instance records. A placement or rotation edit bumps
   // `revisions.objects`, so the house key already covers it.
   const rotations = houseRotations(document, grid);
+  const elevations = houseElevations(document, grid);
   const objectsRevision = useSceneStore.getState().revisions.objects;
   const key = identityId(grid);
   const colorKey = `${key}|${slots ? identityId(slots) : 0}|${cleared ? identityId(cleared) : 0}|${stored ? `stored:${identityId(stored)}` : JSON.stringify(color)}`;
@@ -718,6 +722,7 @@ function currentJob(): Job | null {
     wetness,
     objects,
     rotations,
+    elevations,
     objectParams: objectParamsForDocument,
     objectsRevision,
     colorKey,
@@ -795,6 +800,7 @@ async function computeHouses(
   objects: Int32Array,
   params: ObjectParams,
   rotations: Float32Array,
+  elevations: Float32Array,
 ): Promise<HouseLayer> {
   const instances = await client.houseInstances(
     relay.kernelGrid(client, grid),
@@ -802,6 +808,11 @@ async function computeHouses(
     JSON.stringify(params),
   );
   const count = Math.floor(instances.length / HOUSE_INSTANCE_STRIDE);
+  if (elevations.length === count) {
+    for (let index = 0; index < count; index += 1) {
+      instances[index * HOUSE_INSTANCE_STRIDE + 2]! += elevations[index]!;
+    }
+  }
   return {
     grid,
     instances,
@@ -915,7 +926,14 @@ async function drain(): Promise<void> {
           ? emptyHouseLayer(job.grid)
           : reuse && job.houseKey === committedHouseKey && state.maps!.houses
             ? state.maps!.houses
-            : await computeHouses(client, job.grid, job.objects, job.objectParams, job.rotations);
+            : await computeHouses(
+                client,
+                job.grid,
+                job.objects,
+                job.objectParams,
+                job.rotations,
+                job.elevations,
+              );
       // The shade map only needs recomputing when the light changed or the
       // tree stamp moved. A colouring change (tree line, dither, cliffs) is an
       // input of the placement pass, but if the codes come out identical the

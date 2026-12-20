@@ -79,6 +79,33 @@ export function houseRotations(
   return Float32Array.from(out);
 }
 
+/** The per-house vertical offset limit, metres. */
+export const MAX_HOUSE_ELEVATION = 1000;
+
+/** Clamp a vertical offset into `±MAX_HOUSE_ELEVATION` metres (non-finite → 0). */
+export function clampElevation(metres: number): number {
+  if (!Number.isFinite(metres)) return 0;
+  return Math.max(-MAX_HOUSE_ELEVATION, Math.min(MAX_HOUSE_ELEVATION, metres));
+}
+
+/**
+ * The placed houses' vertical offsets in metres, aligned with the kernel's
+ * instance records (same last-row/column gate as `houseRotations`).
+ */
+export function houseElevations(
+  document: SceneDocument,
+  grid: { width: number; height: number },
+): Float32Array {
+  const out: number[] = [];
+  for (const object of document.objects) {
+    if (houseCode(object.type) === null) continue;
+    const [col, row] = object.cell;
+    if (!(col >= 0 && row >= 0 && col < grid.width && row < grid.height)) continue;
+    out.push(clampElevation(object.elevation ?? 0));
+  }
+  return Float32Array.from(out);
+}
+
 /** The kernel's `ObjectParams` (docs/architecture.md rules 3–4). */
 export interface ObjectParams {
   grid_dx: number;

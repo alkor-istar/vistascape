@@ -17,6 +17,8 @@ import { strataAngles } from '@/screens/terrain/strataDirection';
 import { createDefaultDocument } from '@/scene/document';
 import { useSceneStore } from '@/scene/store';
 import { useUiStore } from '@/scene/uiState';
+import { houseAt, moveSelectedObject } from '@/screens/topo/placement';
+import { houseElevations } from '@/scene/houseLayer';
 
 import { renderWithTheme } from './helpers';
 
@@ -65,17 +67,24 @@ describe('Placement tools', () => {
       'oak',
       'cactus',
       'pine',
-      'house1',
-      'house2',
-      'house3',
-      'house4',
-      'road',
+      'place-house',
       'water',
       'beach',
       'select',
     ]) {
       expect(screen.getByTestId(`tool-${id}`)).toBeInTheDocument();
     }
+  });
+});
+
+describe('House picker', () => {
+  it('arms the chosen house kind with the Place button', async () => {
+    const user = userEvent.setup();
+    renderWithTheme(<PlacementScreen />);
+    await user.click(screen.getByTestId('tool-place-house'));
+    expect(useUiStore.getState().placement).toBe('house1');
+    await user.click(screen.getByTestId('tool-place-house'));
+    expect(useUiStore.getState().placement).toBe('none');
   });
 });
 
@@ -329,5 +338,43 @@ describe('stack direction', () => {
       azimuth: 0,
     });
     expect(useSceneStore.getState().past).toHaveLength(2);
+  });
+});
+
+describe('the selected house vertical offset and the Move tool', () => {
+  it('writes the offset as one undo step and resets it', async () => {
+    withObjectAndRoad();
+    useUiStore.getState().setSelection({ cell: [3, 4], kind: 'object' });
+    const user = userEvent.setup();
+    renderWithTheme(<PlacementScreen />);
+
+    const field = screen.getByLabelText('Object vertical offset');
+    expect(field).toHaveValue(0);
+    fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: '12.5' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(scene().objects[0]!.elevation).toBe(12.5);
+    expect(houseElevations(scene(), { width: 10, height: 10 })).toEqual(Float32Array.of(12.5));
+
+    await user.click(screen.getByTestId('elevation-reset'));
+    expect(scene().objects[0]!.elevation).toBe(0);
+  });
+
+  it('moves a selected house to a free cell, keeps the selection and refuses an occupied cell', () => {
+    withObjectAndRoad();
+    useSceneStore.getState().update((draft) => {
+      draft.objects.push({ type: 'palm', cell: [5, 5], rotation: 0 });
+    });
+    expect(houseAt([3, 4])).not.toBeNull();
+    expect(houseAt([5, 5])).toBeNull();
+    useUiStore.getState().setSelection({ cell: [3, 4], kind: 'object' });
+
+    expect(moveSelectedObject([6, 6], { coalesce: 'k' })).toBe(true);
+    expect(scene().objects[0]!.cell).toEqual([6, 6]);
+    expect(ui().selection).toEqual({ cell: [6, 6], kind: 'object' });
+    expect(moveSelectedObject([5, 5], { coalesce: 'k' })).toBe(false);
+    expect(moveSelectedObject([7, 7], { coalesce: 'k' })).toBe(true);
+    useSceneStore.getState().undo();
+    expect(scene().objects[0]!.cell).toEqual([3, 4]);
   });
 });
