@@ -34,7 +34,7 @@ The document contains:
 | `settings`           | Every catalog row of kind _setting_: camera, light, sky, terrain, water, trees, texture, render and image options. Defaults come from `schema.gen.ts`.                                   |
 | `colours`            | 256 material slots, each RGB plus the five attribute bytes (Phong intensity/sharpness, flare intensity/radius, roughness).                                                               |
 | `terrain`            | The grid source (`generated` with parameters, or `imported` with a blob id) and an ordered, undoable edit log; `origin` records where an imported landscape was placed in a larger grid. |
-| `objects`            | Placed houses and trees (a cell, a rotation and, for houses, an optional vertical offset in metres).                                                                                                                                         |
+| `objects`            | Placed houses and trees (a cell, a rotation and, for houses, an optional vertical offset in metres).                                                                                     |
 | `roads`, `paints`    | Road, water, beach and cleared cells written into the colour map.                                                                                                                        |
 | `trees`              | The four per-zone type lists. Zone masks and densities live in `settings`.                                                                                                               |
 | `path`               | Animation path nodes and the raw path-settings words.                                                                                                                                    |
@@ -1117,6 +1117,25 @@ effect. A second finger ends the one-finger action (`onDragEnd` with reason
 `second-finger`) before the pinch starts. Pinch dolly is
 `pinchNotches(ratio) = log2(ratio) * 5`. The image window also zooms between
 fit and 1:1+ (up to 4x) and toggles fit/1:1 on a double-tap.
+
+## Bundled 3D models
+
+Static glTF models live in `Objects/*.glb` (source) and are published by
+`node web/scripts/sync-objects.mjs` to `web/public/objects/` plus
+`web/src/scene/modelManifest.json`. A placed model is a `document.objects`
+entry with `type: 'model:<id>'`, so selection, Move, rotation, vertical offset,
+Delete and undo are the house paths; an optional `scale` multiplies the model's
+normalised size (largest extent 20 m). Models have no colour-map code: the
+`.V4S` writer skips them and the kernel never sees them.
+
+`scene/models.ts` fetches and decodes a model only when a scene first places it
+(`getModel`; `modelsVersion` wakes the preview), and the final render awaits
+`preloadModels`. `render/models.ts` draws the base-colour texture with the
+sun's Lambert term, the shadow map and the same haze/gain/output encoding as
+houses, and the models also cast into the shadow map. The `.glb` files are not
+in the service-worker precache, so a model needs a network fetch the first time
+(then the HTTP cache). Skins, animations, Draco and external buffers are not
+supported.
 
 ## Data flow
 

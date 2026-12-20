@@ -21,6 +21,7 @@ import {
   BEACH_PAINT_SLOT,
   CLEARED_PAINT_SLOT,
   DEFAULT_ROAD_SLOT,
+  isModelType,
   sameCell,
   WATER_PAINT_SLOT,
   type SceneObject,
@@ -140,7 +141,8 @@ export function isObjectTool(mode: MapClickTarget): mode is ObjectToolTarget {
     mode === 'palm' ||
     mode === 'oak' ||
     mode === 'cactus' ||
-    mode === 'pine'
+    mode === 'pine' ||
+    isModelType(mode)
   );
 }
 
@@ -236,17 +238,18 @@ export function deleteSelection(): boolean {
 }
 
 /**
- * The house on a cell (the Move tool's pick), or null. Trees are not movable.
+ * The house or bundled model on a cell (the Move tool's pick), or null. Trees
+ * are not movable.
  */
 export function houseAt(cell: [number, number]): SceneObject | null {
   const object = useSceneStore
     .getState()
     .document.objects.find((entry) => sameCell(entry.cell, cell));
-  return object && houseCode(object.type) !== null ? object : null;
+  return object && (houseCode(object.type) !== null || isModelType(object.type)) ? object : null;
 }
 
 /**
- * Move the selected house to another cell (the Move tool's drag). Refused when
+ * Move the selected house or model to another cell (the Move tool's drag). Refused when
  * the target is the same cell or already holds another object. The UI
  * selection follows the house *before* the document changes, so
  * `reconcileSelection` still finds it. `options.coalesce` keeps one drag one

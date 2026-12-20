@@ -1,0 +1,14 @@
+[
+  {
+    "id": "brachiosaurus",
+    "label": "Brachiosaurus",
+    "file": "brachiosaurus.glb",
+    "bytes": 668556
+  },
+  {
+    "id": "trex",
+    "label": "T-Rex",
+    "file": "trex.glb",
+    "bytes": 2231960
+  }
+]

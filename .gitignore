@@ -108,6 +108,7 @@ __pycache__/
 /textures/
 web/kernel/tests/fixtures/
 web/tests/parity/
+Objects/
 
 # Agents
 AGENTS.md 

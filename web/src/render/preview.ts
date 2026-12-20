@@ -77,6 +77,7 @@ import { reportWarmup } from './gpu/tierRuntime';
 import type { QualityTier } from './gpu/device';
 import { Renderer, type RenderStats } from './renderer';
 import type { AnalysisView, TerrainAuxMaps } from './terrainAux';
+import { modelsVersion } from '@/scene/models';
 
 /** The frame rate the preview aims for (User input 2). */
 export const TARGET_FPS = 30;
@@ -228,6 +229,7 @@ export class Preview {
   private lastMaps: DerivedMaps | null = null;
   private lastAssets: AtmosphereAssets | null = null;
   private lastWave: WaveField | null = null;
+  private lastModels = 0;
   private lastAux: TerrainAuxMaps | null = null;
   private lastRelief: TextureRelief | null = null;
   private lastAnalysisView: AnalysisView = 'off';
@@ -628,6 +630,12 @@ export class Preview {
       renderer.setAnalysisView(view);
       this.lastAux = aux;
       this.lastAnalysisView = view;
+      this.dirty = true;
+    }
+    // A bundled model finished downloading: it was skipped by the last draw.
+    const models = modelsVersion();
+    if (models !== this.lastModels) {
+      this.lastModels = models;
       this.dirty = true;
     }
     // Enhanced material splatting: the ground maps' relief layers (loaded on

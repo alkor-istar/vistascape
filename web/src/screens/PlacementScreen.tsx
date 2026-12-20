@@ -22,7 +22,15 @@ import styled from 'styled-components';
 import { Trash2 } from 'lucide-react';
 
 import { Button, NumberField, PolarPicker, SelectField, Stack, useDensity } from '@/app/ui';
-import { sameCell, type SceneObject } from '@/scene/document';
+import { isModelType, modelIdOf, sameCell, type SceneObject } from '@/scene/document';
+import {
+  MAX_MODEL_SCALE,
+  MIN_MODEL_SCALE,
+  MODEL_CATALOG,
+  clampModelScale,
+  modelEntry,
+  modelObjectType,
+} from '@/scene/models';
 import { clampElevation, houseCode, normalizeRotation } from '@/scene/houseLayer';
 import { selectSettings, useSceneStore } from '@/scene/store';
 import { useUiStore, type ObjectTool, type TopoSelection } from '@/scene/uiState';
@@ -54,12 +62,19 @@ const TREE_TOOLS: readonly { tool: ObjectTool; label: string }[] = [
   { tool: 'pine', label: 'Pine' },
 ];
 
-/** The four houses and the road tool. */
+/** Placement-tool entries for the bundled models, listed after the houses. */
+const MODEL_TOOLS: readonly { tool: ObjectTool; label: string }[] = MODEL_CATALOG.map((entry) => ({
+  tool: modelObjectType(entry.id),
+  label: entry.label,
+}));
+
+/** The four houses, the bundled models and the road tool. */
 const HOUSE_TOOLS: readonly { tool: ObjectTool; label: string }[] = [
   { tool: 'house4', label: 'House4' },
   { tool: 'house3', label: 'House3' },
   { tool: 'house2', label: 'House2' },
   { tool: 'house1', label: 'House1' },
+  ...MODEL_TOOLS,
   { tool: 'road', label: 'Road' },
 ];
 
@@ -83,13 +98,19 @@ const OBJECT_LABELS: Record<SceneObject['type'], string> = {
   pine: 'Pine',
 };
 
+/** The display name of a placed object type. */
+function objectLabel(type: SceneObject['type']): string {
+  if (isModelType(type)) return modelEntry(modelIdOf(type))?.label ?? modelIdOf(type);
+  return OBJECT_LABELS[type] ?? type;
+}
+
 /** The label of the one-cell thing the Select tool found. */
 function selectionLabel(selection: TopoSelection | null, objects: readonly SceneObject[]): string {
   if (!selection) return 'Nothing selected — pick Select and click a house, tree or road.';
   const [col, row] = selection.cell;
   if (selection.kind === 'road') return `Road at cell ${col}, ${row}`;
   const object = objects.find((entry) => sameCell(entry.cell, selection.cell));
-  const name = object ? OBJECT_LABELS[object.type] : 'Object';
+  const name = object ? objectLabel(object.type) : 'Object';
   return `${name} at cell ${col}, ${row}`;
 }
 
@@ -127,9 +148,9 @@ function HouseToolPicker() {
   const armedKind = HOUSE_TOOLS.find((entry) => entry.tool === placement)?.tool;
   const value = armedKind ?? chosen;
   return (
-    <Row role="group" aria-label="House and road tools">
+    <Row role="group" aria-label="House, model and road tools">
       <SelectField<string>
-        ariaLabel="House or road type"
+        ariaLabel="House, model or road type"
         width={120}
         value={value}
         options={HOUSE_TOOLS.map((entry) => ({ value: entry.tool, label: entry.label }))}
@@ -175,7 +196,9 @@ export function PlacementScreen() {
     selection?.kind === 'object'
       ? objects.find((entry) => sameCell(entry.cell, selection.cell))
       : undefined;
-  const selectedIsHouse = selectedObject !== undefined && houseCode(selectedObject.type) !== null;
+  const selectedIsModel = selectedObject !== undefined && isModelType(selectedObject.type);
+  const selectedIsHouse =
+    selectedObject !== undefined && (houseCode(selectedObject.type) !== null || selectedIsModel);
 
   const openColours = (page: 'house' | 'cliff'): void => {
     useMaterialUi.getState().openPanel({ page });
@@ -207,6 +230,19 @@ export function PlacementScreen() {
         if (object) object.elevation = elevation;
       },
       { coalesce: `object-elevation:${selection.cell[0]},${selection.cell[1]}` },
+    );
+  };
+
+  /** Write the selected model's size multiplier (one undoable step per run). */
+  const setScale = (scale: number): void => {
+    if (!selection) return;
+    const value = clampModelScale(scale);
+    useSceneStore.getState().update(
+      (draft) => {
+        const object = draft.objects.find((entry) => sameCell(entry.cell, selection.cell));
+        if (object) object.scale = value;
+      },
+      { coalesce: `object-scale:${selection.cell[0]},${selection.cell[1]}` },
     );
   };
 
@@ -263,7 +299,7 @@ export function PlacementScreen() {
         </Group>
 
         <Group>
-          <GroupTitle>Houses and roads</GroupTitle>
+          <GroupTitle>Houses, models and roads</GroupTitle>
           <HouseToolPicker />
           <Row role="group" aria-label="Selection">
             <ToolButton tool="select" label="Select" testId="tool-select" />
@@ -348,6 +384,29 @@ export function PlacementScreen() {
                   Reset
                 </Button>
               </Row>
+              {selectedIsModel ? (
+                <Row>
+                  <FieldLabel>Size</FieldLabel>
+                  <NumberField
+                    value={selectedObject.scale ?? 1}
+                    min={MIN_MODEL_SCALE}
+                    max={MAX_MODEL_SCALE}
+                    step={0.1}
+                    precision={2}
+                    unit="×"
+                    ariaLabel="Model size"
+                    onChange={(value) => setScale(value)}
+                  />
+                  <Button
+                    size="sm"
+                    data-testid="scale-reset"
+                    disabled={(selectedObject.scale ?? 1) === 1}
+                    onClick={() => setScale(1)}
+                  >
+                    Reset
+                  </Button>
+                </Row>
+              ) : null}
               <Note data-testid="placement-rotation-note">
                 Degrees anticlockwise seen from above, 0 = the renderer&apos;s fixed orientation
                 (0–359; arrow keys step 1°, Shift 10°, the buttons 15°). Enhanced only: the drawn
@@ -366,8 +425,8 @@ export function PlacementScreen() {
             </Note>
           ) : (
             <Note data-testid="placement-rotation-note">
-              Pick Select (or Move, to drag it) and click a house to set its rotation and vertical
-              offset. The Road tool and the object tools always place rotation 0.
+              Pick Select (or Move, to drag it) and click a house or model to set its rotation and
+              vertical offset. The Road tool and the object tools always place rotation 0.
             </Note>
           )}
         </Group>

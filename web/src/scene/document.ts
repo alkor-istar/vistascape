@@ -203,15 +203,43 @@ export interface PaintedCell {
   slot: number;
 }
 
-/** A house or a placed tree: a colour-map cell with an object code. */
+/**
+ * A bundled glTF model placed on a cell: `model:<id>` with `<id>` from
+ * `scene/modelManifest.json`. Models are port-only (no colour-map code), so a
+ * `.V4S` export skips them.
+ */
+export type ModelObjectType = `model:${string}`;
+
+/** True for a placed bundled model (`model:<id>`). */
+export function isModelType(type: string): type is ModelObjectType {
+  return type.startsWith('model:') && type.length > 'model:'.length;
+}
+
+/** The manifest id of a model object type. */
+export function modelIdOf(type: ModelObjectType): string {
+  return type.slice('model:'.length);
+}
+
+/** A house, a placed tree or a bundled model: a colour-map cell with an object code. */
 export interface SceneObject {
-  type: 'house1' | 'house2' | 'house3' | 'house4' | 'palm' | 'oak' | 'cactus' | 'pine';
+  type:
+    | 'house1'
+    | 'house2'
+    | 'house3'
+    | 'house4'
+    | 'palm'
+    | 'oak'
+    | 'cactus'
+    | 'pine'
+    | ModelObjectType;
   /** Grid cell, `[column, row]`. */
   cell: [number, number];
   /** Rotation in degrees (0 = the renderer's fixed orientation). */
   rotation: number;
-  /** Vertical offset above the terrain, metres (houses only; absent = 0). */
+  /** Vertical offset above the terrain, metres (houses and models; absent = 0). */
   elevation?: number;
+  /** Size multiplier (models only; absent = 1). */
+  scale?: number;
 }
 
 /**

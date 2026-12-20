@@ -230,6 +230,12 @@ import { FrameReducer } from './frameReduce';
 import { applyFlare, flareTableFromSlots, type FlareTable } from './flare';
 import { DEFAULT_FAR, sceneNearPlane } from './depthRange';
 import { HouseRenderer } from './houses';
+import { ModelRenderer, type ModelInstance } from './models';
+import { MODEL_FRAGMENT, MODEL_SHADOW_VERTEX, MODEL_VERTEX } from './shaders/models';
+import { clampModelScale, getModel, preloadModels } from '@/scene/models';
+import { cellMaxAt } from '@/scene/terrainSampling';
+import { isModelType, modelIdOf } from '@/scene/document';
+import { clampElevation } from '@/scene/houseLayer';
 import { TreeRenderer, type TreeBillboard, type TreeDrawParams } from './trees';
 import { windUniform } from './treeWind';
 import { IMPOSTOR_PREVIEW_PX, impostorLayout, TreeImpostorAtlas } from './treeImpostors';
@@ -961,6 +967,8 @@ interface GpuResources {
   /** The Enhanced far-tree impostor atlas (render/treeImpostors.ts). */
   treeImpostors: TreeImpostorAtlas;
   houses: HouseRenderer;
+  /** The bundled glTF models (`scene/models.ts`). */
+  models: ModelRenderer;
   /**
    * The direction-light depth maps (Enhanced `shadowMaps`): one per target
    * size, so switching between the preview and a final render never
@@ -1020,6 +1028,7 @@ function createResources(gl: WebGL2RenderingContext): GpuResources {
     trees: new TreeRenderer(gl),
     treeImpostors: new TreeImpostorAtlas(gl),
     houses: new HouseRenderer(gl),
+    models: new ModelRenderer(gl),
     shadow: new ShadowMap(gl),
     shadowFinal: new ShadowMap(gl),
     cascades: new CascadedShadowMap(gl),
@@ -2267,6 +2276,9 @@ export class Renderer {
     mode: RenderMode = 'classic',
     options: RenderImageOptions = {},
   ): Promise<RenderedImage | null> {
+    // Bundled models are fetched lazily: a final frame waits for the ones its
+    // scene places instead of rendering without them.
+    if (this.scene) await preloadModels(this.scene.document);
     const plan = this.renderPlan(width, height, options);
     if (!plan) return null;
     // A one-tile frame still has to hold the preview and `setScene` off while
@@ -3221,6 +3233,7 @@ export class Renderer {
       // can be seen: a house is hidden by terrain in front of it instead of
       // being painted over it, and its own faces never bleed through each other.
       this.drawHouses(gpu, scene, stats, features);
+      this.drawModels(gpu, scene, stats, features);
     }
     if (this.cloudFrame) {
       // Enhanced volumetric clouds: ray-marched over the finished opaque
@@ -4502,6 +4515,21 @@ export class Renderer {
       gl.bindVertexArray(null);
       gl.disable(gl.CULL_FACE);
     }
+
+    // Bundled models cast too (depth only; their own faces are not culled).
+    const modelInstances = this.modelInstances(scene);
+    if (modelInstances.length > 0) {
+      const program = gpu.programs.get(
+        'models-depth',
+        MODEL_SHADOW_VERTEX,
+        SHADOW_DEPTH_FRAGMENT,
+        programDefines(request),
+      );
+      program.use();
+      gl.uniformMatrix4fv(program.uniform('uLightViewProj'), false, viewProj);
+      gl.disable(gl.CULL_FACE);
+      gpu.models.draw(program, modelInstances, { lit: false });
+    }
   }
 
   /**
@@ -4618,6 +4646,7 @@ export class Renderer {
       this.identityOf(this.grid),
       this.identityOf(scene.trees),
       this.identityOf(scene.houses),
+      this.modelsKey(scene),
       this.identityOf(this.lastTextures),
       this.lastTemplateKey,
       this.lastHouseTemplateKey,
@@ -5592,6 +5621,70 @@ export class Renderer {
       };
     }
     gl.disable(gl.CULL_FACE);
+  }
+
+  /**
+   * The placed bundled models that have finished loading, resolved to world
+   * space: the cell centre on the terrain's cell maximum (as houses sit), plus
+   * the object's vertical offset. A model still downloading is skipped and
+   * `getModel` starts its fetch; the preview redraws when it lands.
+   */
+  private modelInstances(scene: SceneSnapshot): ModelInstance[] {
+    const grid = this.grid;
+    const out: ModelInstance[] = [];
+    if (!grid) return out;
+    for (const object of scene.document.objects) {
+      if (!isModelType(object.type)) continue;
+      const model = getModel(modelIdOf(object.type));
+      if (!model) continue;
+      const [col, row] = object.cell;
+      if (!(col >= 0 && row >= 0 && col < grid.width && row < grid.height)) continue;
+      const x = (col + 0.5) * scene.dx;
+      const y = (row + 0.5) * scene.dy;
+      const z =
+        cellMaxAt(grid, x, y, scene.dx, scene.dy, scene.verticalScale) +
+        clampElevation(object.elevation ?? 0);
+      out.push({
+        model,
+        origin: [x, y, z],
+        rotation: object.rotation,
+        scale: clampModelScale(object.scale),
+      });
+    }
+    return out;
+  }
+
+  /** What the shadow cache must notice about placed models. */
+  private modelsKey(scene: SceneSnapshot): string {
+    return this.modelInstances(scene)
+      .map((i) => `${i.model.id}:${i.origin.join(',')}:${i.rotation}:${i.scale}`)
+      .join('|');
+  }
+
+  /** The bundled-model pass: depth-tested, lit, haze-blended like a house. */
+  private drawModels(
+    gpu: GpuResources,
+    scene: SceneSnapshot,
+    stats: RenderStats,
+    features: FeatureFlags,
+  ): void {
+    const instances = this.modelInstances(scene);
+    if (instances.length === 0) return;
+    const gl = this.gl;
+    const program = gpu.programs.get(
+      'models',
+      MODEL_VERTEX,
+      MODEL_FRAGMENT,
+      featureDefines(features),
+    );
+    program.use();
+    this.bindShadowMap(program);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+    stats.triangles += gpu.models.draw(program, instances, { lit: true, planes: scene.planes });
   }
 
   /** The house draw's per-frame inputs (shared by the lit and shadow passes). */

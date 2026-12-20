@@ -30,7 +30,7 @@ import {
   subscribePreviewCameraOverride,
 } from '@/render/previewCamera';
 import { headingPitchFrom } from '@/scene/derived';
-import { terrainOrigin } from '@/scene/document';
+import { isModelType, terrainOrigin } from '@/scene/document';
 import { usePathExpansion } from '@/scene/pathRuntime';
 import { houseCode } from '@/scene/houseLayer';
 import { useSceneStore } from '@/scene/store';
@@ -224,7 +224,7 @@ export function TopoMapView({ className, onSwap, swapped = false }: TopoMapViewP
   const selection = useUiStore((state) => state.selection);
   const objects = useSceneStore((state) => state.document.objects);
   const houses = useMemo(
-    () => objects.filter((object) => houseCode(object.type) !== null),
+    () => objects.filter((object) => houseCode(object.type) !== null || isModelType(object.type)),
     [objects],
   );
   const markerSelection = useUiStore((state) => state.markerSelection);
