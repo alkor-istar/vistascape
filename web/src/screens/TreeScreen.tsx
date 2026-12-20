@@ -154,7 +154,7 @@ export function TreeScreen() {
             </Field>
             <Field
               label="Average tree density"
-              help="Mean of the four per-zone densities. The per-cell chance is density/256 and saturates at 256; 0 draws no trees."
+              help="Mean of the four per-zone densities. The per-cell chance is density/256 and saturates at 256 (0 draws no trees); with Poisson placement, a zone above 256 grows about density/256 trees per cell."
             >
               <NumberField
                 value={meanDensity}

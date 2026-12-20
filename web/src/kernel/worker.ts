@@ -58,6 +58,7 @@ import init, {
   strata_pattern,
   stretch,
   tree_instances,
+  tree_extra_instances,
   tree_placement,
   texture_mips,
   tree_templates,
@@ -766,6 +767,31 @@ const api = {
     await ready;
     const input = transferInput ? (grid.data.buffer as ArrayBuffer) : null;
     const instances = tree_instances(grid.data, grid.width, grid.height, codes, params);
+    return gridReply(instances, input, [instances.buffer as ArrayBuffer]);
+  },
+
+  /** The extra instance records of multi-tree cells (zone density above 256). */
+  async treeExtraInstances(
+    grid: TerrainGrid,
+    colorMap: Uint8Array,
+    codes: Uint8Array,
+    params: string,
+    colorParams = '',
+    overlay: Uint8Array = new Uint8Array(0),
+    transferInput = false,
+  ): Promise<GridReply<Float32Array>> {
+    await ready;
+    const input = transferInput ? (grid.data.buffer as ArrayBuffer) : null;
+    const instances = tree_extra_instances(
+      grid.data,
+      grid.width,
+      grid.height,
+      colorMap,
+      codes,
+      params,
+      colorParams,
+      overlay,
+    );
     return gridReply(instances, input, [instances.buffer as ArrayBuffer]);
   },
 

@@ -189,6 +189,18 @@ export interface KernelClient {
   ): Promise<Uint8Array>;
   /** The per-tree instance records. */
   treeInstances(grid: TerrainGrid, codes: Uint8Array, params: string): Promise<Float32Array>;
+  /**
+   * The extra instance records of multi-tree cells (a zone density above 256 in
+   * Poisson mode). Takes the same zone inputs as `treePlacement` plus its codes.
+   */
+  treeExtraInstances(
+    grid: TerrainGrid,
+    colorMap: Uint8Array,
+    codes: Uint8Array,
+    params: string,
+    colorParams?: string,
+    overlay?: Uint8Array,
+  ): Promise<Float32Array>;
   /** The packed tree mesh templates. */
   treeTemplates(params: string): Promise<Float32Array>;
   /** The per-house instance records, `[col, row, code]` triples in. */
@@ -701,6 +713,20 @@ export function createKernelClient(options: KernelClientOptions = {}): KernelCli
       call((api) =>
         passGrid(grid, (sent, transferInput) =>
           api.treeInstances(sent, codes, params, transferInput),
+        ),
+      ),
+    treeExtraInstances: (grid, colorMap, codes, params, colorParams, overlay) =>
+      call((api) =>
+        passGrid(grid, (sent, transferInput) =>
+          api.treeExtraInstances(
+            sent,
+            colorMap,
+            codes,
+            params,
+            colorParams,
+            overlay,
+            transferInput,
+          ),
         ),
       ),
     treeTemplates: (params) => call((api) => api.treeTemplates(params)),

@@ -240,6 +240,14 @@ export interface ColorMapsKernel {
     wetness?: Uint8Array,
   ): Promise<Uint8Array>;
   treeInstances(grid: TerrainGrid, codes: Uint8Array, params: string): Promise<Float32Array>;
+  treeExtraInstances?(
+    grid: TerrainGrid,
+    colorMap: Uint8Array,
+    codes: Uint8Array,
+    params: string,
+    colorParams?: string,
+    overlay?: Uint8Array,
+  ): Promise<Float32Array>;
   treeTemplates(params: string): Promise<Float32Array>;
   houseInstances(grid: TerrainGrid, objects: Int32Array, params: string): Promise<Float32Array>;
   houseTemplates(): Promise<Float32Array>;
@@ -873,7 +881,30 @@ async function computeTrees(
   // A deleted cell draws no tree, exactly as its slot-0 colour map does in the
   // original (O11).
   const codes = clearTreeCodes(placed, cleared, grid);
-  const instances = await client.treeInstances(kernelGrid, codes, json);
+  let instances = await client.treeInstances(kernelGrid, codes, json);
+  // Multi-tree cells: a zone density above 256 (Poisson only) adds trees the
+  // one-code-per-cell map cannot hold.
+  if (
+    params.poisson &&
+    !storedCodes &&
+    client.treeExtraInstances &&
+    params.tree_density.some((density) => density > 256)
+  ) {
+    const extra = await client.treeExtraInstances(
+      kernelGrid,
+      color,
+      codes,
+      json,
+      zone ? JSON.stringify(zone.color) : undefined,
+      zone?.overlay ?? undefined,
+    );
+    if (extra.length > 0) {
+      const merged = new Float32Array(instances.length + extra.length);
+      merged.set(instances);
+      merged.set(extra, instances.length);
+      instances = merged;
+    }
+  }
   return {
     grid,
     codes,

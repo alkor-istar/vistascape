@@ -809,6 +809,36 @@ pub fn tree_instances(
     Ok(crate::trees::instances(&trees, &params))
 }
 
+/// The extra instance records of multi-tree cells (zone density above 256,
+/// Poisson placement only; see `crate::trees::extra_trees`), in the same layout
+/// as [`tree_instances`]. `color_map`/`color_params`/`overlay` resolve the zone
+/// map exactly as [`tree_placement`] does; `codes` is that placement's map.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen]
+pub fn tree_extra_instances(
+    data: Vec<i16>,
+    width: u32,
+    height: u32,
+    color_map: &[u8],
+    codes: &[u8],
+    params: &str,
+    color_params: &str,
+    overlay: &[u8],
+) -> Result<Vec<f32>, JsValue> {
+    let grid = grid_from(data, width, height)?;
+    check_tree_codes(&grid, codes)?;
+    check_sample_bytes(&grid, overlay, "tree overlay").map_err(js_error)?;
+    let params: crate::trees::TreeParams = from_json(params)?;
+    let trees = if color_params.is_empty() {
+        crate::trees::extra_trees(&grid, color_map, codes, &params)
+    } else {
+        let color: crate::coloring::ColorParams = from_json(color_params)?;
+        let zone = crate::coloring::zone_map_with_overlay(&grid, &color, overlay);
+        crate::trees::extra_trees(&grid, &zone, codes, &params)
+    };
+    Ok(crate::trees::instances(&trees, &params))
+}
+
 /// The mesh templates (rules 6–7) packed for the renderer: `version, count`,
 /// then per template `species, depth, vertexCount, indexCount`, the vertices
 /// (`x, y, z, slot`) and the indices. See `crate::trees::pack_templates`.

@@ -121,9 +121,15 @@ export const sceneDocumentSchema = z.object({
   }),
   objects: z.array(
     z.object({
-      type: z.enum(['house1', 'house2', 'house3', 'house4', 'palm', 'oak', 'cactus', 'pine']),
+      type: z.union([
+        z.enum(['house1', 'house2', 'house3', 'house4', 'palm', 'oak', 'cactus', 'pine']),
+        // A bundled glTF model: `model:<id>` (see `scene/models.ts`).
+        z.templateLiteral(['model:', z.string().min(1)]),
+      ]),
       cell: z.tuple([z.number(), z.number()]),
       rotation: z.number(),
+      elevation: z.number().optional(),
+      scale: z.number().optional(),
     }),
   ),
   // The road cells: optional so a `.vscape` saved before they existed

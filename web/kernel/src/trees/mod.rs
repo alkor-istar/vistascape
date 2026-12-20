@@ -577,6 +577,107 @@ pub fn trees(grid: &Grid, codes: &[u8], params: &TreeParams) -> Vec<Tree> {
     out
 }
 
+/// The most extra trees one cell can gain (density 256·(1 + n) and above).
+pub const MAX_EXTRA_TREES: usize = 15;
+
+/// Enhanced multi-tree cells (Poisson placement only). Density saturates at
+/// 256 for the one-tree-per-cell map, but a zone density above 256 means
+/// `density / 256` trees per cell on average: every planted auto tree there
+/// gains `floor(d/256 - 1)` extra trees, plus one more with the fractional
+/// probability. Each extra is a deterministic function of the cell and the
+/// random seed (own position anywhere in the cell, own species from the zone's
+/// list, own size jitter), so it needs no storage and the placement map is
+/// unchanged. `color_map` is the same zone map the placement read.
+pub fn extra_trees(
+    grid: &Grid,
+    color_map: &[u8],
+    codes: &[u8],
+    params: &TreeParams,
+) -> Vec<Tree> {
+    let mut out = Vec::new();
+    if params.trees == 0 || !params.poisson || params.tree_density.iter().all(|d| *d <= 256) {
+        return out;
+    }
+    let grid = &*crate::coloring::scaled_grid(grid, params.vertical_scale);
+    let (rows, cols) = placement_shape(grid);
+    if codes.len() != rows * cols {
+        return out;
+    }
+    let stride = grid.full_width();
+    let lists = params.zone_lists();
+    let seed = placement_seed(grid, color_map, params.random_seed);
+    for row in 0..rows {
+        for col in 0..cols {
+            let code = codes[row * cols + col];
+            if !(TREE_BASE..=TREE_BASE + 3).contains(&code) {
+                continue;
+            }
+            let slot = color_map.get(row * stride + col).copied().unwrap_or(0);
+            if !(UNDER_BASE..=UNDER_BASE + 3).contains(&slot) {
+                continue;
+            }
+            let zone = (slot - UNDER_BASE) as usize;
+            let density = params.tree_density[zone];
+            if density <= 256 {
+                continue;
+            }
+            let extra = (f64::from(density) / 256.0 - 1.0).min(MAX_EXTRA_TREES as f64);
+            let mut rng = Stream0::new(position_hash(
+                (col as i32).wrapping_mul(7919) ^ seed as i32,
+                (row as i32).wrapping_mul(104_729) ^ 0x5EED,
+            ));
+            let whole = extra.floor() as usize;
+            let frac = extra - whole as f64;
+            let bonus = usize::from(f64::from(rng.step() & 0xFF) / 256.0 < frac);
+            for k in 1..=whole + bonus {
+                let extra_code = match pick_type(&lists[zone], &mut rng) {
+                    0 => code,
+                    picked => picked,
+                };
+                out.push(extra_tree_at(grid, row, col, extra_code, params, k as i32));
+            }
+        }
+    }
+    out
+}
+
+/// One extra tree of a cell: [`tree_at`]'s prologue seeded from a shifted
+/// point, then moved to a position spread over the whole cell.
+fn extra_tree_at(
+    grid: &Grid,
+    row: usize,
+    col: usize,
+    code: u8,
+    params: &TreeParams,
+    k: i32,
+) -> Tree {
+    let mut tree = tree_at(grid, row, col, code, params);
+    let x0 = (col as f64 * params.grid_dx + params.grid_dx / 2.0) as i32;
+    let y0 = (row as f64 * params.grid_dy + params.grid_dy / 2.0) as i32;
+    let (r_a, r_b, r_c) = cell_draws(
+        x0.wrapping_add(k.wrapping_mul(1013)),
+        y0.wrapping_add(k.wrapping_mul(7919)),
+    );
+    tree.r_a = r_a;
+    tree.r_b = r_b;
+    tree.r_c = r_c;
+    tree.ang = ((r_a.wrapping_add(r_b).wrapping_add(r_c)) & 0xF) + 0x52;
+    let sp = tree.species as usize;
+    let mut size = params.tree_size[sp].clamp(1, MAX_TREE_SIZE);
+    if size >= 4 {
+        size += irem(r_a.wrapping_add(r_b).wrapping_add(r_c), size / 4);
+    }
+    tree.size = size.min(MAX_TREE_SIZE);
+    let fx = f64::from(r_a & 0xFFF) / 4096.0;
+    let fy = f64::from(r_b & 0xFFF) / 4096.0;
+    tree.x = col as f64 * params.grid_dx + fx * params.grid_dx;
+    tree.y = row as f64 * params.grid_dy + fy * params.grid_dy;
+    let (h00, h10) = (grid.get(row, col) as f64, grid.get(row, col + 1) as f64);
+    let (h01, h11) = (grid.get(row + 1, col) as f64, grid.get(row + 1, col + 1) as f64);
+    tree.z = (h00 * (1.0 - fx) + h10 * fx) * (1.0 - fy) + (h01 * (1.0 - fx) + h11 * fx) * fy;
+    tree
+}
+
 /// The prologue's `(rA, rB, rC)` for the cell centre `(x, y)`: reseed stream 0
 /// from `H(x, y)`, discard one draw, then pair six draws (rule 5).
 fn cell_draws(x: i32, y: i32) -> (i32, i32, i32) {
@@ -1095,6 +1196,35 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    #[test]
+    fn density_above_256_adds_extra_trees_in_poisson_mode() {
+        let grid = Grid::new(8, 8);
+        let color_map = vec![UNDER_BASE; grid.full_width() * grid.full_height()];
+        let mut params = TreeParams {
+            trees: 1,
+            poisson: true,
+            tree_density: [256; 4],
+            ..TreeParams::default()
+        };
+        let codes = placement(&grid, &color_map, &params);
+        let planted = codes.iter().filter(|c| **c != 0).count();
+        assert!(planted > 0);
+        assert!(extra_trees(&grid, &color_map, &codes, &params).is_empty());
+        params.tree_density = [512; 4];
+        // Same map, one extra tree per planted cell, inside its cell.
+        assert_eq!(placement(&grid, &color_map, &params), codes);
+        let extra = extra_trees(&grid, &color_map, &codes, &params);
+        assert_eq!(extra.len(), planted);
+        assert_eq!(extra, extra_trees(&grid, &color_map, &codes, &params));
+        for tree in &extra {
+            let (c, r) = (tree.col as f64, tree.row as f64);
+            assert!(tree.x >= c * params.grid_dx && tree.x <= (c + 1.0) * params.grid_dx);
+            assert!(tree.y >= r * params.grid_dy && tree.y <= (r + 1.0) * params.grid_dy);
+        }
+        params.poisson = false;
+        assert!(extra_trees(&grid, &color_map, &codes, &params).is_empty());
     }
 
     #[test]
